@@ -6,7 +6,8 @@ import asyncio
 import json
 import sys
 from collections import deque
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
@@ -178,6 +179,7 @@ def test_shared_budget_coalesces_a_concurrent_forced_refresh(monkeypatch):
 def test_malformed_or_throttled_response_preserves_last_complete_data(monkeypatch):
     """Keep good records while refusing to present a partial or throttled feed as clear."""
     monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
+    monkeypatch.setattr(gateway_module, "MIN_FORCED_AGE_SECONDS", 0)
     session = _Session(
         _Response(payload=[{"Id": 1}]),
         _Response(payload=[{"Id": 2}, {"Message": "missing ID"}]),
@@ -264,3 +266,196 @@ def test_other_bad_requests_do_not_invalidate_the_shared_key(monkeypatch, body):
 
     asyncio.run(check())
     assert len(session.calls) == 2
+
+
+def test_partial_rows_keep_previous_ids_and_never_report_complete(monkeypatch):
+    """Publish good rows, retain last values for both copies of duplicate IDs, and recover."""
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
+    monkeypatch.setattr(gateway_module, "MIN_FORCED_AGE_SECONDS", 0)
+    initial = [{"Id": 1, "Message": "Known report"}, {"Id": 2, "Message": "Previously seen"}]
+    partial = [
+        {"Id": 1, "Message": "First duplicate"},
+        {"Id": 1, "Message": "Second duplicate"},
+        {"Message": "No identifier"},
+        *({"Id": number, "Message": "Synthetic alert"} for number in range(3, 63)),
+    ]
+    session = _Session(_Response(payload=initial), _Response(payload=partial), _Response(payload=[]))
+
+    async def check():
+        gateway = gateway_module.TrafficGateway(session, "synthetic-key")
+        before = (await gateway.async_refresh(("alerts",)))["alerts"]
+        candidate = (await gateway.async_refresh(("alerts",), force=True))["alerts"]
+        assert not candidate.is_available and candidate.row_count == 63 and candidate.rejected_rows == 3
+        assert candidate.last_success == before.last_success
+        assert candidate.last_received >= before.last_received
+        assert {record.identifier: record for record in candidate.records}["1"].title == "Known report"
+        assert {record.identifier: record for record in candidate.records}["2"].title == "Previously seen"
+        assert gateway.get_fresh_sources(("alerts",)) == ()
+        complete = (await gateway.async_refresh(("alerts",), force=True))["alerts"]
+        assert complete.is_available and complete.records == () and complete.rejected_rows == 0
+        assert gateway.get_fresh_sources(("alerts",)) == ("alerts",)
+
+    asyncio.run(check())
+
+
+def test_normalization_recovers_known_good_field_variants():
+    """Retain repeated identical fields, nullable views and unknown stall counts."""
+    camera, empty = records_module.normalize_records(
+        "cameras",
+        [
+            {"ID": 5, "Id": 5, "Views": [{"Status": "Disabled"}, {"Id": 6, "Status": "Enabled"}]},
+            {"Id": 7, "Views": {"View": None}},
+        ],
+    )
+    assert [view["id"] for view in camera.attributes["views"]] == ["6"]
+    assert empty.attributes["views"] == ()
+    area = records_module.normalize_records(
+        "restareas", [{"Id": 8, "CarStalls": "-1", "TruckStalls": "2.5"}]
+    )[0]
+    assert area.attributes["car_stalls"] is None and area.attributes["truck_stalls"] is None
+    segment = records_module.normalize_records("roadconditions", [{"Id": 9, "EncodedPolyline": "??AA"}])[0]
+    assert segment.geometry and segment.latitude is None and segment.longitude is None
+
+
+def test_retry_after_caps_provider_values_and_handles_invalid_dates():
+    """Avoid indefinite provider pauses while honoring normal delay headers."""
+    now = datetime.now(UTC)
+    assert gateway_module._retry_after("32") == 32
+    assert gateway_module._retry_after("junk") == gateway_module.DEFAULT_PAUSE_SECONDS
+    assert gateway_module._retry_after("1e100") == gateway_module.MAX_PROVIDER_PAUSE_SECONDS
+    assert gateway_module._retry_after(format_datetime(now + timedelta(days=1), usegmt=True)) == (
+        gateway_module.MAX_PROVIDER_PAUSE_SECONDS
+    )
+    assert gateway_module._retry_after(format_datetime(now - timedelta(days=1), usegmt=True)) == (
+        gateway_module.REQUEST_SPACING_SECONDS
+    )
+
+
+def test_instance_budget_shares_throttle_and_validation_uses_cached_success(monkeypatch):
+    """Pause different credentials together and avoid recent successful duplicate probes."""
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
+    first = _Session(_Response(payload=[]), _Response(status=429, headers={"Retry-After": "30"}))
+    second = _Session(_Response(payload=[]))
+
+    async def check():
+        budget = gateway_module.RequestBudget()
+        primary = gateway_module.TrafficGateway(first, "synthetic-key-1", budget)
+        secondary = gateway_module.TrafficGateway(second, "synthetic-key-2", budget)
+        await primary.async_validate()
+        await primary.async_validate()
+        assert len(first.calls) == 1
+        assert (await primary.async_refresh(("alerts",), force=True))["alerts"].is_available
+        assert len(first.calls) == 1
+        await primary.async_refresh(("events",))
+        assert not (await secondary.async_refresh(("alerts",)))["alerts"].is_available
+        assert second.calls == []
+        assert secondary.diagnostics(("alerts", "unknown"))["sources"].keys() == {"alerts"}
+        assert secondary.diagnostics(("alerts",))["provider_pause_remaining_s"] > 0
+
+    asyncio.run(check())
+
+
+def test_key_validation_uses_the_next_paced_slot(monkeypatch):
+    """Prioritize a new key check over an already waiting background poll."""
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0.01)
+    starts = []
+
+    async def check():
+        budget = gateway_module.RequestBudget()
+        budget.next_start = asyncio.get_running_loop().time() + 0.03
+
+        async def reserve(is_key_check):
+            await budget.async_reserve(is_key_check=is_key_check)
+            starts.append(is_key_check)
+
+        background = asyncio.create_task(reserve(False))
+        await asyncio.sleep(0)
+        await asyncio.gather(background, reserve(True))
+
+    asyncio.run(check())
+    assert starts == [True, False]
+
+
+def test_metadata_retries_transient_errors_under_the_budget(monkeypatch):
+    """Retry a provider outage once and publish a complete empty response on recovery."""
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0.01)
+    session = _Session(_Response(status=503), _Response(payload=[]))
+
+    async def check():
+        gateway = gateway_module.TrafficGateway(session, "synthetic-key")
+        snapshot = (await gateway.async_refresh(("alerts",)))["alerts"]
+        assert snapshot.is_available and snapshot.records == () and snapshot.row_count == 0
+
+    asyncio.run(check())
+    assert len(session.calls) == 2 and session.calls[1][0] - session.calls[0][0] >= 0.009
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (400, b'{"message":null,"error":"Invalid Key"}'),
+        (200, b'<Error xmlns="urn:udot"><Code>42</Code><Message><![CDATA[Invalid Key]]></Message></Error>'),
+    ],
+)
+def test_key_rejection_envelopes_can_vary(status, body):
+    """Recognize the provider's message despite wrappers and unexpected status."""
+    session = _Session(_Response(status=status, body=body))
+
+    async def check():
+        with pytest.raises(gateway_module.AuthError):
+            await gateway_module.TrafficGateway(session, "synthetic-key").async_validate()
+
+    asyncio.run(check())
+
+
+def _point_report(identifier, lon, lat, *, road=None, direction=None, source="events", updated=None):
+    """Build a synthetic located report for scope ranking assertions."""
+    return records_module.TrafficRecord(
+        source,
+        identifier,
+        f"Synthetic {identifier}",
+        lat,
+        lon,
+        road,
+        direction,
+        (),
+        {"last_updated": updated},
+    )
+
+
+def test_corridor_ranks_by_route_clearance_instead_of_its_start():
+    """Prefer a nearer offset at the far end regardless of input order."""
+    scope = scope_module.Scope.create(
+        {
+            "mode": "corridor",
+            "corridor": {"type": "LineString", "coordinates": [[-111.90, 40.20], [-111.90, 41.20]]},
+            "buffer_km": 2,
+            "record_limit": 1,
+        }
+    )
+    wider_offset_near_start = _point_report("1", -111.919, 40.24)
+    closer_offset_near_end = _point_report("2", -111.903, 41.17)
+    ranked = (closer_offset_near_end, wider_offset_near_start)
+    assert scope.select(ranked) == ranked
+    assert scope.select(list(reversed(ranked))) == ranked
+    radius = scope_module.Scope.create(
+        {"mode": "radius", "latitude": 40.2, "longitude": -111.9, "radius_km": 150}
+    )
+    assert radius.select(ranked) == tuple(reversed(ranked))
+
+
+def test_statewide_rank_and_direction_respect_provider_semantics():
+    """Rank by configured center or recency and ignore camera pointing direction."""
+    near = _point_report("2", -111.9, 40.2, road="I-15N", direction="NB", updated=10)
+    far = _point_report("10", -112, 41.2, road="I-15 SB", direction="SB", updated=20)
+    camera = _point_report(
+        "1", -111.91, 40.3, road="SR-67 Legacy Parkway", direction="South", source="cameras"
+    )
+    scenic = _point_report("21", -111.9, 40.4, road="US-89 / State St")
+    centered = scope_module.Scope.create({"mode": "statewide", "latitude": 40.2, "longitude": -111.9})
+    assert centered.select((far, near)) == (near, far)
+    assert scope_module.Scope.create({"mode": "statewide"}).select((near, far)) == (far, near)
+    filters = scope_module.Scope.create(
+        {"mode": "statewide", "roads": "I-15 NB, Legacy Pkwy, State Street", "direction": "northbound"}
+    )
+    assert {record.identifier for record in filters.select((near, far, camera, scenic))} == {"2", "1", "21"}

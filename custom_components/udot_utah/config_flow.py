@@ -1,6 +1,8 @@
 # Copyright 2026 - Foobucket
 """Configure named Utah traffic scopes and replace credentials in place."""
 
+import json
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -12,74 +14,112 @@ from homeassistant.helpers import selector
 from .definitions import DOMAIN, FEEDS
 from .gateway import AuthError, FeedError
 from .runtime import acquire_gateway
-from .scope import Scope
+from .scope import Scope, ScopeInputError
 
 _MODES = ("radius", "corridor", "statewide")
 _TITLE = "UDOT Utah"
+_DEFAULT_SOURCES = ("events", "alerts", "roadconditions", "cameras")
+_DIRECTIONS = ("all", "northbound", "southbound", "eastbound", "westbound")
+_LOGGER = logging.getLogger(__name__)
 _KEY = probatio.Required(probatio.Secret("api_key"))
 _PASSWORD = selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))
 _MODE = selector.SelectSelector(selector.SelectSelectorConfig(options=list(_MODES), translation_key="mode"))
 
 
 def _number(low: float, high: float, step: float | str = "any") -> selector.NumberSelector:
+    """Render numeric bounds as an editable box."""
     return selector.NumberSelector(selector.NumberSelectorConfig(min=low, max=high, step=step, mode="box"))
 
 
 def _scope_schema(hass: HomeAssistant, mode: str, values: Mapping[str, Any]) -> probatio.Schema:
     """Show only settings used by the chosen coverage. Use HA's native map picker."""
     fields: dict[Any, Any] = {}
-    if mode == "radius":
+    if mode in {"radius", "statewide"}:
         center = values.get("location") or {
             "latitude": values.get("latitude", hass.config.latitude),
             "longitude": values.get("longitude", hass.config.longitude),
         }
         fields[probatio.Required("location", default=center)] = selector.LocationSelector()
-        fields[probatio.Required("radius_km", default=values.get("radius_km", 50))] = _number(0.1, 1000)
+        if mode == "radius":
+            fields[probatio.Required("radius_km", default=values.get("radius_km", 50))] = _number(0.1, 1000)
     elif mode == "corridor":
-        fields[probatio.Required("corridor", default=values.get("corridor", ""))] = selector.TextSelector(
+        corridor = values.get("corridor", "")
+        if isinstance(corridor, Mapping):
+            corridor = json.dumps(corridor, separators=(",", ":"))
+        fields[probatio.Required("corridor", default=corridor)] = selector.TextSelector(
             selector.TextSelectorConfig(multiline=True)
         )
         fields[probatio.Required("buffer_km", default=values.get("buffer_km", 2))] = _number(0.1, 100)
     fields.update(
         {
-            probatio.Required("sources", default=values.get("sources", list(FEEDS))): selector.SelectSelector(
+            probatio.Required(
+                "sources", default=values.get("sources", list(_DEFAULT_SOURCES))
+            ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=[selector.SelectOptionDict(value=k, label=f.name) for k, f in FEEDS.items()],
                     multiple=True,
                 )
             ),
-            probatio.Optional("roads", default=values.get("roads", "")): selector.TextSelector(),
-            probatio.Optional("direction", default=values.get("direction", "")): selector.TextSelector(),
+            # An omitted optional field means the user cleared the previous filter.
+            probatio.Optional(
+                "roads", description={"suggested_value": values.get("roads", "")}
+            ): selector.TextSelector(),
+            probatio.Optional(
+                "direction", description={"suggested_value": _direction_option(values.get("direction"))}
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=list(_DIRECTIONS), translation_key="direction")
+            ),
             probatio.Required(
                 "is_unlocated_included", default=values.get("is_unlocated_included", True)
             ): selector.BooleanSelector(),
-            probatio.Required("record_limit", default=values.get("record_limit", 25)): _number(1, 200, 1),
+            probatio.Required("record_limit", default=values.get("record_limit", 5)): _number(1, 200, 1),
         }
     )
     return probatio.Schema(fields)
+
+
+def _direction_option(value: object) -> str:
+    """Map previously stored compass abbreviations onto the selector choices."""
+    text = "".join(ch for ch in str(value).casefold() if ch.isalpha())
+    return next(
+        (name for name in _DIRECTIONS[1:] if text in (name, name[:-5], name[0], name[0] + "b")), "all"
+    )
 
 
 def _settings(mode: str, submitted: Mapping[str, Any]) -> tuple[dict[str, Any], str | None]:
     """Build plain config-entry JSON. Do not persist coordinates from unused modes."""
     values = dict(submitted)
     values["mode"] = mode
-    if mode == "radius":
+    if mode in {"radius", "statewide"}:
         center = values.pop("location", {})
         if not isinstance(center, Mapping):
             return values, "invalid_scope"
         values.update(latitude=center.get("latitude"), longitude=center.get("longitude"))
     sources = values.get("sources")
-    if not isinstance(sources, (list, tuple)) or not sources or any(k not in FEEDS for k in sources):
+    if (
+        not isinstance(sources, (list, tuple))
+        or not sources
+        or any(not isinstance(k, str) or k not in FEEDS for k in sources)
+    ):
         return values, "missing_feeds"
     values["sources"] = list(dict.fromkeys(sources))
     try:
-        Scope.create(values)
+        scope = Scope.create(values)
+    except ScopeInputError as err:
+        return values, err.translation_key
     except TypeError, ValueError:
         return values, "invalid_scope"
+    if mode == "corridor":
+        # Store just the validated positions. Feature properties may contain
+        # private notes and can dwarf the route itself.
+        values["corridor"] = json.dumps(
+            {"type": "MultiLineString", "coordinates": scope.corridor}, separators=(",", ":")
+        )
     return values, None
 
 
 async def _check_key(hass: HomeAssistant, key: str) -> str | None:
+    """Validate without writing the key, request URLs, or provider text to logs."""
     if not key or len(key) > 256 or not key.isascii() or any(ch.isspace() for ch in key):
         return "invalid_auth"
     lease = acquire_gateway(hass, key)
@@ -89,6 +129,9 @@ async def _check_key(hass: HomeAssistant, key: str) -> str | None:
         return "invalid_auth"
     except FeedError:
         return "cannot_connect"
+    except Exception as err:
+        _LOGGER.error("Unexpected UDOT credential check failure (%s)", type(err).__name__)
+        return "unknown"
     finally:
         lease.release()
     return None
@@ -103,10 +146,12 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
         self._key = ""
         self._title = _TITLE
         self._mode = "radius"
+        self._old_key: str | None = None
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Verify the key before collecting potentially lengthy route geometry."""
         error = None
-        if user_input:
+        if user_input is not None:
             self._title = user_input.get("title", "").strip() or _TITLE
             self._mode = user_input.get("mode", "radius")
             key = user_input["api_key"].strip()
@@ -129,6 +174,7 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_scope(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Validate and store the selected feeds and coverage."""
         error = None
         if user_input is not None:
             options, error = await self.hass.async_add_executor_job(_settings, self._mode, user_input)
@@ -143,31 +189,65 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+        """Remember the rejected credential across a multi-step repair."""
+        self._old_key = entry_data.get("api_key", "").strip()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Repair every scope sharing this rejected key in one operation."""
         return await self._replace_key(self._get_reauth_entry(), "reauth_confirm", user_input)
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Replace the key for a single scope unless the owner selects all."""
         return await self._replace_key(self._get_reconfigure_entry(), "reconfigure", user_input)
 
     async def _replace_key(
         self, entry: ConfigEntry, step: str, user_input: dict[str, Any] | None
     ) -> ConfigFlowResult:
         error = None
-        if user_input:
+        old_key = entry.data["api_key"].strip()
+        if self._old_key is None:
+            self._old_key = old_key
+        if self._old_key != old_key:
+            return self.async_abort(reason="credential_changed")
+
+        def siblings() -> list[ConfigEntry]:
+            """Find matching entries again after validation yields to another flow."""
+            return [
+                other
+                for other in self.hass.config_entries.async_entries(DOMAIN)
+                if other.entry_id != entry.entry_id and other.data.get("api_key", "").strip() == old_key
+            ]
+
+        if user_input is not None:
             key = user_input["api_key"].strip()
             if not (error := await _check_key(self.hass, key)):
+                if entry.data["api_key"].strip() != old_key:
+                    return self.async_abort(reason="credential_changed")
+                if step == "reauth_confirm" or user_input.get("update_shared"):
+                    for other in siblings():
+                        self.hass.config_entries.async_update_entry(
+                            other, data={**other.data, "api_key": key}
+                        )
+                        for repair in list(other.async_get_active_flows(self.hass, {"reauth"})):
+                            self.hass.config_entries.flow.async_abort(repair["flow_id"])
+                        if other.disabled_by is None:
+                            self.hass.config_entries.async_schedule_reload(other.entry_id)
                 return self.async_update_reload_and_abort(entry, data_updates={"api_key": key})
+        fields = {_KEY: _PASSWORD}
+        if step == "reconfigure" and siblings():
+            fields[probatio.Optional("update_shared", default=False)] = selector.BooleanSelector()
         return self.async_show_form(
             step_id=step,
-            data_schema=probatio.Schema({_KEY: _PASSWORD}),
+            description_placeholders={"scope": entry.title, "count": str(len(siblings()) + 1)},
+            data_schema=probatio.Schema(fields),
             errors={"base": error} if error else {},
         )
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlowWithReload:
+        """Keep a scope's configuration and its entity identities together."""
         return ScopeOptionsFlow()
 
 
@@ -177,6 +257,7 @@ class ScopeOptionsFlow(OptionsFlowWithReload):
     _mode = "radius"
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Choose which coverage-specific settings to show."""
         self._mode = self.config_entry.options.get("mode", "radius")
         if user_input and user_input.get("mode") in _MODES:
             self._mode = user_input["mode"]
@@ -191,6 +272,7 @@ class ScopeOptionsFlow(OptionsFlowWithReload):
         )
 
     async def async_step_scope(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Replace options so cleared filters and unused geometry are discarded."""
         error = None
         if user_input is not None:
             options, error = await self.hass.async_add_executor_job(_settings, self._mode, user_input)

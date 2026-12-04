@@ -4,6 +4,7 @@
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
@@ -16,7 +17,7 @@ from typing import Never
 import aiohttp
 
 from .definitions import API_ORIGIN, FEEDS
-from .records import MalformedFeed, TrafficRecord, normalize_records
+from .records import MalformedFeed, ParsedFeed, TrafficRecord, normalize_feed
 
 REQUEST_SPACING_SECONDS = 6.1
 REQUEST_TIMEOUT_SECONDS = 25
@@ -28,9 +29,14 @@ VALIDATION_FEED = "alerts"
 DEFAULT_PAUSE_SECONDS = 60
 INITIAL_RETRY_SECONDS = 30
 MAX_RETRY_SECONDS = 300
+MAX_PROVIDER_PAUSE_SECONDS = 900
+KEY_TRUST_SECONDS = 600
+MIN_FORCED_AGE_SECONDS = 30
 
 AUTH_REJECTED = "UDOT rejected the developer API key"
 RATE_PAUSED = "UDOT paused metadata requests"
+INCOMPLETE_FEED = "UDOT supplied an incomplete feed"
+_LOGGER = logging.getLogger(__name__)
 _AUTH_HINTS = (
     "invalid api key",
     "invalid developer api key",
@@ -46,13 +52,23 @@ _AUTH_HINTS = (
 )
 _RATE_HINTS = ("too many requests", "rate limit", "throttl")
 _XML_ERROR = re.compile(
-    rb"\s*(?:<\?xml[^>]*\?>\s*)?<error>\s*<message>([^<>]{1,256})</message>\s*</error>\s*",
+    rb"\s*(?:<\?xml[^>]*\?>\s*)?<error(?:\s+[^<>]*)?>\s*(.*?)</error>\s*",
+    re.IGNORECASE | re.DOTALL,
+)
+_XML_MESSAGE = re.compile(
+    rb"<message(?:\s+[^<>]*)?>\s*(?:<!\[CDATA\[([^<>]{1,256})\]\]>|([^<>]{1,256}))\s*</message>",
     re.IGNORECASE,
 )
 
 
 class FeedError(Exception):
     """A transport or payload problem safe to display without provider data."""
+
+    def __init__(self, message: str, *, row_count: int | None = None, rejected_rows: int = 0) -> None:
+        """Keep safe completeness counts when an array could not be accepted."""
+        super().__init__(message)
+        self.row_count = row_count
+        self.rejected_rows = rejected_rows
 
 
 class AuthError(FeedError):
@@ -80,6 +96,9 @@ class FeedSnapshot:
     is_available: bool = False
     last_success: datetime | None = None
     error: str | None = None
+    row_count: int | None = None
+    rejected_rows: int = 0
+    last_received: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -92,16 +111,40 @@ class _FeedSlot:
     completed_at: float = -1.0
     due_at: float = -1.0
 
-    def succeeded(self, records: tuple[TrafficRecord, ...], current: float, ttl: int) -> None:
-        """Publish a complete successful array and start a new cache lifetime."""
-        self.snapshot = FeedSnapshot(records, is_available=True, last_success=datetime.now(UTC))
+    def publish(self, parsed: ParsedFeed, current: float, ttl: int) -> None:
+        """Make valid rows usable without treating an incomplete array as authoritative."""
+        previous = self.snapshot
+        received = datetime.now(UTC)
+        is_complete = parsed.rejected_rows == 0
+        records = parsed.records
+        if not is_complete:
+            # An unidentified malformed row could be any previously seen record.
+            # Keep all previous IDs until a complete array proves their absence.
+            retained = {record.identifier: record for record in previous.records}
+            retained.update((record.identifier, record) for record in records)
+            records = tuple(retained.values())
+        self.snapshot = FeedSnapshot(
+            records=previous.records if previous.records == records else records,
+            is_available=is_complete,
+            last_success=received if is_complete else previous.last_success,
+            error=None if is_complete else INCOMPLETE_FEED,
+            row_count=parsed.row_count,
+            rejected_rows=parsed.rejected_rows,
+            last_received=received,
+        )
         self.attempts_failed = 0
         self.completed_at = current
         self.due_at = current + ttl
 
-    def failed(self, reason: str, current: float, resume_at: float = -1.0) -> None:
+    def failed(self, error: FeedError, current: float, resume_at: float = -1.0) -> None:
         """Keep all prior good records and back off this feed independently."""
-        self.snapshot = replace(self.snapshot, is_available=False, error=reason)
+        self.snapshot = replace(
+            self.snapshot,
+            is_available=False,
+            error=str(error),
+            row_count=self.snapshot.row_count if error.row_count is None else error.row_count,
+            rejected_rows=self.snapshot.rejected_rows if error.row_count is None else error.rejected_rows,
+        )
         self.completed_at = current
         self.attempts_failed += 1
         retry = min(MAX_RETRY_SECONDS, INITIAL_RETRY_SECONDS * 2 ** min(self.attempts_failed - 1, 4))
@@ -120,7 +163,11 @@ def _retry_after(header: str | None) -> float:
             delay = (instant.replace(tzinfo=instant.tzinfo or UTC) - datetime.now(UTC)).total_seconds()
         except ValueError, OverflowError, TypeError:
             return DEFAULT_PAUSE_SECONDS
-    return max(REQUEST_SPACING_SECONDS, delay) if isfinite(delay) else DEFAULT_PAUSE_SECONDS
+    if not isfinite(delay):
+        return DEFAULT_PAUSE_SECONDS
+    if delay > MAX_PROVIDER_PAUSE_SECONDS:
+        _LOGGER.warning("UDOT requested a pause longer than the maximum recovery interval")
+    return min(MAX_PROVIDER_PAUSE_SECONDS, max(REQUEST_SPACING_SECONDS, delay))
 
 
 def _invalid_json_number(_: str) -> Never:
@@ -132,7 +179,7 @@ def _error_message(payload: object) -> str | None:
     """Find a recognized message field in the provider's JSON error envelope."""
     if isinstance(payload, dict):
         envelope = {name.casefold(): value for name, value in payload.items()}
-        payload = envelope.get("message", envelope.get("error"))
+        payload = envelope.get("message") or envelope.get("error")
         if isinstance(payload, dict):
             payload = next((value for name, value in payload.items() if name.casefold() == "message"), None)
     return payload if isinstance(payload, str) else None
@@ -151,8 +198,8 @@ def _raise_provider_error(message: str | None, retry_after: str | None = None) -
 
 def _read_error_body(body: bytearray) -> str | None:
     """Recognize JSON or UDOT's XML envelope without evaluating XML entities."""
-    if match := _XML_ERROR.fullmatch(body):
-        return match[1].decode("utf-8", errors="replace")
+    if (match := _XML_ERROR.fullmatch(body)) and (message := _XML_MESSAGE.search(match[1])):
+        return (message[1] or message[2]).decode("utf-8", errors="replace")
     try:
         return _error_message(json.loads(body))
     except ValueError, RecursionError:
@@ -171,39 +218,116 @@ async def _async_bounded_body(response: aiohttp.ClientResponse, limit: int) -> b
     return body
 
 
-def _parse_feed(source: str, body: bytearray) -> tuple[TrafficRecord, ...]:
+def _parse_feed(source: str, body: bytearray) -> ParsedFeed:
     """Decode and validate one bounded response outside Home Assistant's loop."""
     try:
         payload = json.loads(body, parse_constant=_invalid_json_number)
         if not isinstance(payload, list) and len(body) <= MAX_ERROR_BYTES:
             _raise_provider_error(_error_message(payload))
-        return normalize_records(source, payload)
+        return normalize_feed(source, payload)
     except MalformedFeed as err:
-        raise FeedError(str(err)) from None
+        raise FeedError(str(err), row_count=err.row_count, rejected_rows=err.rejected_rows) from None
     except ValueError, RecursionError:
+        if len(body) <= MAX_ERROR_BYTES:
+            _raise_provider_error(_read_error_body(body))
         raise FeedError("UDOT returned invalid JSON metadata") from None
+
+
+class RequestBudget:
+    """Pace requests and honor throttles across credentials in one HA instance."""
+
+    def __init__(self) -> None:
+        """Let validation take the next available start without changing the quota."""
+        self.next_start = -1.0
+        self.pause_until = -1.0
+        self._key_checks = 0
+        self._normal_turn = asyncio.Event()
+        self._normal_turn.set()
+
+    def pause(self, seconds: float) -> None:
+        """Apply a bounded provider quiet period to all waiting metadata work."""
+        now = asyncio.get_running_loop().time()
+        self.pause_until = max(self.pause_until, now + min(seconds, MAX_PROVIDER_PAUSE_SECONDS))
+
+    async def async_reserve(self, *, is_key_check: bool) -> None:
+        """Reserve an eligible start atomically on the loop, without sleeping inside a lock."""
+        loop = asyncio.get_running_loop()
+        if is_key_check:
+            self._key_checks += 1
+            self._normal_turn.clear()
+        try:
+            while True:
+                now = loop.time()
+                if now < self.pause_until:
+                    raise _RateResponse(delay=0)
+                if self._key_checks and not is_key_check:
+                    await self._normal_turn.wait()
+                elif (delay := self.next_start - now) > 0:
+                    await asyncio.sleep(delay)
+                else:
+                    self.next_start = now + REQUEST_SPACING_SECONDS
+                    return
+        finally:
+            if is_key_check:
+                self._key_checks -= 1
+                if not self._key_checks:
+                    self._normal_turn.set()
 
 
 class TrafficGateway:
     """Coordinate feed-specific caches and a shared start-time request quota."""
 
-    def __init__(self, session: aiohttp.ClientSession, api_key: str) -> None:
+    def __init__(
+        self, session: aiohttp.ClientSession, api_key: str, budget: RequestBudget | None = None
+    ) -> None:
         """Use the supplied Home Assistant session and keep the key private."""
         self._session = session
         self._api_key = api_key.strip()
         if not self._api_key:
             raise AuthError("Enter a UDOT developer API key")
         self._slots = {feed: _FeedSlot() for feed in FEEDS}
-        self._quota_lock = asyncio.Lock()
-        self._next_start = -1.0
-        self._provider_pause = -1.0
+        self._budget = budget if budget is not None else RequestBudget()
         self._is_key_rejected = False
+        self._key_confirmed_at: float | None = None
+
+    def get_snapshots(self, sources: Iterable[str]) -> dict[str, FeedSnapshot]:
+        """Read cached feed state on the event loop without starting a request."""
+        return {name: self._slots[name].snapshot for name in sources}
+
+    def get_fresh_sources(self, sources: Iterable[str]) -> tuple[str, ...]:
+        """Find complete cached snapshots a starting scope can publish immediately."""
+        if self._is_key_rejected:
+            raise AuthError(AUTH_REJECTED)
+        now = asyncio.get_running_loop().time()
+        return tuple(
+            name
+            for name in sources
+            if (slot := self._slots[name]).snapshot.is_available and slot.due_at > now
+        )
+
+    def diagnostics(self, sources: Iterable[str]) -> dict[str, object]:
+        """Return timing and retry counts without exposing identity or request data."""
+        now = asyncio.get_running_loop().time()
+        return {
+            "provider_pause_remaining_s": max(0, round(self._budget.pause_until - now, 1)),
+            "is_key_rejected": self._is_key_rejected,
+            "sources": {
+                name: {
+                    "attempts_failed": slot.attempts_failed,
+                    "due_in_s": max(0, round(slot.due_at - now, 1)),
+                }
+                for name in sources
+                if (slot := self._slots.get(name)) is not None
+            },
+        }
 
     async def async_validate(self) -> None:
         """Check one documented feed under the same quota as regular updates."""
         started = asyncio.get_running_loop().time()
+        if self._key_confirmed_at is not None and started - self._key_confirmed_at < KEY_TRUST_SECONDS:
+            return
         snapshot = await self._async_get_feed(VALIDATION_FEED, started, is_forced=True, is_key_check=True)
-        if not snapshot.is_available:
+        if self._key_confirmed_at is None or started - self._key_confirmed_at >= KEY_TRUST_SECONDS:
             raise FeedError(snapshot.error or "UDOT did not return an available feed")
 
     async def async_refresh(self, sources: Iterable[str], *, force: bool = False) -> dict[str, FeedSnapshot]:
@@ -244,10 +368,15 @@ class TrafficGateway:
         async with slot.lock:
             if self._is_key_rejected and not is_key_check:
                 raise AuthError(AUTH_REJECTED)
-            if slot.completed_at >= started or (not is_forced and loop.time() < slot.due_at):
+            now = loop.time()
+            if slot.completed_at >= started or (
+                not is_key_check
+                and now < slot.due_at
+                and (not is_forced or now - slot.completed_at < MIN_FORCED_AGE_SECONDS)
+            ):
                 return slot.snapshot
             try:
-                records = await self._async_read(name, is_key_check=is_key_check)
+                parsed = await self._async_read(name, is_key_check=is_key_check)
             except AuthError:
                 self._reject_key()
                 raise
@@ -256,51 +385,41 @@ class TrafficGateway:
                 # could not start because another feed was throttled.
                 current = loop.time()
                 if not (slot.snapshot.is_available and current < slot.due_at and err.delay == 0):
-                    slot.failed(str(err), current, self._provider_pause)
+                    slot.failed(err, current, self._budget.pause_until)
             except FeedError as err:
-                slot.failed(str(err), loop.time())
+                slot.failed(err, loop.time())
             else:
                 if self._is_key_rejected and not is_key_check:
                     raise AuthError(AUTH_REJECTED)
                 self._is_key_rejected = False
-                slot.succeeded(records, loop.time(), FEEDS[name].interval)
+                self._key_confirmed_at = loop.time()
+                slot.publish(parsed, self._key_confirmed_at, FEEDS[name].interval)
             return slot.snapshot
 
     def _reject_key(self) -> None:
         """Make every shared feed unavailable without discarding its last data."""
+        # No await here: other workers recheck the credential before publishing success.
         self._is_key_rejected = True
+        self._key_confirmed_at = None
         for slot in self._slots.values():
             slot.snapshot = replace(slot.snapshot, is_available=False, error=AUTH_REJECTED)
             slot.due_at = -1.0
 
-    async def _async_reserve_start(self, *, is_key_check: bool) -> None:
-        """Wait to start one attempt and respect new throttle or auth state."""
-        loop = asyncio.get_running_loop()
-        async with self._quota_lock:
-            delay = self._next_start - loop.time()
-            if delay > 0 and self._provider_pause <= loop.time():
-                await asyncio.sleep(delay)
-            current = loop.time()
-            if self._is_key_rejected and not is_key_check:
-                raise AuthError(AUTH_REJECTED)
-            if current < self._provider_pause:
-                raise _RateResponse(delay=0)
-            self._next_start = current + REQUEST_SPACING_SECONDS
-
-    async def _async_read(self, name: str, *, is_key_check: bool) -> tuple[TrafficRecord, ...]:
+    async def _async_read(self, name: str, *, is_key_check: bool) -> ParsedFeed:
         """Retry transient HTTP failures and remember any pause immediately."""
         for attempt in range(MAX_ATTEMPTS):
             try:
-                await self._async_reserve_start(is_key_check=is_key_check)
+                await self._budget.async_reserve(is_key_check=is_key_check)
+                if self._is_key_rejected and not is_key_check:
+                    raise AuthError(AUTH_REJECTED)
                 body = await self._async_request(name)
                 return await asyncio.to_thread(_parse_feed, name, body)
             except _RateResponse as err:
                 if err.delay:
-                    self._provider_pause = max(
-                        self._provider_pause, asyncio.get_running_loop().time() + err.delay
-                    )
+                    self._budget.pause(err.delay)
                 raise
-            except aiohttp.ClientError, TimeoutError, OSError, _Retryable:
+            except (aiohttp.ClientError, TimeoutError, OSError, _Retryable) as err:
+                _LOGGER.debug("UDOT %s request attempt %d failed (%s)", name, attempt + 1, type(err).__name__)
                 if attempt + 1 == MAX_ATTEMPTS:
                     raise FeedError("UDOT could not complete the metadata request") from None
         raise FeedError("UDOT could not complete the metadata request")

@@ -176,6 +176,8 @@ def udot_api(monkeypatch):
         return bytearray(dumps(result).encode())
 
     monkeypatch.setattr(gateway, "REQUEST_SPACING_SECONDS", 0)
+    monkeypatch.setattr(gateway, "MIN_FORCED_AGE_SECONDS", 0)
+    monkeypatch.setattr(gateway, "INITIAL_RETRY_SECONDS", 0)
     monkeypatch.setattr(gateway.TrafficGateway, "_async_request", request)
     monkeypatch.setattr(camera, "async_create_clientsession", lambda *_args, **_kwargs: camera_session)
     return reports, metadata_requests, camera_session
@@ -201,7 +203,7 @@ async def _add_scope(
             "record_limit": record_limit,
             "is_unlocated_included": True,
             "roads": "",
-            "direction": "",
+            "direction": "all",
         },
     )
     assert result["type"] == FlowResultType.CREATE_ENTRY
@@ -407,7 +409,7 @@ async def test_options_reload_and_reauthentication_keep_ids(hass, udot_api) -> N
             "sources": ["events"],
             "record_limit": 2,
             "roads": "",
-            "direction": "",
+            "direction": "all",
             "is_unlocated_included": True,
         },
     )

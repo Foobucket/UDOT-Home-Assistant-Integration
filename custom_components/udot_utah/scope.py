@@ -11,9 +11,9 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import pairwise
 from math import atan2, cos, hypot, inf, isfinite, radians, sin
-from typing import Any
+from typing import Any, Never
 
-from .records import TrafficRecord
+from .records import TrafficRecord, read_number
 
 type Point = tuple[float, float]
 type Line = tuple[Point, ...]
@@ -21,7 +21,7 @@ type Lines = tuple[Line, ...]
 type Box = tuple[float, float, float, float]
 
 EARTH_RADIUS_KM = 6371.0088
-MAX_CORRIDOR_POINTS = 1000
+MAX_CORRIDOR_POINTS = 5000
 MAX_CORRIDOR_LINES = 50
 MAX_CORRIDOR_TEXT = 200_000
 MAX_ROADS_TEXT = 2000
@@ -29,7 +29,8 @@ INDEX_LEAF_SIZE = 8
 
 _ROUTE = re.compile(
     r"(?<!\w)(interstate|i|us(?:\s+(?:route|highway|hwy))?|"
-    r"state\s+(?:route|road|highway|hwy)|sr|ut(?:ah)?)[\s-]*(\d{1,4}[a-z]?)(?!\w)"
+    r"state\s+(?:route|road|highway|hwy)|sr|ut(?:ah)?)[\s-]*(\d{1,4})([a-z]{0,2})(?!\w)"
+    r"(?:\s+(northbound|southbound|eastbound|westbound|[nsew]b)\b)?"
 )
 _DIRECTION = {
     key: f"{cardinal}bound"
@@ -37,6 +38,23 @@ _DIRECTION = {
     for key in (cardinal, f"{cardinal}bound", cardinal[0], f"{cardinal[0]}b")
 }
 _BOTH_DIRECTIONS = frozenset({"", "any", "anydirection", "all", "alldirections", "both", "bothdirections"})
+_TRAVEL_DIRECTION_SOURCES = frozenset({"events", "messagesigns"})
+_ROAD_WORDS = {"hwy": "highway", "pkwy": "parkway", "st": "street", "rd": "road", "blvd": "boulevard"}
+
+
+class ScopeInputError(ValueError):
+    """Identify the scope form field and its translated error message."""
+
+    def __init__(self, field: str, translation_key: str, message: str) -> None:
+        """Keep a field-specific setup error alongside the readable explanation."""
+        super().__init__(message)
+        self.field = field
+        self.translation_key = translation_key
+
+
+def _invalid_geojson_constant(_: str) -> Never:
+    """Reject NaN and infinity anywhere in route JSON, including metadata."""
+    raise ValueError("corridor must contain valid JSON values")
 
 
 def _bounded(value: object, name: str, minimum: float, maximum: float) -> float:
@@ -66,7 +84,9 @@ def _line_sources(document: object) -> Sequence[Any]:
         return (document.get("coordinates"),)
     if kind == "MultiLineString":
         lines = document.get("coordinates")
-        if isinstance(lines, list | tuple) and 0 < len(lines) <= MAX_CORRIDOR_LINES:
+        if isinstance(lines, list | tuple) and len(lines) > MAX_CORRIDOR_LINES:
+            raise ScopeInputError("corridor", "corridor_too_large", "corridor has too many lines")
+        if isinstance(lines, list | tuple) and lines:
             return lines
     raise ValueError("corridor must contain LineString or MultiLineString geometries")
 
@@ -75,27 +95,26 @@ def _parse_route(value: object) -> Lines:
     """Decode a limited-size GeoJSON route and discard optional altitude."""
     if isinstance(value, str):
         if len(value) > MAX_CORRIDOR_TEXT:
-            raise ValueError("corridor GeoJSON is too long")
+            raise ScopeInputError("corridor", "corridor_too_large", "corridor GeoJSON is too long")
         try:
-            value = json.loads(value)
+            value = json.loads(value, parse_constant=_invalid_geojson_constant)
         except ValueError, RecursionError:
             raise ValueError("corridor must be valid GeoJSON") from None
 
+    lines: Sequence[Any]
     if isinstance(value, Mapping) and value.get("type") == "FeatureCollection":
         features = value.get("features")
-        if (
-            "crs" in value
-            or not isinstance(features, list | tuple)
-            or not 0 < len(features) <= MAX_CORRIDOR_LINES
-        ):
-            raise ValueError("corridor feature collection is invalid or excessive")
+        if "crs" in value or not isinstance(features, list | tuple) or not features:
+            raise ValueError("corridor feature collection is invalid")
+        if len(features) > MAX_CORRIDOR_LINES:
+            raise ScopeInputError("corridor", "corridor_too_large", "corridor has too many features")
         if any(not isinstance(feature, Mapping) or feature.get("type") != "Feature" for feature in features):
             raise ValueError("corridor feature collection must contain Features")
         lines = [line for feature in features for line in _line_sources(feature)]
     else:
         lines = _line_sources(value)
     if len(lines) > MAX_CORRIDOR_LINES:
-        raise ValueError("corridor has too many lines")
+        raise ScopeInputError("corridor", "corridor_too_large", "corridor has too many lines")
 
     total = 0
     parsed = []
@@ -104,7 +123,7 @@ def _parse_route(value: object) -> Lines:
             raise ValueError("corridor lines need at least two positions")
         total += len(line)
         if total > MAX_CORRIDOR_POINTS:
-            raise ValueError("corridor has too many positions")
+            raise ScopeInputError("corridor", "corridor_too_large", "corridor has too many positions")
         points = []
         for position in line:
             if not isinstance(position, list | tuple) or len(position) not in (2, 3):
@@ -121,25 +140,54 @@ def _parse_route(value: object) -> Lines:
 
 
 @lru_cache(maxsize=4096)
-def _road_keys(label: str) -> frozenset[str]:
+def _road_label(label: str) -> tuple[str, tuple[tuple[str, str | None], ...]]:
     """Find normalized route IDs within agency labels and plain road names."""
     text = label.casefold().replace(".", "")
-    words = " ".join(re.findall(r"[^\W_]+", text))
-    keys = {words} if words else set()
-    for designation, digits in _ROUTE.findall(text):
+    words = re.findall(r"[^\W_]+", text)
+    routes = []
+    for designation, digits, suffix, travel in _ROUTE.findall(text):
         if designation.startswith("i"):
             system = "i"
         elif designation.startswith("us"):
             system = "us"
         else:
             system = "sr"
-        keys.add(f"{system}-{digits.lstrip('0') or '0'}")
-    return frozenset(keys)
+        direction = _DIRECTION.get(travel or suffix)
+        route_suffix = suffix if suffix and suffix not in _DIRECTION else ""
+        routes.append((f"{system}-{int(digits)}{route_suffix}", direction))
+    return " ".join(_ROAD_WORDS.get(word, word) for word in words), tuple(routes)
 
 
 def _direction_key(label: str) -> str:
     """Ignore punctuation and spaces in compass direction labels."""
     return re.sub(r"[\s./_-]", "", label.casefold())
+
+
+@dataclass(frozen=True, slots=True)
+class _RoadFilter:
+    """Match a complete highway identification or a contiguous named-road phrase."""
+
+    phrase: str
+    route: str | None = None
+    direction: str | None = None
+
+    @classmethod
+    def parse(cls, value: str) -> _RoadFilter:
+        """Keep an explicit direction on a numbered-road filter."""
+        phrase, routes = _road_label(value)
+        if len(routes) == 1 and _ROUTE.fullmatch(value.casefold().replace(".", "")):
+            route, direction = routes[0]
+            return cls(phrase, route, direction)
+        return cls(phrase)
+
+    def matches(self, words: str, routes: tuple[tuple[str, str | None], ...], direction: str | None) -> bool:
+        """Avoid treating a partial street-name token or conflicting bearing as a match."""
+        if self.route is None:
+            return f" {self.phrase} " in f" {words} "
+        return any(
+            route == self.route and (self.direction is None or (bearing or direction) == self.direction)
+            for route, bearing in routes
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,28 +259,25 @@ class _Segment:
         """Return the signed side of a point in the segment's local plane."""
         return self.dx * (point[1] - self.start[1]) - self.dy * (point[0] - self.start[0])
 
-    def is_close_to(self, other: _Segment, buffer_squared: float) -> bool:
-        """Check crossing followed by the closest noncrossing endpoints."""
+    def separation_squared(self, other: _Segment) -> float:
+        """Measure separation between finite segments, including zero at a crossing."""
         if (
             _intersects(self.box, other.box)
             and self.orientation(other.start) * self.orientation(other.end) <= 0
             and other.orientation(self.start) * other.orientation(self.end) <= 0
         ):
-            return True
-        return (
-            min(
-                self.distance_squared(other.start),
-                self.distance_squared(other.end),
-                other.distance_squared(self.start),
-                other.distance_squared(self.end),
-            )
-            <= buffer_squared
+            return 0.0
+        return min(
+            self.distance_squared(other.start),
+            self.distance_squared(other.end),
+            other.distance_squared(self.start),
+            other.distance_squared(self.end),
         )
 
 
 def _segments(lines: Lines, local: _LocalMap) -> tuple[_Segment, ...]:
     """Project each distinct vertex once within its own line."""
-    output = []
+    output: list[_Segment] = []
     for line in lines:
         points = tuple(map(local.project, line))
         pairs = pairwise(points) if len(points) > 1 else ((points[0], points[0]),)
@@ -264,16 +309,23 @@ class _Index:
         middle = len(pieces) // 2
         return cls(extent, children=(cls.build(pieces[:middle]), cls.build(pieces[middle:])))
 
-    def contains_nearby(self, segment: _Segment, target: Box, buffer_squared: float) -> bool:
-        """Search only branches and segments intersecting the buffered report box."""
+    def nearest_squared(self, segment: _Segment, target: Box) -> float:
+        """Find separation to route segments within the buffered report box."""
         if not _intersects(self.extent, target):
-            return False
+            return inf
+        best = inf
         if self.children:
-            return any(child.contains_nearby(segment, target, buffer_squared) for child in self.children)
-        return any(
-            _intersects(part.box, target) and segment.is_close_to(part, buffer_squared)
-            for part in self.segments
-        )
+            for child in self.children:
+                best = min(best, child.nearest_squared(segment, target))
+                if not best:
+                    return 0.0
+        else:
+            for part in self.segments:
+                if _intersects(part.box, target):
+                    best = min(best, segment.separation_squared(part))
+                    if not best:
+                        return 0.0
+        return best
 
 
 def _selection_lines(record: TrafficRecord) -> Lines:
@@ -283,6 +335,21 @@ def _selection_lines(record: TrafficRecord) -> Lines:
     if record.longitude is None or record.latitude is None:
         return ()
     return (((record.longitude, record.latitude),),)
+
+
+def _recency_rank(record: TrafficRecord) -> float:
+    """Sort known timestamps newest first and let undated records sort last."""
+    for name in ("last_updated", "reported"):
+        if (seconds := read_number(record.attributes.get(name))) is not None and seconds > 0:
+            return -seconds
+    return inf
+
+
+def _identifier_rank(identifier: str) -> tuple[int, int, str]:
+    """Give numeric IDs a stable numeric rather than lexicographic tie-breaker."""
+    if len(identifier) <= 32 and identifier.isascii() and identifier.removeprefix("-").isdigit():
+        return (0, int(identifier), identifier)
+    return (1, 0, identifier)
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,6 +369,7 @@ class Scope:
     _map: _LocalMap | None = field(init=False, repr=False, compare=False)
     _route: _Index | None = field(init=False, repr=False, compare=False)
     _reference: Point = field(init=False, repr=False, compare=False)
+    _road_filters: tuple[_RoadFilter, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Prepare spatial selection once for the lifetime of a config scope."""
@@ -317,6 +385,7 @@ class Scope:
         object.__setattr__(self, "_map", local)
         object.__setattr__(self, "_route", route)
         object.__setattr__(self, "_reference", reference)
+        object.__setattr__(self, "_road_filters", tuple(_RoadFilter.parse(label) for label in self.roads))
 
     @classmethod
     def create(cls, settings: Mapping[str, Any]) -> Scope:
@@ -330,18 +399,31 @@ class Scope:
             longitude = _bounded(longitude, "longitude", -180, 180)
         radius = _bounded(settings.get("radius_km", 50), "radius", 0.1, 1000)
         buffer = _bounded(settings.get("buffer_km", 2), "buffer", 0.1, 100)
-        corridor = _parse_route(settings.get("corridor")) if mode == "corridor" else ()
+        corridor: Lines = ()
+        if mode == "corridor":
+            try:
+                corridor = _parse_route(settings.get("corridor"))
+            except ScopeInputError:
+                raise
+            except ValueError as err:
+                raise ScopeInputError("corridor", "invalid_corridor", str(err)) from None
         roads_text = settings.get("roads", "")
         if not isinstance(roads_text, str) or len(roads_text) > MAX_ROADS_TEXT:
-            raise ValueError("roads must be a brief comma-separated list")
-        roads = frozenset(key for label in roads_text.split(",") for key in _road_keys(label))
+            raise ScopeInputError("roads", "invalid_roads", "roads must be a brief comma-separated list")
+        roads = frozenset(
+            label for part in roads_text.split(",") if (label := part.strip()) and _road_label(label)[0]
+        )
         direction_text = settings.get("direction")
         if direction_text is not None and not isinstance(direction_text, str):
-            raise ValueError("direction must be a compass label or blank")
+            raise ScopeInputError(
+                "direction", "invalid_direction", "direction must be a compass label or blank"
+            )
         direction_key = _direction_key(direction_text or "")
         direction = _DIRECTION.get(direction_key)
         if direction is None and direction_key not in _BOTH_DIRECTIONS:
-            raise ValueError("choose northbound, southbound, eastbound, westbound or all directions")
+            raise ScopeInputError(
+                "direction", "invalid_direction", "choose a travel direction or all directions"
+            )
         is_unlocated_included = settings.get("is_unlocated_included", True)
         if not isinstance(is_unlocated_included, bool):
             raise ValueError("unlocated selection must be true or false")  # noqa: TRY004 - Config flow contract.
@@ -363,51 +445,54 @@ class Scope:
 
     def _matches_metadata(self, record: TrafficRecord) -> bool:
         """Apply the chosen road and direction only where UDOT specifies them."""
-        if (
-            self.roads
-            and record.roadway
-            and (road_keys := _road_keys(record.roadway))
-            and self.roads.isdisjoint(road_keys)
-        ):
-            return False
-        if self.direction and record.direction and record.source != "snowplows":
+        direction = None
+        if record.direction and record.source in _TRAVEL_DIRECTION_SOURCES:
             direction = _DIRECTION.get(_direction_key(record.direction))
-            if direction is not None and direction != self.direction:
+        if self.direction and direction and direction != self.direction:
+            return False
+        if self._road_filters and record.roadway:
+            phrase, routes = _road_label(record.roadway)
+            if phrase and not any(road.matches(phrase, routes, direction) for road in self._road_filters):
                 return False
         return True
 
-    def _route_matches(self, segments: tuple[_Segment, ...]) -> bool:
-        """Find an indexed route crossing or a segment within the buffer."""
+    def _route_distance(self, segments: tuple[_Segment, ...]) -> float:
+        """Find the closest buffered route segment, ignoring the route's first vertex."""
         if self._route is None:
-            return True
+            return inf
         padding = self.buffer_km
+        distance = inf
         for segment in segments:
             left, bottom, right, top = segment.box
             bounds = (left - padding, bottom - padding, right + padding, top + padding)
-            if self._route.contains_nearby(segment, bounds, padding * padding):
-                return True
-        return False
+            distance = min(distance, self._route.nearest_squared(segment, bounds))
+            if not distance:
+                break
+        return distance
 
     def select(self, records: Sequence[TrafficRecord]) -> tuple[TrafficRecord, ...]:
         """Return the full matching set, ordered by distance and stable identity."""
         ranked: list[tuple[float, TrafficRecord]] = []
-        limit_squared = self.radius_km**2 if self.mode == "radius" else inf
         for record in records:
             if not self._matches_metadata(record):
                 continue
             lines = _selection_lines(record)
             if not lines:
                 if self.is_unlocated_included:
-                    ranked.append((inf, record))
+                    rank = _recency_rank(record) if self._map is None else inf
+                    ranked.append((rank, record))
                 continue
             if self._map is None:
-                ranked.append((0.0, record))
+                ranked.append((_recency_rank(record), record))
                 continue
             segments = _segments(lines, self._map)
-            if not self._route_matches(segments):
+            if self._route is not None:
+                distance = self._route_distance(segments)
+                if distance <= self.buffer_km**2:
+                    ranked.append((distance, record))
                 continue
             distance = min(part.distance_squared(self._reference) for part in segments)
-            if distance <= limit_squared:
+            if self.mode != "radius" or distance <= self.radius_km**2:
                 ranked.append((distance, record))
-        ranked.sort(key=lambda item: (item[0], item[1].source, item[1].identifier))
+        ranked.sort(key=lambda item: (item[0], item[1].source, _identifier_rank(item[1].identifier)))
         return tuple(record for _, record in ranked)

@@ -18,6 +18,7 @@ get_briefing:
       selector:
         select:
           multiple: true
+          translation_key: source
           options:
             - events
             - alerts
@@ -48,6 +49,7 @@ get_geojson:
       selector:
         select:
           multiple: true
+          translation_key: source
           options:
             - events
             - alerts
@@ -59,6 +61,14 @@ get_geojson:
             - forecast
             - mountainpasses
             - restareas
+    include_plow_trails:
+      default: false
+      selector:
+        boolean: {}
+    include_detours:
+      default: false
+      selector:
+        boolean: {}
 
 get_report:
   fields:
@@ -71,6 +81,7 @@ get_report:
       required: true
       selector:
         select:
+          translation_key: source
           options:
             - events
             - alerts

@@ -7,28 +7,32 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from math import isfinite
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import PERCENTAGE, Platform, UnitOfSpeed, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entities import STATE_TEXT_LIMIT, FeedEntity, SelectedRecordEntity, async_discover_entities
+from .definitions import DOMAIN
+from .entities import STATE_TEXT_LIMIT, EntitySpec, FeedEntity, SelectedRecordEntity, async_discover_entities
 from .records import TrafficRecord
-from .reports import get_public_value, get_report_phase
+from .reports import get_public_value, get_report_phase, get_report_windows
 
 if TYPE_CHECKING:
     from . import UdotConfigEntry
+    from .coordinator import ScopeFeed
 
 _REPORT_FIELDS = {
     "alerts": ("message",),
     "events": ("description", "event_type"),
     "roadconditions": ("road_condition", "weather_condition"),
     "weatherstations": ("surface_status", "precipitation"),
-    "messagesigns": ("message_text", "messages"),
+    "messagesigns": ("message_text",),
     "snowplows": ("bearing",),
     "forecast": ("forecast_info",),
     "mountainpasses": ("surface_status", "forecasts"),
@@ -61,6 +65,7 @@ _PARKING_CAPACITY = (
     _Measurement("car_stalls", "Car parking capacity"),
     _Measurement("truck_stalls", "Truck parking capacity"),
 )
+_MEASUREMENTS = {"weatherstations": _STATION_MEASUREMENTS, "restareas": _PARKING_CAPACITY}
 _AS_REPORTED = {
     "weatherstations": {
         "dewpoint_temp": "Dew point as reported",
@@ -77,10 +82,11 @@ _AS_REPORTED = {
         "max_elevation": "Elevation as reported",
     },
 }
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
-    _hass: HomeAssistant, entry: UdotConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: UdotConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     """Set up per-feed summaries and discover sensors for selected reports."""
     async_add_entities(
@@ -89,23 +95,29 @@ async def async_setup_entry(
         for entity in (_MatchingRecords(entry, source), _LastSuccessfulFetch(entry, source))
     )
 
-    def create_sensors(record: TrafficRecord) -> Iterator[SensorEntity]:
+    registry = er.async_get(hass)
+
+    def is_registered(record: TrafficRecord, field: str) -> bool:
+        return (
+            registry.async_get_entity_id(
+                Platform.SENSOR, DOMAIN, f"{entry.entry_id}:{record.source}:{record.identifier}:{field}"
+            )
+            is not None
+        )
+
+    def create_sensors(record: TrafficRecord) -> Iterator[EntitySpec]:
         """Select relevant report and measurement sensors for a source record."""
         if record.source in _REPORT_FIELDS:
-            yield _Report(entry, record)
-        if record.source == "weatherstations":
-            for measurement in _STATION_MEASUREMENTS:
-                yield _MeasuredValue(entry, record, measurement)
-        if record.source == "restareas":
-            for measurement in _PARKING_CAPACITY:
-                yield _MeasuredValue(entry, record, measurement)
+            yield EntitySpec("report", partial(_Report, entry, record))
+        for measurement in _MEASUREMENTS.get(record.source, ()):
+            field = measurement.field
+            if _measurement_value(record, field) is not None or is_registered(record, field):
+                yield EntitySpec(field, partial(_MeasuredValue, entry, record, measurement))
         for field, name in _AS_REPORTED.get(record.source, {}).items():
-            if _as_text(record.attributes.get(field)) is not None:
-                yield _PublishedText(entry, record, field, name)
+            if _as_text(record.attributes.get(field)) is not None or is_registered(record, field):
+                yield EntitySpec(field, partial(_PublishedText, entry, record, field, name))
 
-    async_discover_entities(
-        entry, async_add_entities, create_sensors, transient_platform=(Platform.SENSOR, "report")
-    )
+    async_discover_entities(entry, create_sensors)
 
 
 class _MatchingRecords(FeedEntity, SensorEntity):
@@ -115,7 +127,7 @@ class _MatchingRecords(FeedEntity, SensorEntity):
 
     def __init__(self, entry: UdotConfigEntry, source: str) -> None:
         """Keep the established source-summary identity."""
-        super().__init__(entry, source, "matching", "Matching records")
+        super().__init__(entry, source, "matching")
 
     @property
     def native_value(self) -> int | None:
@@ -141,7 +153,7 @@ class _LastSuccessfulFetch(FeedEntity, SensorEntity):
 
     def __init__(self, entry: UdotConfigEntry, source: str) -> None:
         """Keep the feed's diagnostic timestamp on its existing device."""
-        super().__init__(entry, source, "last_fetch", "Last successful fetch")
+        super().__init__(entry, source, "last_fetch")
 
     @property
     def available(self) -> bool:
@@ -153,11 +165,18 @@ class _LastSuccessfulFetch(FeedEntity, SensorEntity):
         """Return the latest known successful fetch, or unknown before one succeeds."""
         return self.coordinator.get_last_success(self._source_key)
 
+    def _has_view_changed(self, previous: ScopeFeed | None, current: ScopeFeed | None) -> bool:
+        """Skip polling notifications that do not change the last complete download time."""
+        old = previous.snapshot.last_success if previous is not None else None
+        new = current.snapshot.last_success if current is not None else None
+        return old != new
+
 
 class _Report(SelectedRecordEntity, SensorEntity):
     """Expose the selected report label with bounded structured attributes."""
 
     _unrecorded_attributes = frozenset({"report"})
+    _is_incomplete_display_allowed = True
 
     def __init__(self, entry: UdotConfigEntry, record: TrafficRecord) -> None:
         """Keep one text entity per provider record."""
@@ -168,6 +187,12 @@ class _Report(SelectedRecordEntity, SensorEntity):
         """Choose readable provider text and preserve a blank sign message."""
         if (record := self.record) is None:
             return None
+        if record.source == "messagesigns":
+            messages = record.attributes.get("message_text")
+            if isinstance(messages, tuple):
+                text = " / ".join(text for message in messages if (text := _as_text(message)))
+                return text[:STATE_TEXT_LIMIT] or "No message"
+            return _as_text(messages)
         for field in _REPORT_FIELDS[record.source]:
             value = record.attributes.get(field)
             if field in {"forecast_info", "forecasts"}:
@@ -178,8 +203,6 @@ class _Report(SelectedRecordEntity, SensorEntity):
                 value = value[0]
             if text := _as_text(value):
                 return text
-        if record.source == "messagesigns":
-            return "No message" if record.attributes.get("messages") == () else None
         return record.title[:STATE_TEXT_LIMIT]
 
     @property
@@ -192,11 +215,27 @@ class _Report(SelectedRecordEntity, SensorEntity):
             "record_id": record.identifier,
             "roadway": record.roadway,
             "direction": record.direction,
+            "report_title": record.title[:STATE_TEXT_LIMIT],
+            "data_status": "complete" if self.feed and self.feed.is_available else "incomplete",
             "report": get_public_value(record.attributes),
         }
-        if record.source == "events":
+        if record.source in {"events", "alerts"}:
             attributes["published_window_phase"] = get_report_phase(record, datetime.now(UTC))
         return attributes
+
+    def _next_transition(self, now: datetime) -> datetime | None:
+        """Refresh the public schedule phase when its next boundary passes."""
+        if (record := self.record) is None or record.source not in {"events", "alerts"}:
+            return None
+        return min(
+            (
+                date
+                for window in get_report_windows(record)
+                for date in (window.start, window.end)
+                if date > now
+            ),
+            default=None,
+        )
 
 
 class _MeasuredValue(SelectedRecordEntity, SensorEntity):
@@ -214,12 +253,15 @@ class _MeasuredValue(SelectedRecordEntity, SensorEntity):
     @property
     def native_value(self) -> int | float | None:
         """Distinguish an absent reading from a reported numeric measurement."""
-        if (record := self.record) is None:
-            return None
-        value = record.attributes.get(self._field)
-        if type(value) is int or isinstance(value, float) and isfinite(value):
-            return value
+        return _measurement_value(record, self._field) if (record := self.record) is not None else None
+
+
+def _measurement_value(record: TrafficRecord, field: str) -> int | float | None:
+    """Validate a normalized reading while preserving explicit numerical zeroes."""
+    value = record.attributes.get(field)
+    if type(value) is not int and (not isinstance(value, float) or not isfinite(value)):
         return None
+    return value if field not in {"car_stalls", "truck_stalls"} or value >= 0 else None
 
 
 def _as_text(value: object) -> str | None:
@@ -235,9 +277,10 @@ def _forecast_text(value: object) -> str | None:
     """Read text or a condition from the first usable published forecast period."""
     for period in value if isinstance(value, tuple) else (value,):
         if isinstance(period, Mapping):
-            for key in ("condition", "forecast", "description"):
+            for key in ("condition_reason", "condition", "forecast", "description"):
                 if text := _as_text(period.get(key)):
-                    return text
+                    timeframe = _as_text(period.get("timeframe")) if key == "condition_reason" else None
+                    return f"{timeframe}: {text}"[:STATE_TEXT_LIMIT] if timeframe else text
         elif isinstance(period, str) and (text := _as_text(period)):
             return text
     return None
@@ -245,6 +288,8 @@ def _forecast_text(value: object) -> str | None:
 
 class _PublishedText(SelectedRecordEntity, SensorEntity):
     """Preserve source observations that lack a documented numeric unit."""
+
+    _attr_entity_registry_enabled_default = False
 
     def __init__(self, entry: UdotConfigEntry, record: TrafficRecord, field: str, name: str) -> None:
         """Assign a unique field identity independent of changes in the reading."""

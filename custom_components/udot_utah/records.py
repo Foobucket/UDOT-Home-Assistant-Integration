@@ -19,6 +19,8 @@ type Geometry = tuple[tuple[Coordinate, ...], ...]
 MAX_RECORDS = 50_000
 MAX_POINTS_PER_RECORD = 10_000
 MAX_FIELD_DEPTH = 20
+MAX_REJECTED_ROWS = 25
+ACCEPTED_ROWS_PER_REJECTION = 20
 COORDINATE_SCALE = 100_000
 
 _FIELD_CASE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -53,6 +55,21 @@ _LABEL_FIELDS = {
 class MalformedFeed(ValueError):
     """The candidate response is incomplete and cannot replace a good snapshot."""
 
+    def __init__(self, message: str, *, row_count: int | None = None, rejected_rows: int = 0) -> None:
+        """Carry only counts out of an unacceptably malformed feed."""
+        super().__init__(message)
+        self.row_count = row_count
+        self.rejected_rows = rejected_rows
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedFeed:
+    """Keep valid rows and disclose how many upstream rows could not be used."""
+
+    records: tuple[TrafficRecord, ...]
+    row_count: int
+    rejected_rows: int
+
 
 def _immutable(value: Any) -> Any:
     """Protect explicitly constructed records as well as source-parsed records."""
@@ -70,8 +87,8 @@ class TrafficRecord:
     """Stable provider identity, location and source fields from one feed.
 
     Geometry uses longitude-latitude tuples with at least two vertices per
-    line. Latitude and longitude describe a point or a line's first position.
-    Snowplow latitude and longitude always describe its reported current fix.
+    line. A line-only report has no point. Snowplow latitude and longitude
+    always describe its reported current fix.
     """
 
     source: str
@@ -123,14 +140,15 @@ def _field_value(value: Any, key: str, depth: int) -> Any:
     if key in _FLAG_FIELDS:
         return read_flag(value)
     if isinstance(value, dict):
-        fields = {}
+        fields: dict[str, Any] = {}
         for raw_key, item in value.items():
             if not isinstance(raw_key, str):
                 raise MalformedFeed("UDOT returned an invalid record field name")
             name = _field_name(raw_key)
-            if not name or name in fields:
+            normalized = _field_value(item, name, depth + 1)
+            if not name or (name in fields and fields[name] != normalized):
                 raise MalformedFeed("UDOT returned ambiguous record fields")
-            fields[name] = _field_value(item, name, depth + 1)
+            fields[name] = normalized
         return MappingProxyType(fields)
     if isinstance(value, list):
         return tuple(_field_value(item, "", depth + 1) for item in value)
@@ -157,6 +175,27 @@ def _provider_id(value: object) -> str | None:
     if isinstance(value, str):
         return value.strip() or None
     return None
+
+
+def _record_id(fields: Mapping[str, Any]) -> str | None:
+    """Keep provider IDs stable and only use a source ID with its namespace."""
+    if (identifier := _provider_id(fields.get("id"))) is not None:
+        return identifier
+    upstream = _provider_id(fields.get("source_id"))
+    agency = _label(fields, "source", "organization")
+    return f"{agency}:{upstream}" if upstream is not None and agency is not None else None
+
+
+def _raw_record_id(raw: Mapping[str, Any]) -> str | None:
+    """Recover a rejected row's identity only when its original ID is unambiguous."""
+    fields: dict[str, object] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or (name := _field_name(key)) not in {"id", "source_id", "source", "organization"}:
+            continue
+        if name in fields and fields[name] != value:
+            return None
+        fields[name] = value
+    return _record_id(fields)
 
 
 def _coordinates(lon_value: object, lat_value: object) -> Coordinate | None:
@@ -198,7 +237,7 @@ def _linework(value: object) -> tuple[Geometry, Coordinate | None]:
             raise MalformedFeed("UDOT supplied an unsupported polyline shape")
         latitude = longitude = 0
         vertices = []
-        for index, pair in enumerate(batched(_encoded_deltas(encoded), 2), start=1):
+        for index, pair in enumerate(batched(_encoded_deltas(encoded), 2, strict=False), start=1):
             if len(pair) != 2:
                 raise MalformedFeed("UDOT supplied an incomplete polyline position")
             if count + index > MAX_POINTS_PER_RECORD:
@@ -220,18 +259,23 @@ def _linework(value: object) -> tuple[Geometry, Coordinate | None]:
 
 def _normalize_views(value: object) -> tuple[Mapping[str, Any], ...]:
     """Read camera arrays and the provider's documented View wrapper shape."""
-    if value is None:
-        return ()
     if isinstance(value, Mapping):
         value = value.get("view", value)
         if isinstance(value, Mapping):
             value = (value,)
+    if value is None:
+        return ()
     if not isinstance(value, tuple):
         raise MalformedFeed("UDOT supplied an invalid list of camera views")
     views = []
     seen: set[str] = set()
     for view in value:
         identifier = _provider_id(view.get("id")) if isinstance(view, Mapping) else None
+        if identifier is None and isinstance(view, Mapping):
+            status = view.get("status")
+            if isinstance(status, str) and status.strip().casefold() == "disabled":
+                # A disabled placeholder without an identity cannot represent an entity.
+                continue
         if identifier is None or identifier in seen:
             raise MalformedFeed("UDOT supplied a camera view without a distinct ID")
         seen.add(identifier)
@@ -254,9 +298,9 @@ def _normalize_readings(fields: dict[str, Any], source: str) -> None:
                     fields[name] = number
     elif source == "restareas":
         for name in ("car_stalls", "truck_stalls"):
-            count = read_number(fields.get(name))
-            if count is not None and count >= 0 and count.is_integer():
-                fields[name] = int(count)
+            if name in fields:
+                count = read_number(fields[name])
+                fields[name] = int(count) if count is not None and count >= 0 and count.is_integer() else None
     elif source == "messagesigns" and (messages := fields.get("messages")) is not None:
         if isinstance(messages, str):
             messages = (messages,)
@@ -270,13 +314,9 @@ def _normalize_readings(fields: dict[str, Any], source: str) -> None:
 def _read_record(source: str, raw: dict[str, Any]) -> TrafficRecord:
     """Read the identity and geographic extent, then retain source details."""
     fields = dict(_field_value(raw, "", 0))
-    identifier = _provider_id(fields.get("id"))
+    identifier = _record_id(fields)
     if identifier is None:
-        upstream = _provider_id(fields.get("source_id"))
-        agency = _label(fields, "source", "organization")
-        if upstream is None or agency is None:
-            raise MalformedFeed("UDOT supplied a record without stable identity")
-        identifier = f"{agency}:{upstream}"
+        raise MalformedFeed("UDOT supplied a record without stable identity")
 
     place = _coordinates(fields.get("longitude"), fields.get("latitude"))
     lines, anchor = _linework(fields.get("encoded_polyline"))
@@ -297,13 +337,17 @@ def _read_record(source: str, raw: dict[str, Any]) -> TrafficRecord:
         raise MalformedFeed("UDOT supplied an invalid list of forecast periods")
 
     _normalize_readings(fields, source)
-    if place is None and source != "snowplows":
+    if place is None and not lines and source != "snowplows":
         place = anchor
     longitude, latitude = place or (None, None)
+    label = _label(fields, *_LABEL_FIELDS[source])
+    title = label or f"{FEEDS[source].name} {identifier}"
+    if source in ("roadconditions", "forecast") and label is not None:
+        title = f"{label} ({identifier})"
     return TrafficRecord(
         source,
         identifier,
-        _label(fields, *_LABEL_FIELDS[source]) or f"{FEEDS[source].name} {identifier}",
+        title,
         latitude,
         longitude,
         _label(fields, "roadway_name", "roadway"),
@@ -313,20 +357,45 @@ def _read_record(source: str, raw: dict[str, Any]) -> TrafficRecord:
     )
 
 
-def normalize_records(source: str, payload: object) -> tuple[TrafficRecord, ...]:
-    """Parse a complete feed atomically, with an empty array a valid result."""
+def normalize_feed(source: str, payload: object) -> ParsedFeed:
+    """Salvage sound rows without hiding incomplete data or duplicate IDs."""
     if source not in FEEDS:
         raise ValueError("Unknown UDOT feed")
-    if not isinstance(payload, list) or len(payload) > MAX_RECORDS:
+    if not isinstance(payload, list):
         raise MalformedFeed("UDOT supplied an invalid feed array")
-    normalized = []
-    identifiers: set[str] = set()
+    if len(payload) > MAX_RECORDS:
+        raise MalformedFeed("UDOT supplied too many feed rows", row_count=len(payload), rejected_rows=len(payload))
+    records: dict[str, TrafficRecord] = {}
+    rejected_ids: set[str] = set()
+    rejected_rows = 0
     for raw in payload:
-        if not isinstance(raw, dict):
-            raise MalformedFeed("UDOT supplied an invalid feed row")
-        record = _read_record(source, raw)
-        if record.identifier in identifiers:
-            raise MalformedFeed("UDOT supplied duplicate record identities")
-        identifiers.add(record.identifier)
-        normalized.append(record)
-    return tuple(normalized)
+        try:
+            if not isinstance(raw, dict):
+                raise MalformedFeed("UDOT supplied an invalid feed row")
+            record = _read_record(source, raw)
+        except MalformedFeed:
+            identity = _raw_record_id(raw) if isinstance(raw, dict) else None
+        else:
+            identity = record.identifier
+            if identity not in records and identity not in rejected_ids:
+                records[identity] = record
+                continue
+
+        rejected_rows += 1
+        if identity is not None:
+            rejected_ids.add(identity)
+            # Neither version of a duplicate is authoritative, even when one parsed correctly.
+            if records.pop(identity, None) is not None:
+                rejected_rows += 1
+
+    row_count = len(payload)
+    if rejected_rows > min(MAX_REJECTED_ROWS, row_count // ACCEPTED_ROWS_PER_REJECTION):
+        raise MalformedFeed(
+            "UDOT supplied too many malformed feed rows", row_count=row_count, rejected_rows=rejected_rows
+        )
+    return ParsedFeed(tuple(records.values()), row_count, rejected_rows)
+
+
+def normalize_records(source: str, payload: object) -> tuple[TrafficRecord, ...]:
+    """Return normalized records for callers that do not publish feed health."""
+    return normalize_feed(source, payload).records

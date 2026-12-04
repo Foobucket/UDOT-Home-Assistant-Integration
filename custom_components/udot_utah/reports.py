@@ -29,6 +29,7 @@ class ReportWindow:
     title: str
     start: datetime
     end: datetime
+    description: str = ""
 
 
 def get_source_flag(value: object) -> bool | None:
@@ -52,18 +53,28 @@ def get_report_instant(value: object) -> datetime | None:
     seconds = read_number(value)
     if seconds is None or seconds <= 0:
         return None
+    # UDOT documents epoch seconds. Some date exports use epoch milliseconds.
+    if seconds >= 100_000_000_000:
+        seconds /= 1000
     try:
         return datetime.fromtimestamp(seconds, UTC)
     except OverflowError, OSError, ValueError:
         return None
 
 
-def _dated(title: str, start_value: object, end_value: object) -> ReportWindow | None:
+def _dated(title: str, start_value: object, end_value: object, description: str = "") -> ReportWindow | None:
     """Build a period only when both UTC endpoints are explicit and ordered."""
     start, end = get_report_instant(start_value), get_report_instant(end_value)
     if start is None or end is None or end <= start:
         return None
-    return ReportWindow(title, start, end)
+    return ReportWindow(title, start, end, description)
+
+
+def _recurs(value: object) -> bool:
+    """UDOT represents absent recurrence with null, empty collections or text."""
+    if isinstance(value, str):
+        return value.strip().casefold() not in {"", "false", "none", "no", "0", "non-recurring"}
+    return bool(value)
 
 
 def get_report_windows(record: TrafficRecord) -> tuple[ReportWindow, ...]:
@@ -75,19 +86,36 @@ def get_report_windows(record: TrafficRecord) -> tuple[ReportWindow, ...]:
         for restriction in restrictions:
             if not isinstance(restriction, Mapping):
                 continue
-            label = restriction.get("project_id")
-            title = label if isinstance(label, str) and label.strip() else record.title
-            window = _dated(title, restriction.get("start_date"), restriction.get("end_date"))
+            details = []
+            for key, label in (
+                ("project_id", "Project"),
+                ("description", "Description"),
+                ("lanes_affected", "Lanes affected"),
+                ("comment", "Comment"),
+            ):
+                value = restriction.get(key)
+                if isinstance(value, (str, int)) and value:
+                    details.append(f"{label}: {get_public_value(str(value))}")
+            window = _dated(
+                record.title,
+                restriction.get("start_date"),
+                restriction.get("end_date"),
+                "\n".join(details)[:DETAIL_TEXT_LIMIT],
+            )
             if window is not None:
                 windows.add(window)
     if windows:
-        return tuple(sorted(windows, key=lambda window: (window.start, window.end, window.title)))
-    if fields.get("recurrence") or fields.get("recurrence_schedules"):
+        return tuple(
+            sorted(windows, key=lambda window: (window.start, window.end, window.title, window.description))
+        )
+    if _recurs(fields.get("recurrence")) or _recurs(fields.get("recurrence_schedules")):
         return ()
     if record.source == "alerts":
         interval = _dated(record.title, fields.get("start_time"), fields.get("end_time"))
     else:
-        interval = _dated(record.title, fields.get("start_date"), fields.get("planned_end_date"))
+        interval = _dated(
+            record.title, fields.get("start_date"), fields.get("end_date") or fields.get("planned_end_date")
+        )
     return (interval,) if interval is not None else ()
 
 
@@ -105,10 +133,12 @@ def get_report_phase(record: TrafficRecord, instant: datetime) -> str:
 
 
 def _can_publish(name: str) -> bool:
-    """Exclude source URLs and common credential field names at any depth."""
+    """Keep credentials and unbounded line geometry out of textual details."""
     key = name.casefold()
     return (
         "url" not in key
+        and "polyline" not in key
+        and key not in {"geometry", "detour_geometry"}
         and key not in _PRIVATE_FIELDS
         and not key.endswith(_PRIVATE_SUFFIXES)
         and key not in {"apikey", "accesstoken"}
@@ -129,5 +159,5 @@ def get_public_value(value: Any, *, depth: int = 0) -> Any:
     if isinstance(value, tuple | list):
         return [get_public_value(item, depth=depth + 1) for item in islice(value, DETAIL_ITEM_LIMIT)]
     if isinstance(value, str):
-        return _QUERY_CREDENTIAL.sub(r"\1[redacted]", value[:DETAIL_TEXT_LIMIT])
+        return _QUERY_CREDENTIAL.sub(r"\1[redacted]", value[:DETAIL_TEXT_LIMIT])[:DETAIL_TEXT_LIMIT]
     return value

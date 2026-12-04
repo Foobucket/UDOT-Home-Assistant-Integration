@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from itertools import chain
 from typing import TYPE_CHECKING
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
@@ -14,60 +15,87 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .entities import STATE_TEXT_LIMIT, FeedEntity
 from .records import TrafficRecord
-from .reports import get_report_windows
+from .reports import ReportWindow, get_report_windows
 
 if TYPE_CHECKING:
     from . import UdotConfigEntry
+
+PARALLEL_UPDATES = 0
+_CALENDARS = {"events": "published_windows", "alerts": "alert_windows"}
 
 
 async def async_setup_entry(
     _hass: HomeAssistant, entry: UdotConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    """Add a calendar to scopes subscribed to the Events feed."""
-    if "events" in entry.runtime_data.sources:
-        async_add_entities([_PublishedWork(entry)])
+    """Add calendars to enabled feeds with published schedules."""
+    async_add_entities(
+        _PublishedWindows(entry, source, _CALENDARS[source])
+        for source in entry.runtime_data.sources
+        if source in _CALENDARS
+    )
 
 
-def _calendar_events(
-    reports: Sequence[TrafficRecord], start: datetime, end: datetime | None = None
-) -> list[CalendarEvent]:
-    """Translate complete dated windows that overlap the requested calendar range."""
-    events = []
-    for report in reports:
-        for window in get_report_windows(report):
-            if window.end <= start or end is not None and window.start >= end:
-                continue
-            events.append(
-                CalendarEvent(
-                    start=window.start,
-                    end=window.end,
-                    summary=window.title[:STATE_TEXT_LIMIT],
-                    location=report.roadway,
-                    uid=f"{report.identifier}:{window.start.isoformat()}:{window.end.isoformat()}:{window.title}",
-                )
-            )
-    events.sort(key=lambda event: (event.start, event.end, event.summary))
-    return events
+def _calendar_event(report: TrafficRecord, window: ReportWindow) -> CalendarEvent:
+    """Use the provider report's readable label and preserve window details."""
+    detail = window.description or report.attributes.get("description") or report.attributes.get("message")
+    return CalendarEvent(
+        start=window.start,
+        end=window.end,
+        summary=report.title[:STATE_TEXT_LIMIT],
+        description=detail if isinstance(detail, str) else None,
+        location=report.roadway,
+        uid=f"{report.identifier}:{window.start.isoformat()}:{window.end.isoformat()}:{window.title}",
+    )
 
 
-class _PublishedWork(FeedEntity, CalendarEntity):
+class _PublishedWindows(FeedEntity, CalendarEntity):
     """Represent published schedules without treating them as real-time closure status."""
 
-    def __init__(self, entry: UdotConfigEntry) -> None:
-        """Attach to the Events device using the existing calendar identity."""
-        super().__init__(entry, "events", "published_windows", "Roadwork and restrictions")
+    def __init__(self, entry: UdotConfigEntry, source: str, identity: str) -> None:
+        """Attach to the source device using its stable calendar identity."""
+        super().__init__(entry, source, identity)
+        self._reports: Sequence[TrafficRecord] | None = None
+        self._windows: tuple[tuple[TrafficRecord, ReportWindow], ...] = ()
+        self._boundaries: tuple[datetime, ...] = ()
+
+    def _current_windows(self) -> tuple[tuple[TrafficRecord, ReportWindow], ...]:
+        """Index windows and boundaries once per updated set of matching reports."""
+        if not self.available or (feed := self.feed) is None:
+            return ()
+        if feed.matches is not self._reports:
+            self._reports = feed.matches
+            self._windows = tuple(
+                sorted(
+                    ((report, window) for report in feed.matches for window in get_report_windows(report)),
+                    key=lambda pair: (pair[1].start, pair[1].end, pair[0].title, pair[0].identifier),
+                )
+            )
+            self._boundaries = tuple(
+                sorted(set(chain.from_iterable((window.start, window.end) for _, window in self._windows)))
+            )
+        return self._windows
 
     @property
     def event(self) -> CalendarEvent | None:
         """Return the earliest upcoming or ongoing published window."""
-        if not self.available or (feed := self.feed) is None:
+        now = datetime.now(UTC)
+        active = next((pair for pair in self._current_windows() if pair[1].end > now), None)
+        return _calendar_event(*active) if active is not None else None
+
+    def _next_transition(self, now: datetime) -> datetime | None:
+        """Update the calendar state as a scheduled window starts or ends."""
+        if not self._current_windows():
             return None
-        return next(iter(_calendar_events(feed.matches, datetime.now(UTC))), None)
+        return next((date for date in self._boundaries if date > now), None)
 
     async def async_get_events(
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime
     ) -> list[CalendarEvent]:
         """Read uncapped calendar matches within the user's requested time range."""
-        if not self.available or (feed := self.feed) is None:
-            return []
-        return await hass.async_add_executor_job(_calendar_events, feed.matches, start_date, end_date)
+        result = []
+        for report, window in self._current_windows():
+            if window.start >= end_date:
+                break
+            if window.end > start_date:
+                result.append(_calendar_event(report, window))
+        return result

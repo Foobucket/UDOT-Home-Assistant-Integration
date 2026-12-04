@@ -3,46 +3,52 @@
 
 import json
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import UTC, datetime
 from functools import partial
+from itertools import chain, islice, zip_longest
 from typing import Any
 
 import probatio
-from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
-from homeassistant.exceptions import ServiceValidationError, Unauthorized
-from homeassistant.helpers import entity_registry as er
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.service import async_register_admin_service
 
 from .coordinator import ScopeFeed
 from .definitions import DOMAIN, FEEDS
-from .records import TrafficRecord
+from .records import Geometry, TrafficRecord
 from .reports import get_aggregate_flag, get_public_value, get_report_phase, get_report_windows
 
 # Leave space for counts, timestamps and the outer JSON objects on the response.
 _RESPONSE_BYTES = 1024 * 1024 - 16 * 1024
+_MIN_ITEM_BYTES = 64  # Even an empty detail row uses this much space for its field names.
 _POSITION_LIMIT = 30_000
 _BRIEF_LIMIT = 200
 _MAP_LIMIT = 1500
 type PublishedFeeds = Mapping[str, ScopeFeed]
+type MapCandidate = tuple[TrafficRecord, Geometry, str | None]
 
 
 def _detail(record: TrafficRecord, now: datetime) -> dict[str, Any]:
     # The dedicated map action carries linework. Duplicating encoded polylines here
     # crowds useful road and schedule fields out of notifications.
-    attributes = {k: v for k, v in record.attributes.items() if "polyline" not in k}
+    attributes = {
+        key: value
+        for key, value in record.attributes.items()
+        if "polyline" not in key and key != "detour_geometry"
+    }
     result = {
         "id": record.identifier,
-        "title": record.title,
-        "roadway": record.roadway,
-        "direction": record.direction,
+        "title": get_public_value(record.title),
+        "roadway": get_public_value(record.roadway),
+        "direction": get_public_value(record.direction),
         "attributes": get_public_value(attributes),
     }
-    if record.source == "events":
+    if record.source in ("events", "alerts"):
         result["phase"] = get_report_phase(record, now)
         result["published_windows"] = [
-            {"title": w.title, "start": w.start.isoformat(), "end": w.end.isoformat()}
+            {"title": get_public_value(w.title), "start": w.start.isoformat(), "end": w.end.isoformat()}
             for w in get_report_windows(record)[:_BRIEF_LIMIT]
         ]
     return result
@@ -52,30 +58,38 @@ def _size(item: dict) -> int:
     return len(json.dumps(item, ensure_ascii=True, separators=(",", ":"), allow_nan=False)) + 1
 
 
+def _round_robin[T](groups: Iterable[Iterable[T]]) -> Iterator[T]:
+    """Take one item per source in each round, keeping each source's order."""
+    for turn in zip_longest(*groups):
+        yield from (value for value in turn if value is not None)
+
+
 def get_briefing(data: PublishedFeeds, *, limit: int) -> ServiceResponse:
     """Keep full aggregate counts even if a caller's record or byte budget runs out."""
     now = datetime.now(UTC)
-    sources = {}
+    rows: dict[str, list[dict[str, Any]]] = {source: [] for source in data}
     budget = _RESPONSE_BYTES
+    candidates = _round_robin(islice(feed.matches, limit) for feed in data.values() if feed.is_available)
+    for record in candidates:
+        if budget < _MIN_ITEM_BYTES:
+            break
+        item = _detail(record, now)
+        size = _size(item)
+        if size <= budget:
+            rows[record.source].append(item)
+            budget -= size
+
+    sources = {}
     for source, feed in data.items():
-        rows = []
-        if feed.is_available:
-            for record in feed.matches[:limit]:
-                if budget <= 0:
-                    break
-                item = _detail(record, now)
-                size = _size(item)
-                if size <= budget:
-                    rows.append(item)
-                    budget -= size
+        records = rows[source]
         summary = {
             "is_available": feed.is_available,
             "last_success": feed.snapshot.last_success.isoformat() if feed.snapshot.last_success else None,
             "error": feed.snapshot.error,
             "matching_records": len(feed.matches) if feed.is_available else None,
             "selected_records": len(feed.selected) if feed.is_available else None,
-            "omitted_records": len(feed.matches) - len(rows) if feed.is_available else None,
-            "records": rows,
+            "omitted_records": len(feed.matches) - len(records) if feed.is_available else None,
+            "records": records,
         }
         if source == "events" and feed.is_available:
             summary["is_full_closure_reported"] = get_aggregate_flag(feed.matches, "is_full_closure")
@@ -84,52 +98,78 @@ def get_briefing(data: PublishedFeeds, *, limit: int) -> ServiceResponse:
     return {"generated_at": now.isoformat(), "sources": sources}
 
 
-def get_geojson(data: PublishedFeeds, *, limit: int) -> ServiceResponse:
+def _primary_features(feed: ScopeFeed) -> Iterator[MapCandidate]:
+    for record in feed.matches:
+        is_plow = record.source == "snowplows"
+        lines = () if is_plow else record.geometry
+        if lines or (record.latitude is not None and record.longitude is not None):
+            yield record, lines, "reported_position" if is_plow else None
+
+
+def _extra_features(feed: ScopeFeed, source: str) -> Iterator[MapCandidate]:
+    for record in feed.matches:
+        if source == "snowplows":
+            if record.geometry:
+                yield record, record.geometry, "reported_trail"
+        elif lines := record.attributes.get("detour_geometry"):
+            yield record, lines, "reported_detour"
+
+
+def get_geojson(
+    data: PublishedFeeds, *, limit: int, include_plow_trails: bool = False, include_detours: bool = False
+) -> ServiceResponse:
     """Keep complete GeoJSON features. Never draw a truncated road as a valid line."""
     features = []
-    unavailable = []
+    unavailable = [source for source, feed in data.items() if not feed.is_available]
+    available = {source: feed for source, feed in data.items() if feed.is_available}
+    requested_extras = {"snowplows": include_plow_trails, "events": include_detours}
+    candidates = chain(
+        _round_robin(_primary_features(feed) for feed in available.values()),
+        _round_robin(
+            _extra_features(feed, source)
+            for source, feed in available.items()
+            if requested_extras.get(source)
+        ),
+    )
     omitted = 0
     budget, points_left = _RESPONSE_BYTES, _POSITION_LIMIT
-    for source, feed in data.items():
-        if not feed.is_available:
-            unavailable.append(source)
+    for record, lines, role in candidates:
+        if len(features) >= limit or not points_left or budget < _MIN_ITEM_BYTES:
+            omitted += 1 + sum(1 for _ in candidates)
+            break
+        positions = sum(map(len, lines)) if lines else 1
+        if positions > points_left:
+            omitted += 1
             continue
-        for record in feed.matches:
-            lines = record.geometry
-            if not lines and (record.latitude is None or record.longitude is None):
-                continue
-            positions = sum(map(len, lines)) if lines else 1
-            if len(features) >= limit or positions > points_left or budget <= 0:
-                omitted += 1
-                continue
-            if lines:
-                # Service responses should contain arrays even before serialization.
-                arrays = [[list(point) for point in line] for line in lines]
-                geometry = (
-                    {"type": "LineString", "coordinates": arrays[0]}
-                    if len(arrays) == 1
-                    else {"type": "MultiLineString", "coordinates": arrays}
-                )
-            else:
-                geometry = {"type": "Point", "coordinates": [record.longitude, record.latitude]}
-            feature = {
-                "type": "Feature",
-                "id": f"{source}:{record.identifier}",
-                "geometry": geometry,
-                "properties": {
-                    "source": source,
-                    "title": record.title,
-                    "roadway": record.roadway,
-                    "direction": record.direction,
-                },
-            }
-            size = _size(feature)
-            if size > budget:
-                omitted += 1
-                continue
-            features.append(feature)
-            budget -= size
-            points_left -= positions
+        if lines:
+            # Service responses should contain arrays even before serialization.
+            arrays = [[list(point) for point in line] for line in lines]
+            geometry = (
+                {"type": "LineString", "coordinates": arrays[0]}
+                if len(arrays) == 1
+                else {"type": "MultiLineString", "coordinates": arrays}
+            )
+        else:
+            geometry = {"type": "Point", "coordinates": [record.longitude, record.latitude]}
+        identifier = f"{record.source}:{record.identifier}"
+        properties = {
+            "source": record.source,
+            "title": get_public_value(record.title),
+            "roadway": get_public_value(record.roadway),
+            "direction": get_public_value(record.direction),
+        }
+        if role:
+            properties["geometry_role"] = role
+            if role != "reported_position":
+                identifier = f"{role}:{identifier}"
+        feature = {"type": "Feature", "id": identifier, "geometry": geometry, "properties": properties}
+        size = _size(feature)
+        if size > budget:
+            omitted += 1
+            continue
+        features.append(feature)
+        budget -= size
+        points_left -= positions
     return {
         "type": "FeatureCollection",
         "features": features,
@@ -153,13 +193,25 @@ def get_report(data: PublishedFeeds, *, source: str, record_id: str) -> ServiceR
         item = _detail(record, datetime.now(UTC))
         if _size(item) > _RESPONSE_BYTES:
             # Keep the identity useful even when a single provider record exhausts the budget.
-            item = {"id": record_id, "title": record.title, "details_omitted": True}
+            item = {"id": record_id, "title": get_public_value(record.title), "details_omitted": True}
         result["record"] = item
     return result
 
 
 def _error(key: str) -> ServiceValidationError:
     return ServiceValidationError(translation_domain=DOMAIN, translation_key=key)
+
+
+def _record_id(value: object) -> str:
+    """Accept the native integers produced when Home Assistant renders numeric IDs."""
+    if type(value) is int:
+        try:
+            return str(value)
+        except ValueError as err:
+            raise probatio.Invalid("record_id is too long") from err
+    if isinstance(value, str) and (identifier := value.strip()):
+        return identifier
+    raise probatio.Invalid("record_id must be a nonblank string or integer")
 
 
 @callback
@@ -170,32 +222,25 @@ def async_register_actions(hass: HomeAssistant) -> None:
         if not entry or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
             raise _error("scope_not_loaded")
         coordinator = entry.runtime_data
-        if not coordinator.last_update_success:
+        if not coordinator.last_update_success or not coordinator.data:
             raise _error("scope_unavailable")
         lookup = call.service == "get_report"
         sources = [call.data["source"]] if lookup else call.data.get("sources", coordinator.sources)
         if not sources or any(s not in coordinator.sources for s in sources):
             raise _error("source_disabled")
-        # Respect HA's per-entity read policy for user-initiated requests. A restricted
-        # dashboard user must not be able to read another scope through a service call.
-        if user_id := call.context.user_id:
-            user = await hass.auth.async_get_user(user_id)
-            if user is None:
-                raise Unauthorized()
-            if not user.permissions.access_all_entities(POLICY_READ):
-                registry = er.async_get(hass)
-                for source in sources:
-                    entity_id = registry.async_get_entity_id(
-                        "sensor", DOMAIN, f"{entry_id}:{source}:matching"
-                    )
-                    if not entity_id or not user.permissions.check_entity(entity_id, POLICY_READ):
-                        raise Unauthorized()
         data = {s: coordinator.data[s] for s in sources}
         if lookup:
             fn = partial(get_report, data, source=call.data["source"], record_id=call.data["record_id"])
+        elif call.service == "get_geojson":
+            fn = partial(
+                get_geojson,
+                data,
+                limit=call.data["limit"],
+                include_plow_trails=call.data["include_plow_trails"],
+                include_detours=call.data["include_detours"],
+            )
         else:
-            reader = get_briefing if call.service == "get_briefing" else get_geojson
-            fn = partial(reader, data, limit=call.data["limit"])
+            fn = partial(get_briefing, data, limit=call.data["limit"])
         return await hass.async_add_executor_job(fn)
 
     for name, maximum, default in (
@@ -208,7 +253,7 @@ def async_register_actions(hass: HomeAssistant) -> None:
             fields.update(
                 {
                     probatio.Required("source"): probatio.In(FEEDS),
-                    probatio.Required("record_id"): probatio.All(str, probatio.Length(min=1, max=512)),
+                    probatio.Required("record_id"): probatio.All(_record_id, probatio.Length(min=1, max=512)),
                 }
             )
         else:
@@ -220,6 +265,16 @@ def async_register_actions(hass: HomeAssistant) -> None:
                     probatio.Optional("sources"): [probatio.In(FEEDS)],
                 }
             )
-        hass.services.async_register(
-            DOMAIN, name, handle, schema=probatio.Schema(fields), supports_response=SupportsResponse.ONLY
+        if name == "get_geojson":
+            fields[probatio.Optional("include_plow_trails", default=False)] = bool
+            fields[probatio.Optional("include_detours", default=False)] = bool
+        # Detail and geometry cover every matching record, including ones without an
+        # entity. HA's admin boundary authorizes the entire scoped response.
+        async_register_admin_service(
+            hass,
+            DOMAIN,
+            name,
+            handle,
+            schema=probatio.Schema(fields),
+            supports_response=SupportsResponse.ONLY,
         )

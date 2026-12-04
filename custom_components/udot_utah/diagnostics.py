@@ -1,21 +1,66 @@
 # Copyright 2026 - Foobucket
-"""Export aggregate health without exposing keys, report content, or travel locations."""
+"""Export configuration and health counts without publishing keys, routes or locations."""
 
+from collections import Counter
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.loader import async_get_integration
 
-from . import UdotConfigEntry
+from .definitions import DOMAIN, FEEDS
+
+if TYPE_CHECKING:
+    from . import UdotConfigEntry
 
 
-async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: UdotConfigEntry) -> dict:
-    coordinator = entry.runtime_data
-    sources = {}
+async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: UdotConfigEntry) -> dict[str, Any]:
+    """Use an allowlist so future provider or configuration fields stay private."""
+    integration = await async_get_integration(hass, DOMAIN)
+    options = entry.options
+    raw_sources = options.get("sources", tuple(FEEDS))
+    enabled = [key for key in FEEDS if isinstance(raw_sources, (tuple, list)) and key in raw_sources]
+    configured: dict[str, Any] = {"sources": enabled}
+    if options.get("mode") in ("radius", "corridor", "statewide"):
+        configured["mode"] = options["mode"]
+    for field in ("radius_km", "buffer_km", "record_limit"):
+        if type(options.get(field)) in (int, float):
+            configured[field] = options[field]
+    roads = options.get("roads", "")
+    configured["road_filter_count"] = (
+        sum(bool(name.strip()) for name in roads.split(",")) if isinstance(roads, str) else None
+    )
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    result: dict[str, Any] = {
+        "integration_version": integration.version,
+        "entry_version": entry.version,
+        "entry_state": entry.state.value,
+        "settings": configured,
+        "entity_counts": dict(Counter(entity.domain for entity in entities)),
+        "is_scope_available": False,
+        "sources": {},
+    }
+    if (
+        entry.state is not ConfigEntryState.LOADED
+        or (coordinator := getattr(entry, "runtime_data", None)) is None
+    ):
+        return result
+    result["gateway"] = coordinator.lease.gateway.diagnostics(coordinator.sources)
     for key, feed in (coordinator.data or {}).items():
+        snapshot = feed.snapshot
         healthy = coordinator.last_update_success and feed.is_available
-        sources[key] = {
+        result["is_scope_available"] |= healthy
+        result["sources"][key] = {
             "is_available": healthy,
+            "interval_s": FEEDS[key].interval,
             "matching_count": len(feed.matches) if healthy else None,
             "selected_count": len(feed.selected) if healthy else None,
-            "last_success": last.isoformat() if (last := feed.snapshot.last_success) else None,
-            "error": feed.snapshot.error,
+            "outside_entity_limit": len(feed.matches) - len(feed.selected) if healthy else None,
+            "rows_received": snapshot.row_count,
+            "rows_rejected": snapshot.rejected_rows,
+            "last_success": snapshot.last_success.isoformat() if snapshot.last_success else None,
+            "last_received": snapshot.last_received.isoformat() if snapshot.last_received else None,
+            "error": snapshot.error,
         }
-    return {"is_scope_available": coordinator.last_update_success, "sources": sources}
+    return result

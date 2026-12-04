@@ -5,6 +5,8 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import chain
+from types import MappingProxyType
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -14,6 +16,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .definitions import DOMAIN
 from .gateway import AuthError, FeedSnapshot
 from .records import TrafficRecord
+from .reports import get_public_value, get_source_flag
 from .runtime import GatewayLease
 from .scope import Scope
 
@@ -25,21 +28,24 @@ _EVENT_SOURCES = ("events", "alerts")
 _CLOCK_FIELDS = {"last_updated", "last_update", "last_updated_time", "reported"}
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class ScopeFeed:
     """All matches drive counts and actions. Only selected records create entities."""
 
     snapshot: FeedSnapshot
     matches: tuple[TrafficRecord, ...]
     selected: tuple[TrafficRecord, ...]
-    selected_by_id: dict[str, TrafficRecord]
+    selected_by_id: Mapping[str, TrafficRecord]
 
     @property
     def is_available(self) -> bool:
         return self.snapshot.is_available
 
 
-def _project(scope: Scope, snapshots: Mapping[str, FeedSnapshot], previous: Mapping[str, ScopeFeed]):
+def _project(
+    scope: Scope, snapshots: Mapping[str, FeedSnapshot], previous: Mapping[str, ScopeFeed]
+) -> dict[str, ScopeFeed]:
+    """Reuse unchanged selections across scope refreshes, off the event loop."""
     result: dict[str, ScopeFeed] = {}
     for source, snapshot in snapshots.items():
         prior = previous.get(source)
@@ -53,11 +59,14 @@ def _project(scope: Scope, snapshots: Mapping[str, FeedSnapshot], previous: Mapp
             continue
         matches = scope.select(snapshot.records)
         selected = matches[: scope.record_limit]
-        result[source] = ScopeFeed(snapshot, matches, selected, {r.identifier: r for r in selected})
+        result[source] = ScopeFeed(
+            snapshot, matches, selected, MappingProxyType({r.identifier: r for r in selected})
+        )
     return result
 
 
 def _has_changed(old: TrafficRecord, new: TrafficRecord) -> bool:
+    """Ignore provider heartbeat changes that leave the published report intact."""
     if old is new or old == new:
         return False
     if (old.title, old.geometry, old.roadway, old.direction, old.latitude, old.longitude) != (
@@ -87,20 +96,28 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
         sources: tuple[str, ...],
     ) -> None:
         super().__init__(
-            hass, _LOGGER, config_entry=entry, name=entry.title, update_interval=timedelta(minutes=1)
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=entry.title,
+            update_interval=timedelta(minutes=1),
+            always_update=False,
         )
         self.scope = scope
         self.sources = sources
         self.lease = lease
         self._force = False
+        self.unloading = False
         self.needs_initial_refresh = False
         self._seen: dict[str, dict[str, TrafficRecord]] = {}
         self._last_diff: dict[str, FeedSnapshot] = {}
 
     def get_feed(self, source: str) -> ScopeFeed | None:
+        """Read the last projection for one enabled feed."""
         return self.data.get(source) if self.data else None
 
     def get_last_success(self, source: str) -> datetime | None:
+        """Return the time of the last complete provider response."""
         feed = self.get_feed(source)
         return feed.snapshot.last_success if feed else None
 
@@ -109,21 +126,28 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
         self._force = True
         await self.async_request_refresh()
 
+    async def _initial_snapshots(self) -> dict[str, FeedSnapshot]:
+        """Reuse fresh shared data or probe until the first complete source is ready."""
+        gateway = self.lease.gateway
+        fresh = gateway.get_fresh_sources(self.sources)
+        waiting = FeedSnapshot(error="Waiting for the first UDOT update")
+        snapshots = dict.fromkeys(self.sources, waiting)
+        snapshots.update(gateway.get_snapshots(fresh))
+        if not fresh:
+            # Keep alerts first when possible because credential validation reads it.
+            for source in sorted(self.sources, key=lambda key: key != "alerts"):
+                snapshots.update(await gateway.async_refresh((source,)))
+                if snapshots[source].is_available:
+                    break
+        self.needs_initial_refresh = any(snapshot is waiting for snapshot in snapshots.values())
+        return snapshots
+
     async def _async_update_data(self) -> dict[str, ScopeFeed]:
+        """Update each feed independently and publish its health through outages."""
         force, self._force = self._force, False
         try:
-            # With ten selected feeds the statewide quota spans almost a minute.
-            # Load the entry as soon as one feed works, then finish the initial sweep
-            # in a task owned by the entry. Validation often already has fresh alerts.
-            if not self.data and len(self.sources) > 1:
-                first = "alerts" if "alerts" in self.sources else self.sources[0]
-                initial = await self.lease.gateway.async_refresh((first,))
-                if initial[first].is_available:
-                    waiting = FeedSnapshot(error="Waiting for the first UDOT update")
-                    snapshots = {key: initial.get(key, waiting) for key in self.sources}
-                    self.needs_initial_refresh = True
-                else:
-                    snapshots = await self.lease.gateway.async_refresh(self.sources)
+            if not self.data:
+                snapshots = await self._initial_snapshots()
             else:
                 snapshots = await self.lease.gateway.async_refresh(self.sources, force=force)
         except AuthError:
@@ -132,6 +156,21 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
         if not self.data and not any(s.is_available for s in snapshots.values()):
             # HA will retry the initial setup. One healthy feed is enough for partial service.
             raise UpdateFailed(translation_domain=DOMAIN, translation_key="no_sources")
+        for key, snapshot in snapshots.items():
+            prior = self.get_feed(key)
+            if prior and (prior.snapshot.is_available, prior.snapshot.error) == (
+                snapshot.is_available,
+                snapshot.error,
+            ):
+                continue
+            if (
+                snapshot.is_available
+                and prior
+                and prior.snapshot.error != "Waiting for the first UDOT update"
+            ):
+                _LOGGER.info("UDOT %s feed recovered", key)
+            elif not snapshot.is_available and snapshot.error != "Waiting for the first UDOT update":
+                _LOGGER.warning("UDOT %s feed unavailable: %s", key, snapshot.error)
         if self.data and all(self.data[k].snapshot is v for k, v in snapshots.items()):
             return self.data
         return await self.hass.async_add_executor_job(_project, self.scope, snapshots, self.data or {})
@@ -145,9 +184,12 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
         omitted = 0
         for source in _EVENT_SOURCES:
             feed = self.get_feed(source)
-            if not feed or not feed.is_available or self._last_diff.get(source) is feed.snapshot:
+            if not feed or not feed.is_available:
                 continue
+            last = self._last_diff.get(source)
             self._last_diff[source] = feed.snapshot
+            if last is not None and last.records is feed.snapshot.records:
+                continue
             previous = self._seen.get(source)
             matches = {record.identifier: record for record in feed.matches}
             if previous is None:
@@ -156,15 +198,28 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
 
             # A report can move outside the radius. A removal requires it to disappear
             # from a complete statewide snapshot, not just from the scoped selection.
-            statewide = {r.identifier for r in feed.snapshot.records}
-            changes = [
+            departures = previous.keys() - matches.keys()
+            statewide = {r.identifier for r in feed.snapshot.records} if departures else set()
+            arrivals_and_edits = (
                 (key, "added" if key not in previous else "updated")
                 for key, r in matches.items()
                 if key not in previous or _has_changed(previous[key], r)
-            ]
-            changes.extend((key, "removed") for key in previous if key not in statewide)
-            self._seen[source] = {**{k: r for k, r in previous.items() if k in statewide}, **matches}
-            for key, kind in changes[:remaining]:
+            )
+            exits = (
+                (key, "left_scope" if key in statewide else "removed")
+                for key in previous
+                if key in departures
+            )
+            # Re-entry is a new addition. Once outside, a record is no longer
+            # monitored and cannot produce a second departure or a later removal.
+            self._seen[source] = matches
+            for key, kind in chain(arrivals_and_edits, exits):
+                if remaining == 0:
+                    omitted += 1
+                    continue
+                remaining -= 1
+                record = matches[key] if key in matches else previous[key]
+                flag = "is_full_closure" if source == "events" else "high_importance"
                 self.hass.bus.async_fire(
                     REPORT_CHANGED,
                     {
@@ -172,11 +227,12 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
                         "source": source,
                         "record_id": key,
                         "change": kind,
+                        "title": get_public_value(record.title)[:255],
+                        "roadway": get_public_value(record.roadway),
+                        "direction": get_public_value(record.direction),
+                        flag: get_source_flag(record.attributes.get(flag)),
                     },
                 )
-            published = min(remaining, len(changes))
-            remaining -= published
-            omitted += len(changes) - published
         if omitted:
             self.hass.bus.async_fire(
                 REPORT_OVERFLOW,

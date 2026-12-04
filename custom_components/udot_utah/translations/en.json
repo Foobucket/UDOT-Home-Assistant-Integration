@@ -27,22 +27,25 @@
         "data_description": {
           "corridor": "Paste a GeoJSON LineString or MultiLineString in [longitude, latitude] order. Features containing lines are also accepted.",
           "roads": "Separate road names with commas, for example I-15, SR-190.",
-          "direction": "Use northbound, southbound, eastbound or westbound. Leave blank for every direction.",
-          "is_unlocated_included": "Include regional alerts and other reports that UDOT publishes without coordinates."
+          "direction": "Filter travel direction where UDOT reports it. Camera headings and plow bearings do not describe a lane of travel.",
+          "is_unlocated_included": "Include regional alerts and other reports that UDOT publishes without coordinates.",
+          "location": "Center of the radius, or the point used to rank statewide results. Statewide coverage still includes all of Utah.",
+          "record_limit": "Create individual entities for up to this many records per feed. Counts include every match."
         }
       },
       "reauth_confirm": {
         "title": "Update the UDOT developer key",
-        "description": "Enter the developer key issued to your UDOT Traffic account.",
+        "description": "Enter a replacement for the rejected key used by {scope}. This updates all {count} scopes using that key.",
         "data": {
           "api_key": "UDOT Traffic Developer API Key"
         }
       },
       "reconfigure": {
         "title": "Update the UDOT developer key",
-        "description": "Enter the developer key issued to your UDOT Traffic account.",
+        "description": "Replace the key for {scope}. There are {count} scopes using its current key.",
         "data": {
-          "api_key": "UDOT Traffic Developer API Key"
+          "api_key": "UDOT Traffic Developer API Key",
+          "update_shared": "Update every scope using this key"
         }
       }
     },
@@ -50,11 +53,17 @@
       "invalid_auth": "UDOT rejected the developer API key.",
       "invalid_scope": "Check the location, distances, GeoJSON or direction for this scope.",
       "cannot_connect": "Could not get a usable response from UDOT Traffic. Try again after a minute.",
-      "missing_feeds": "Choose at least one UDOT feed."
+      "missing_feeds": "Choose at least one UDOT feed.",
+      "invalid_corridor": "Enter a GeoJSON LineString or MultiLineString with valid longitude and latitude positions.",
+      "corridor_too_large": "Simplify the route to at most 5,000 positions and 50 lines. Pasted GeoJSON must fit within 200,000 characters.",
+      "invalid_roads": "Enter a comma-separated road filter of up to 2,000 characters.",
+      "invalid_direction": "Choose a travel direction from the list.",
+      "unknown": "Home Assistant could not finish the credential check. Check the integration logs and try again."
     },
     "abort": {
       "reauth_successful": "Developer key updated.",
-      "reconfigure_successful": "Developer key updated."
+      "reconfigure_successful": "Developer key updated.",
+      "credential_changed": "Another scope already updated this credential. Reopen the entry to make another change."
     }
   },
   "options": {
@@ -82,14 +91,20 @@
         "data_description": {
           "corridor": "Paste a GeoJSON LineString or MultiLineString in [longitude, latitude] order. Features containing lines are also accepted.",
           "roads": "Separate road names with commas, for example I-15, SR-190.",
-          "direction": "Use northbound, southbound, eastbound or westbound. Leave blank for every direction.",
-          "is_unlocated_included": "Include regional alerts and other reports that UDOT publishes without coordinates."
+          "direction": "Filter travel direction where UDOT reports it. Camera headings and plow bearings do not describe a lane of travel.",
+          "is_unlocated_included": "Include regional alerts and other reports that UDOT publishes without coordinates.",
+          "location": "Center of the radius, or the point used to rank statewide results. Statewide coverage still includes all of Utah.",
+          "record_limit": "Create individual entities for up to this many records per feed. Counts include every match."
         }
       }
     },
     "error": {
       "missing_feeds": "Choose at least one UDOT feed.",
-      "invalid_scope": "Check the location, distances, GeoJSON or direction for this scope."
+      "invalid_scope": "Check the location, distances, GeoJSON or direction for this scope.",
+      "invalid_corridor": "Enter a GeoJSON LineString or MultiLineString with valid longitude and latitude positions.",
+      "corridor_too_large": "Simplify the route to at most 5,000 positions and 50 lines. Pasted GeoJSON must fit within 200,000 characters.",
+      "invalid_roads": "Enter a comma-separated road filter of up to 2,000 characters.",
+      "invalid_direction": "Choose a travel direction from the list."
     }
   },
   "selector": {
@@ -98,6 +113,29 @@
         "radius": "Radius around a location",
         "corridor": "Route corridor",
         "statewide": "Statewide"
+      }
+    },
+    "source": {
+      "options": {
+        "events": "Traffic events",
+        "alerts": "Public alerts",
+        "roadconditions": "Current road conditions",
+        "weatherstations": "Road weather stations",
+        "cameras": "Traffic cameras",
+        "messagesigns": "Overhead message signs",
+        "snowplows": "Snowplow locations",
+        "forecast": "Forecast road conditions",
+        "mountainpasses": "Mountain passes",
+        "restareas": "Rest areas"
+      }
+    },
+    "direction": {
+      "options": {
+        "all": "All directions",
+        "northbound": "Northbound",
+        "southbound": "Southbound",
+        "eastbound": "Eastbound",
+        "westbound": "Westbound"
       }
     }
   },
@@ -112,7 +150,7 @@
         },
         "limit": {
           "name": "Records per feed",
-          "description": "Maximum number of results to include."
+          "description": "Maximum detailed records per selected feed."
         },
         "sources": {
           "name": "Enabled feeds",
@@ -130,11 +168,19 @@
         },
         "limit": {
           "name": "Features",
-          "description": "Maximum number of results to include."
+          "description": "Maximum features across all selected feeds, including requested trails and detours."
         },
         "sources": {
           "name": "Enabled feeds",
           "description": "Choose specific feeds or omit this field for every enabled feed."
+        },
+        "include_plow_trails": {
+          "name": "Include reported plow trails",
+          "description": "Include UDOT’s reported trail, when available, alongside the latest reported plow position."
+        },
+        "include_detours": {
+          "name": "Include reported detours",
+          "description": "Include separate line features for UDOT’s published event detours."
         }
       }
     },
@@ -152,7 +198,7 @@
         },
         "record_id": {
           "name": "Record ID",
-          "description": "The record_id from a change event, as text."
+          "description": "Text or numeric UDOT record ID, such as the record_id from a change event."
         }
       }
     }
@@ -172,6 +218,46 @@
     },
     "source_disabled": {
       "message": "Choose feeds that are enabled for this scope."
+    },
+    "invalid_scope": {
+      "message": "The saved coverage or enabled feeds are invalid. Open the integration options, select the coverage again, and save the scope."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "matching": {
+        "name": "Matching records"
+      },
+      "last_fetch": {
+        "name": "Last successful fetch"
+      }
+    },
+    "binary_sensor": {
+      "feed_health": {
+        "name": "Feed available"
+      },
+      "is_full_closure": {
+        "name": "Full closure reported"
+      },
+      "high_importance": {
+        "name": "High importance alert reported"
+      },
+      "presence": {
+        "name": "Traffic events reported"
+      }
+    },
+    "calendar": {
+      "published_windows": {
+        "name": "Roadwork and restrictions"
+      },
+      "alert_windows": {
+        "name": "Public alert windows"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Refresh traffic feeds"
+      }
     }
   }
 }

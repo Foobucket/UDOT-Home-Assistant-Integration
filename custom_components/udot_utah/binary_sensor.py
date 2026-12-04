@@ -5,25 +5,24 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
-from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entities import STATE_TEXT_LIMIT, FeedEntity, SelectedRecordEntity, async_discover_entities
+from .entities import STATE_TEXT_LIMIT, EntitySpec, FeedEntity, SelectedRecordEntity, async_discover_entities
 from .records import TrafficRecord
 from .reports import get_aggregate_flag, get_source_flag
 
 if TYPE_CHECKING:
     from . import UdotConfigEntry
+    from .coordinator import ScopeFeed
 
-_FLAGS = {
-    "events": ("is_full_closure", "Full closure reported"),
-    "alerts": ("high_importance", "High importance alert reported"),
-}
+_FLAGS = {"events": "is_full_closure", "alerts": "high_importance"}
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -32,20 +31,18 @@ async def async_setup_entry(
     """Create health indicators and closure or importance flags for their feeds."""
     sources = entry.runtime_data.sources
     summaries: list[BinarySensorEntity] = [_SourceHealth(entry, source) for source in sources]
-    summaries.extend(_ReportedFlag(entry, source, *_FLAGS[source]) for source in sources if source in _FLAGS)
+    summaries.extend(_ReportedFlag(entry, source, _FLAGS[source]) for source in sources if source in _FLAGS)
     if "events" in sources:
         summaries.append(_EventPresence(entry))
     async_add_entities(summaries)
 
-    def create_flags(record: TrafficRecord) -> Iterator[BinarySensorEntity]:
+    def create_flags(record: TrafficRecord) -> Iterator[EntitySpec]:
         """Create the per-record full-closure indicator only for Events."""
         if record.source == "events":
-            yield _RecordClosure(entry, record)
+            yield EntitySpec("closure", partial(_RecordClosure, entry, record))
 
     if "events" in sources:
-        async_discover_entities(
-            entry, async_add_entities, create_flags, transient_platform=(Platform.BINARY_SENSOR, "closure")
-        )
+        async_discover_entities(entry, create_flags)
 
 
 class _SourceHealth(FeedEntity, BinarySensorEntity):
@@ -56,7 +53,7 @@ class _SourceHealth(FeedEntity, BinarySensorEntity):
 
     def __init__(self, entry: UdotConfigEntry, source: str) -> None:
         """Use the established feed-health identity."""
-        super().__init__(entry, source, "feed_health", "Feed available")
+        super().__init__(entry, source, "feed_health")
 
     @property
     def available(self) -> bool:
@@ -78,13 +75,21 @@ class _SourceHealth(FeedEntity, BinarySensorEntity):
             "error": feed.snapshot.error if feed is not None else None,
         }
 
+    def _has_view_changed(self, previous: ScopeFeed | None, current: ScopeFeed | None) -> bool:
+        """Publish health and error changes even if the row selection is unchanged."""
+        if previous is None or current is None:
+            return previous is not current
+        return (
+            previous.is_available != current.is_available or previous.snapshot.error != current.snapshot.error
+        )
+
 
 class _ReportedFlag(FeedEntity, BinarySensorEntity):
     """Aggregate flags over the entire match set, including hidden detail records."""
 
-    def __init__(self, entry: UdotConfigEntry, source: str, field: str, name: str) -> None:
+    def __init__(self, entry: UdotConfigEntry, source: str, field: str) -> None:
         """Keep the source and flag identity independent of the configured filters."""
-        super().__init__(entry, source, field, name)
+        super().__init__(entry, source, field)
         self._field = field
 
     @property
@@ -110,7 +115,7 @@ class _EventPresence(FeedEntity, BinarySensorEntity):
 
     def __init__(self, entry: UdotConfigEntry) -> None:
         """Keep presence separate from the explicit full-closure flag."""
-        super().__init__(entry, "events", "presence", "Traffic event reported")
+        super().__init__(entry, "events", "presence")
 
     @property
     def is_on(self) -> bool | None:

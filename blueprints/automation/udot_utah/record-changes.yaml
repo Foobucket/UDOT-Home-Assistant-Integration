@@ -24,13 +24,14 @@ blueprint:
               label: Alerts
     change:
       name: Change
-      description: A removal means the provider stopped listing the report.
+      description: A report can leave your scope while UDOT still lists it. A removal means UDOT stopped listing it while it was in your scope.
       default: added
       selector:
         select:
           options:
             - added
             - updated
+            - left_scope
             - removed
     user_actions:
       name: Actions

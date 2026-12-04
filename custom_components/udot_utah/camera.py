@@ -2,11 +2,15 @@
 
 """Discover published UDOT camera views and serve bounded still images."""
 
+from __future__ import annotations
+
 import asyncio
 from collections import OrderedDict
-from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Coroutine, Iterator, Mapping
+from dataclasses import dataclass
+from functools import partial
 from http import HTTPStatus
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from aiohttp import web
@@ -16,14 +20,17 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from yarl import URL
 
-from . import UdotConfigEntry
-from .entities import STATE_TEXT_LIMIT, SelectedRecordEntity, async_discover_entities
+from .entities import STATE_TEXT_LIMIT, EntitySpec, SelectedRecordEntity, async_discover_entities
 from .records import TrafficRecord
+
+if TYPE_CHECKING:
+    from . import UdotConfigEntry
 
 PARALLEL_UPDATES = 0
 IMAGE_LIFETIME_SECONDS = 30
 IMAGE_FAILURE_RETRY_SECONDS = 5
 IMAGE_TIMEOUT_SECONDS = 8
+IMAGE_QUEUE_TIMEOUT_SECONDS = 8
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 MAX_CACHE_BYTES = 12 * 1024 * 1024
 MAX_CACHE_ENTRIES = 32
@@ -156,22 +163,22 @@ class _RecentResult:
         return len(self.image.data) if self.image is not None else 0
 
 
-@dataclass(slots=True)
-class _Pending:
-    """Share one image request lock only while callers are using a URL."""
-
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    callers: int = 0
+type _Download = Coroutine[Any, Any, _Image | None]
 
 
 class _ImageTransport:
     """Bound independent camera traffic and reuse images across nearby requests."""
 
-    def __init__(self, session: aiohttp.ClientSession) -> None:
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        start_task: Callable[[_Download], asyncio.Task[_Image | None]] = asyncio.create_task,
+    ) -> None:
         """Keep a small per-scope cache and cap concurrent HTTP work."""
         self._session = session
         self._images: OrderedDict[URL, _RecentResult] = OrderedDict()
-        self._active: dict[URL, _Pending] = {}
+        self._active: dict[URL, asyncio.Task[_Image | None]] = {}
+        self._start_task = start_task
         self._cached_bytes = 0
         self._download_slots = asyncio.Semaphore(MAX_PARALLEL_IMAGES)
 
@@ -189,6 +196,8 @@ class _ImageTransport:
         """Retain data only inside the per-scope entry and byte budgets."""
         lifetime = IMAGE_LIFETIME_SECONDS if image is not None else IMAGE_FAILURE_RETRY_SECONDS
         result = _RecentResult(image, now + lifetime)
+        if (previous := self._images.pop(url, None)) is not None:
+            self._cached_bytes -= previous.byte_count
         self._images[url] = result
         self._cached_bytes += result.byte_count
         while len(self._images) > MAX_CACHE_ENTRIES or self._cached_bytes > MAX_CACHE_BYTES:
@@ -196,28 +205,37 @@ class _ImageTransport:
             self._cached_bytes -= removed.byte_count
 
     async def async_image(self, url: URL) -> _Image | None:
-        """Fetch at most one still per URL while simultaneous callers wait."""
+        """Coalesce callers without charging them for earlier copies of the same download."""
+        if _snapshot_address(str(url)) != url:
+            return None
         loop = asyncio.get_running_loop()
         if (recent := self._recent(url, loop.time())) is not None:
             return recent.image
-        pending = self._active.get(url)
-        if pending is None:
-            pending = self._active[url] = _Pending()
-        pending.callers += 1
+        if (pending := self._active.get(url)) is None:
+            pending = self._active[url] = self._start_task(self._async_fetch(url))
+        # A canceled dashboard request must not cancel other callers' image.
+        return await asyncio.shield(pending)
+
+    async def _async_fetch(self, url: URL) -> _Image | None:
+        """Apply a fresh transport timeout after the request gets a download slot."""
         try:
-            async with asyncio.timeout(IMAGE_TIMEOUT_SECONDS), pending.lock:
-                if (recent := self._recent(url, loop.time())) is not None:
-                    return recent.image
-                async with self._download_slots:
+            try:
+                async with asyncio.timeout(IMAGE_QUEUE_TIMEOUT_SECONDS):
+                    await self._download_slots.acquire()
+            except TimeoutError:
+                # Local queue pressure is not evidence of a failing URL.
+                return None
+            try:
+                async with asyncio.timeout(IMAGE_TIMEOUT_SECONDS):
                     image = await self._async_download(url)
-                self._remember(url, image, loop.time())
-                return image
-        except aiohttp.ClientError, OSError, TimeoutError:
-            return None
+            except aiohttp.ClientError, OSError, TimeoutError:
+                image = None
+            finally:
+                self._download_slots.release()
+            self._remember(url, image, asyncio.get_running_loop().time())
+            return image
         finally:
-            pending.callers -= 1
-            if not pending.callers:
-                self._active.pop(url)
+            self._active.pop(url, None)
 
     async def _async_download(self, address: URL) -> _Image | None:
         """Revalidate capped redirects and read a bounded raster body."""
@@ -260,13 +278,19 @@ class _ImageTransport:
         return _Image(data, kind) if kind is not None else None
 
 
-def _enabled_views(record: TrafficRecord | None) -> Iterator[tuple[str, Mapping[str, object]]]:
-    """Use only view identities that UDOT currently reports as enabled."""
+def _published_views(record: TrafficRecord | None) -> Iterator[tuple[str, Mapping[str, object]]]:
+    """Keep each published view identity even when temporarily disabled."""
     if record is None or record.source != "cameras":
         return
     for view in record.attributes.get("views") or ():
-        if isinstance(status := view.get("status"), str) and status.strip().casefold() == "enabled":
-            yield str(view["id"]), view
+        yield str(view["id"]), view
+
+
+def _view_name(record: TrafficRecord, view_id: str, view: Mapping[str, object]) -> str:
+    """Prefer the current description without deriving identity from its text."""
+    description = view.get("description")
+    label = description.strip() if isinstance(description, str) else ""
+    return f"{record.title} {label or f'View {view_id}'}"[:STATE_TEXT_LIMIT]
 
 
 class TrafficCamera(SelectedRecordEntity, Camera):
@@ -291,10 +315,25 @@ class TrafficCamera(SelectedRecordEntity, Camera):
 
     def _image_address(self) -> URL | None:
         """Read the current view URL from active scope data, without retaining a stale reference."""
-        for view_id, view in _enabled_views(self.record):
-            if view_id == self._view_id:
-                return _snapshot_address(view.get("url"))
+        view = self._view(self.record)
+        if (
+            view is not None
+            and isinstance(status := view.get("status"), str)
+            and status.strip().casefold() == "enabled"
+        ):
+            return _snapshot_address(view.get("url"))
         return None
+
+    def _view(self, record: TrafficRecord | None) -> Mapping[str, object] | None:
+        """Look up the current provider view without depending on its position."""
+        return next((view for view_id, view in _published_views(record) if view_id == self._view_id), None)
+
+    @property
+    def name(self) -> str | None:
+        """Follow descriptive provider changes without replacing the camera entity."""
+        if (record := self.record) is not None and (view := self._view(record)) is not None:
+            return _view_name(record, self._view_id, view)
+        return super().name
 
     @property
     def available(self) -> bool:
@@ -317,20 +356,26 @@ class TrafficCamera(SelectedRecordEntity, Camera):
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: UdotConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: UdotConfigEntry, _async_add_entities: AddEntitiesCallback
 ) -> None:
-    """Create credential-free image transport and discover enabled views."""
+    """Create credential-free image transport and discover published views."""
     if "cameras" not in entry.runtime_data.sources:
         return
+    # HA's native client helper detaches this session when the active entry unloads.
     session = async_create_clientsession(hass, cookie_jar=aiohttp.DummyCookieJar(), trust_env=False)
-    transport = _ImageTransport(session)
 
-    def create(record: TrafficRecord) -> Iterator[TrafficCamera]:
-        """Build entities from the current camera feed's nested views."""
-        for view_id, view in _enabled_views(record):
-            description = view.get("description")
-            label = description.strip() if isinstance(description, str) else ""
-            title = f"{record.title} {label or f'View {view_id}'}"[:STATE_TEXT_LIMIT]
-            yield TrafficCamera(entry, record, view_id, title, transport)
+    def start_download(download: _Download) -> asyncio.Task[_Image | None]:
+        """Tie shared camera tasks to entry unload rather than individual viewers."""
+        return entry.async_create_background_task(hass, download, "UDOT camera snapshot", eager_start=False)
 
-    async_discover_entities(entry, async_add_entities, create)
+    transport = _ImageTransport(session, start_download)
+
+    def describe(record: TrafficRecord) -> Iterator[EntitySpec]:
+        """Create camera objects only when HA has not added their provider identity."""
+        for view_id, view in _published_views(record):
+            factory = partial(
+                TrafficCamera, entry, record, view_id, _view_name(record, view_id, view), transport
+            )
+            yield EntitySpec(f"view:{view_id}", factory)
+
+    async_discover_entities(entry, describe)

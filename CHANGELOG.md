@@ -2,6 +2,17 @@
 
 # Changelog
 
+## 1.1.0
+
+**Upgrading from 1.0.0:** Saved scopes and entity identities carry forward. The three response actions now require an administrator when a user runs them. Check scripts used by restricted dashboard accounts. Automations running in system context can continue to call the actions.
+
+- Start a new scope with four feeds and five individual records per feed. Rank statewide results from a chosen location and corridor results from the closest point along the route.
+- Replace a rejected key once for all scopes that share it. All scopes on the instance share request pacing. Warm entries reuse fresh downloads, and repeated refresh presses and failed camera requests are coalesced.
+- Keep individual reports and camera views stable through temporary feed gaps. Partial or failed responses cannot clear closure flags or announce removals. Downloadable diagnostics include completeness, timing, and retry counts.
+- Use separate calendars for public alerts and roadwork. Read a forecast’s reason, view road-segment markers near the middle of the segment, and use the distance units configured in Home Assistant.
+- React to `left_scope` independently from `removed`. Change events include the road, title, direction, and applicable closure or importance flag.
+- Export map features across all requested feeds, with optional plow trails and detours. Report lookup accepts numeric and text IDs.
+
 ## 1.0.0
 
 First stable version. Requires Home Assistant 2026.12.0 or newer and a UDOT Traffic developer key.

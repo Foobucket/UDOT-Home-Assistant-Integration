@@ -26,7 +26,7 @@ by Home Assistant.
 - Check the published UDOT source contract before changing a feed, its
   timing, or its units. Keep source timestamps separate from fetch times and
   distinguish a failed request from a healthy feed with zero matches.
-- Share one paced metadata gateway per key within an instance. Keep stable
+- Share one metadata cache per key and one paced request queue per instance. Keep stable
   entity IDs and independent scopes. Use every matching report in aggregates
   and apply the entity cap to individual records.
 - Treat published work windows as schedules. Use UDOT's explicit closure
@@ -40,10 +40,15 @@ Python version. From the project root:
 ```bash
 python3.14 -m venv .venv
 .venv/bin/python -m pip install --group test
-.venv/bin/python -m pytest
+.venv/bin/python -m ruff check .
+.venv/bin/python -m mypy
+.venv/bin/python -m pytest --cov=custom_components.udot_utah --cov-report=term-missing --cov-fail-under=75
 ```
 
 The test suite uses Home Assistant 2026.12.0 with synthetic UDOT responses.
+Strict type checking covers the transport, feed definitions, normalized records,
+spatial filtering and report windows. Lifecycle tests use Home Assistant’s
+config flows, registries, service permissions and entity platforms.
 Use the supplied tests to check the Python integration, Home Assistant
 lifecycle, and failure behavior without a developer key. To check a real
 installation, follow the [first-results checklist](installation.md#check-your-first-results)

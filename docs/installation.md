@@ -20,11 +20,11 @@ UDOT documents ten metadata requests per 60 seconds. Scopes using the same key i
 
 ## Install through Marketplace
 
-[Open UDOT Utah in your Home Assistant Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Foobucket&repository=UDOT-Home-Assistant-Integration&category=integration) or add the repository directly.
+Default catalog inclusion is pending. Use the repository link to install now. Marketplace will recognize your installation when the integration joins the catalog. [Open UDOT Utah in Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Foobucket&repository=UDOT-Home-Assistant-Integration&category=integration)
 
 1. In Home Assistant, go to **Settings → Marketplace → Add from link**. Follow the GitHub connection prompt if it appears.
 2. Under **GitHub link**, enter `Foobucket/UDOT-Home-Assistant-Integration` and select **Add**. If asked for the type, choose **Integration**.
-3. Open **UDOT Utah**, select **Install**, and follow the setup prompts. [Home Assistant Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
+3. Open **UDOT Utah** and select **Install**. Restart Home Assistant if prompted, then add a scope. [Home Assistant Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
 
 ## Manual installation
 
@@ -39,14 +39,15 @@ UDOT documents ten metadata requests per 60 seconds. Scopes using the same key i
 
 1. Open **Settings → Devices & services → Add integration**, search for **UDOT Utah**, and select it.
 2. Enter your **UDOT Traffic Developer API Key** and a **Scope name** such as `Local roads`. For **Geographic coverage**, choose **Radius around a location**.
-3. Set the center with the **Location** map picker and enter a **Radius (km)**. Under **Enabled feeds**, include **Traffic events** and **Current road conditions** for a useful first check. [Scope choices and examples](user-guide.md#choose-what-to-monitor)
+3. Set the center with the **Location** map picker and enter a **Radius (km)**. The initial feed choices include **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras**. Pick the feeds you want for this scope. [Scope choices and examples](user-guide.md#choose-what-to-monitor)
+4. To follow another route or monitor the entire state, repeat setup with a distinct scope name. Scopes can reuse the same developer key.
 
 ## Check your first results
 
-Your scope appears as soon as one of its enabled feeds loads. The remaining feeds fill in automatically in the background. Allow a minute or two for the first sweep across all enabled feeds. During that time, a source may show **Waiting for the first UDOT update** in the **Feed available** attributes. Leave the refresh button for later updates.
+Your scope appears as soon as one of its enabled feeds loads. Allow a minute or two for the rest to fill in automatically. During that time, **Feed available** may show **Waiting for the first UDOT update** in its attributes.
 
 1. Open **Settings → Devices & services → UDOT Utah** and select the scope you added.
-2. Open one of its source devices. Check **Feed available**, **Last successful fetch**, and **Matching records**. A healthy feed can have zero matches. An unavailable feed may include an error in its state attributes.
+2. Open one of its source devices. Check **Feed available**, **Last successful fetch**, and **Matching records**. A healthy feed can have zero matches. An unavailable feed may include an error in its state attributes. **Records per feed** limits the individual records Home Assistant can show as entities. **Matching records** counts the whole scope for that feed.
 3. Compare a familiar road segment or report with the [UDOT Traffic map](https://www.udottraffic.utah.gov/map). The site and Home Assistant can differ in update time and scope.
 4. Check another feed. If you enabled **Traffic cameras**, open a still image for a view within your scope. [Troubleshooting](user-guide.md#troubleshooting)
 
