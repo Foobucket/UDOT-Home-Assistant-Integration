@@ -1,0 +1,116 @@
+<!-- Copyright 2026 - Foobucket -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 360" width="1120" height="360" role="img" aria-labelledby="title desc">
+  <title id="title">Utah road atlas</title>
+  <desc id="desc">A highway curves between sandstone mesas at sunset. An inset locator map shows I-15, I-70 and I-80, with Salt Lake City, Moab and St. George.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#72a6a0"/><stop offset=".56" stop-color="#e4d1a7"/><stop offset="1" stop-color="#efbc88"/></linearGradient>
+    <linearGradient id="asphalt" x2="0" y2="1"><stop stop-color="#92796a"/><stop offset=".45" stop-color="#665b52"/><stop offset="1" stop-color="#343e3d"/></linearGradient>
+    <clipPath id="scene"><path d="M0 0h762v360H0z"/></clipPath>
+    <clipPath id="cliffs"><path d="m0 127 31-22 8-31 23-13 31 27 12 33 37 23 20 27 45 15-207 4zm504 52 33-19 12-42 26-9 19 10 8 35 22 16 12 15-132 2zm151-1 40-31 15-27 37-24 18-6v86z"/></clipPath>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0v28" fill="none" stroke="#41615f" stroke-width=".7"/></pattern>
+  </defs>
+  <g clip-path="url(#scene)">
+  <!-- A two-ink evening sky and the distant benches above the road. -->
+  <path fill="url(#sky)" d="M0 0h762v360H0z"/>
+  <circle cx="344" cy="116" r="47" fill="#fff1b8"/>
+  <g fill="#fff2c9" opacity=".72">
+    <path d="M55 75h88l-8 3H69zM74 69h42l-5 2H82zM402 54h86l-11 3h-65zM568 102h56l-9 2h-42z"/>
+    <path d="M252 135h69l-13 2h-51zM448 142h125l-22 3h-90z"/>
+  </g>
+  <path fill="#bda89b" d="M0 167l45-13 31 3 30-15 68 10 42-8 58 11 41-13 64 15 24-6 19 2 8-11 9 1 8-13 12 14 18 2 5 8 41-2 13-11 9 4 12-9 10 11 16 3 24-2 23 10 48-9 28 10 75-10v44H0z"/>
+  <path fill="#ab7c71" d="M0 179l74-10 33 5 68-6 42 6 39-10 44 6 22-2 33 5 30-7 21 4 31-5 47 10 27-5 92 2 10-9 8 2 7-12 29 1 6 13 52 8 50-6 37 2v52H0z"/>
+  <path fill="#d48b61" d="M0 202q67-16 116-12t102-7l51 2 59-5 64 9 38-5 47 5 93-7 105 6 87-8v53H0z"/>
+  <!-- Eroded sandstone towers: warm faces, cool varnished walls, thin bedding planes. -->
+  <path fill="#b95e42" d="M0 124l17-7 7-19 11 2 4-31 10-1 1-13 17 2 7 8 11-3 4 15 15 2 3 22 15-1 2 16 14 3 7 24 31 12 5 14 32 7 20 15 38 8 15 19H0z"/>
+  <path fill="#753d38" d="M0 134l25-11 5-20 12-3 5-31 12-1 4-12-13-1-1 13-10 1-4 31-11-2-7 19-17 7zm59-60 12-8 6 15 14-3 3 13-8 1 9 23 18 5 4 21 20 8 4 16-27-9-12-17-24-9-3-28-12-7zm64 57 13 6 11 20 27 12-22-2-24-11z"/>
+  <path fill="#e09a68" d="m7 132 34-5 25-1-10 3-31 3zm40-39 19-2 14 2-13 2H48zm24 21 16 2 4 3-19-3zm-71 43 44-8 36 2-29 2-34 6zm90-8 28 4 4 4-27-5zm-75 30 51-10 36 3-42 1z"/>
+  <path fill="#b4593e" d="m187 184 23-6 3-8 9-2 4-24 13-2 1-16 13 1 4 19 6 3 1 16 12 3 2 8 17 8 18 6 10 9-118 6z"/>
+  <path fill="#794138" d="m231 144 7-2 2-16 9 1-1 20 8 5 3 17 13 5 5 9 16 7-27-5-19-19-14-3z"/>
+  <path fill="#bd6847" d="m487 183 22-7 8-11 12-2 3-27 14-1 1-19 10 1 4-11 17 2 2 7 16 2 2 27 12 1 2 20 13 3 10 14 20 5 9 12-131 8z"/>
+  <path fill="#82453b" d="m552 118 8-1 1-11 17 2 2 7 16 2 2 27 12 1 2 20 13 3 10 14-20-9-16-5-6-21-16-3-3-23-20 1zm-14 43 17 1 18 6-18-3z"/>
+  <path fill="#e29a67" d="m529 151 37-3 12 2-45 4zm19-21 17-2 4 1-21 3zm-31 44 49-4 28 4-37-1z"/>
+  <path fill="#b65f43" d="m637 186 17-12 12-2 4-14 16-3 2-24 14-1 3-17 23-1 3-18 17 1 7-10 17-1v116z"/>
+  <path fill="#733e39" d="m690 156 9-2 7-21 14-2 3-16 15-2 6-18 16-2 12-9v91l-22-9-34 4-18-4z"/>
+  <g clip-path="url(#cliffs)" stroke="#693c39" opacity=".31" stroke-width=".9">
+    <path d="M-10 76q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 80.2q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 84.4q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 88.6q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 92.8q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 97q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 101.2q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 105.4q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 109.6q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 113.80000000000001q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 118q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 122.2q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 126.4q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 130.6q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 134.8q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 139q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 143.2q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 147.4q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 151.60000000000002q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 155.8q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 160q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 164.2q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 168.4q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 172.60000000000002q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 176.8q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 181q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 185.2q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+    <path d="M-10 189.4q73 -11 150 -2t140 4m201 0q68 -7 132 0t177 -7"/>
+  </g>
+  <!-- Sweep the centerline and shoulders toward the same vanishing point. -->
+  <path fill="#e0a66a" d="M0 199q114-16 209 2t184-8q70-8 142 .5t227 3V360H0z"/>
+  <path fill="#c98253" d="M0 194q84-9 177 10t156 1l26-2q-93 26-174 13T0 206zm460 8q102-14 199-3l103 3v9q-102-11-180-7t-122-2z"/>
+  <path fill="#ebba7a" d="M0 226q93-23 200-3t151 1q-68 21-146 11T0 245zM445 216q141-21 317 1v10q-127-21-229-14z"/>
+  <path fill="#ab6949" d="M0 259q67-22 151-15t141 11q-111-5-165 5T0 287zM467 232q145-26 295 5v14q-132-28-225-25z"/>
+  <path fill="#98563e" d="M0 302q80-31 158-29t128 1q-117 11-167 28T0 338zM480 273q150-35 282 4v28q-116-35-209-37z"/>
+  <path fill="#834936" d="M0 338q81-38 198-39l69 1-72 12-83 27-48 21H0zm520-25 48-14q94-12 194 17v44H487z"/>
+  <path fill="#f1c48b" d="M386 194c19 1 31 6 19 13-22 13-96 12-102 29-5 13 76 18 113 27 87 21 78 55 42 97H155c25-43 113-59 163-74 46-13 39-19-23-29-111-17-77-32 13-44 76-10 111-15 78-19z"/>
+  <path fill="url(#asphalt)" d="M388 194c22 2 26 6 12 11-8 4-44 8-69 13-86 15-45 25 31 38 104 18 140 43 77 104H175c30-39 118-58 157-71 49-17 36-25-31-35-102-16-76-28 18-41 70-10 102-15 69-19z"/>
+  <g fill="#f3c676">
+    <path d="m396 199 5 .5-3 1-4 .4zm-18 9 9-1.5-5 1.6-10 1.6zm-48 10 16-3-12 3-15 3zm-44 11 9-3-8 4-4 2zm14 16 12 3-4-.2-15-3.5zm52 9 29 6-5 .4-27-6zm37 21 3 3-2 4-4-.1 2-4zm-23 21 12-7 5 .3-10 7zm-47 25 29-14 9 .6-27 15zm-63 39 35-26 16 1-30 25z"/>
+  </g>
+  <g fill="#3b4b3c"><path d="m37 285 4-2 2-7 3-1 3-6 3 5 6-2 4 7 6-1 5 4-11 1-4 7-3-6-7 3zM696 261l9-3 2-10 5 3 5-7 5 9 5-1 6 7-12 1-2 5-3-4zM91 240l3-4 4 2 4-4 6 4 1 3z"/></g>
+  <g stroke="#624739" stroke-width="1.8" stroke-linecap="round"><path d="m152 311 1-6m0 4 5-4m-6 4-5-2m527 20 2-10m-1 6 5-2m-5 3-5-4"/></g>
+    <g fill="#214744" font-family="Arial, sans-serif" font-weight="bold" font-size="15" letter-spacing="3.5">
+      <path d="M29 31h22m-16 5h16" stroke="#214744" stroke-width="2"/>
+      <text x="63" y="39">RED ROCK COUNTRY</text>
+    </g>
+  </g>
+  <!-- Schematic Utah locator. Only selected highways are drawn. -->
+  <path d="M762 0h358v360H762z" fill="#183e40"/>
+  <path d="M762 0h358v360H762z" fill="url(#grid)"/>
+  <path d="M762 0v360" stroke="#f5cc85" stroke-width="5"/>
+  <g font-family="Arial, sans-serif">
+    <text x="787" y="39" fill="#fff3d5" font-size="22" font-weight="700" letter-spacing="1.5">Utah highways</text>
+    <g transform="translate(815 65)">
+      <path d="M5 0h124v49h82v195H5z" fill="#255450" stroke="#9cb8a5" stroke-width="1.7"/>
+      <g fill="none" stroke="#45716a" stroke-width="1.15">
+        <path d="m52 4 13 21-8 12 9 14-6 18 8 18-11 20 10 24-7 23m15-151 11 29-8 13 7 16-6 14 9 28-9 27 11 15m17-142-4 26 12 14-11 15 14 29-9 16 10 24-3 26m20-105-5 18 13 18-6 12 15 17-6 18 11 13-9 20m24-116-5 22 11 20-4 20 12 11-9 26"/>
+      </g>
+      <path d="m60 26 7 3 1 7 7 7-4 8-8-2 1-6-6-8z" fill="#7faea5"/>
+      <g fill="none" stroke="#eab46e" stroke-linecap="round" stroke-linejoin="round">
+        <path stroke-width="3.7" d="m66 0 7 14 0 12 7 9 1 14 7 11 2 15 8 12-2 13 2 11-8 12 0 10-11 11-1 16-13 9-8 15-11 10-4 17-16 13-11 16-10 4"/>
+        <path stroke-width="2.4" d="m5 62 28-1 19-3 18 1 18 1 8-5 15-3 9-10 9-1"/>
+        <path stroke-width="2.4" d="m64 169 20-8 8-9 19-1 9-6 21 1 20-4 15 2 17 5 18-3"/>
+        <path stroke="#a8c5aa" stroke-width="1.7" d="m186 148-5 10 7 11"/>
+      </g>
+      <g fill="#fff3d5" stroke="#183e40" stroke-width="2">
+        <circle cx="88" cy="60" r="4.7"/><circle cx="188" cy="169" r="4.7"/><circle cx="25" cy="226" r="4.7"/>
+      </g>
+      <g font-weight="700" font-size="14" fill="#fff4d5" stroke="#255450" stroke-width="3" paint-order="stroke">
+        <text x="100" y="73">Salt Lake City</text><text x="198" y="174">Moab</text><text x="38" y="233">St. George</text>
+      </g>
+      <g fill="#213e3a" stroke="#ddb072" stroke-width="1.2">
+        <rect x="5" y="48" width="35" height="19" rx="6"/><rect x="61" y="107" width="35" height="19" rx="6"/><rect x="132" y="135" width="35" height="19" rx="6"/>
+      </g>
+      <g fill="#ffe4ad" font-size="12" font-weight="700" text-anchor="middle"><text x="22.5" y="62">I-80</text><text x="78.5" y="121">I-15</text><text x="149.5" y="149">I-70</text></g>
+    </g>
+    <g transform="translate(1066 63)" text-anchor="middle" fill="#d8dcbf"><text font-size="10" font-weight="700" y="-6">N</text><path d="m0 0-5 15 5-3 5 3z"/></g>
+    <path d="M787 328h307" stroke="#56756a"/>
+    <text x="787" y="347" fill="#dae1c8" font-size="12.5" letter-spacing="1.6">SELECTED ROUTES</text>
+  </g>
+</svg>

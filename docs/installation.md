@@ -2,57 +2,76 @@
 
 # Install UDOT Utah
 
-Start with a UDOT Traffic developer key and Home Assistant **2026.12.0 or newer**. Install from GitHub through Marketplace or copy the integration folder yourself.
+[Overview](../README.md) · **Install** · [User guide](user-guide.md) · [Compare](utah-comparison.md) · [Action reference](actions.md)
 
-[Get a key](#get-a-udot-traffic-developer-key) · [Marketplace](#install-through-marketplace) · [Manual install](#manual-installation) · [First results](#check-your-first-results)
+Use Home Assistant **2026.12.0 or newer** and a personal UDOT Traffic developer key. The Marketplace installer adds UDOT Utah from GitHub. You can also [install it manually](#manual-installation).
+
+![From a UDOT account and developer key to a configured Home Assistant scope](assets/setup-route.svg)
+
+[Get a key](#get-a-udot-traffic-developer-key) · [Marketplace](#install-through-marketplace) · [Manual install](#manual-installation) · [Set up a scope](#add-your-first-scope) · [Check first results](#check-your-first-results)
 
 ## Get a UDOT Traffic developer key
 
-1. Create a My Traffic account using an email address or mobile number, or sign in if you have an account. [Create a UDOT Traffic account](https://www.udottraffic.utah.gov/my511/register)
-2. While signed in, open the developer page and find **Developer API Key**. Follow the request form’s instructions. [UDOT Traffic developer portal](https://www.udottraffic.utah.gov/developers/doc)
-3. If the form asks for a reason, describe what you plan to do. Use this example if it matches your intended use.
+1. Sign in to UDOT Traffic. If you’re new, register with your email address or mobile number. [Create a My Traffic account](https://www.udottraffic.utah.gov/my511/register)
+2. Open **Developer API Key** in the developer portal and request a key. The same page shows your key details. [UDOT Traffic developer portal](https://www.udottraffic.utah.gov/developers/doc)
+3. If UDOT asks how you’ll use the key, describe your intended use. Use this example if it fits.
 
    > I would like to see alerts on my own dashboard. This key would exclusively be used for personal, non-commercial functions.
 
-4. Return to **Developer API Key** to find the key details, then enter the key in Home Assistant during setup. Keep it with your credentials and omit it from screenshots and reports.
+4. Copy the key for Home Assistant setup. Keep it private when sharing screenshots or logs.
 
-UDOT documents ten metadata requests per 60 seconds. Scopes using the same key in one Home Assistant instance share requests. If you also use that key in another integration, script, or instance, check the combined usage when troubleshooting throttling. [UDOT Traffic API documentation](https://www.udottraffic.utah.gov/developers/doc)
+UDOT allows **10 metadata requests per 60 seconds**. Scopes using the same key in one Home Assistant instance share downloads. If you use the key elsewhere, account for those requests when troubleshooting throttling. [UDOT Traffic API documentation](https://www.udottraffic.utah.gov/developers/doc)
 
 ## Install through Marketplace
 
-Default catalog inclusion is pending. Use the repository link to install now. Marketplace will recognize your installation when the integration joins the catalog. [Open UDOT Utah in Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Foobucket&repository=UDOT-Home-Assistant-Integration&category=integration)
+The repository link opens UDOT Utah in your Home Assistant Marketplace. Follow the prompt to connect GitHub if needed. [Open UDOT Utah in Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Foobucket&repository=UDOT-Home-Assistant-Integration&category=integration)
 
-1. In Home Assistant, go to **Settings → Marketplace → Add from link**. Follow the GitHub connection prompt if it appears.
-2. Under **GitHub link**, enter `Foobucket/UDOT-Home-Assistant-Integration` and select **Add**. If asked for the type, choose **Integration**.
-3. Open **UDOT Utah** and select **Install**. Restart Home Assistant if prompted, then add a scope. [Home Assistant Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
+You can also enter the repository directly.
+
+1. In Home Assistant, open **Settings → Marketplace** and select **Add from link**.
+2. Paste `Foobucket/UDOT-Home-Assistant-Integration` into **GitHub link** and select **Add**. Choose **Integration** if Marketplace asks for the type.
+3. Open **UDOT Utah**, select **Install**, and restart if prompted. [Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
+
+Continue to [add your first scope](#add-your-first-scope).
 
 ## Manual installation
 
-1. Use a local source copy or download and unpack the source for the version you want. [UDOT Utah releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
-2. Copy the entire `custom_components/udot_utah` folder into `custom_components` in your Home Assistant configuration directory. Create `custom_components` if needed.
-3. On Home Assistant OS, the resulting path is `/config/custom_components/udot_utah/manifest.json`. For other installation types, use your own [configuration directory](https://www.home-assistant.io/docs/configuration/#to-find-the-configuration-directory).
-4. Restart Home Assistant. [Add your first scope](#add-your-first-scope)
+1. Download the **Source code (zip)** for your chosen release and unzip it, or use an existing local source copy. [UDOT Utah releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
+2. Copy the entire `custom_components/udot_utah` folder into `custom_components` in your Home Assistant configuration directory. Create `custom_components` if needed. [Find your configuration directory](https://www.home-assistant.io/docs/configuration/#to-find-the-configuration-directory)
+3. Verify the resulting manifest path. Home Assistant OS uses this path.
+
+   ```text
+   /config/custom_components/udot_utah/manifest.json
+   ```
+
+4. Restart Home Assistant, then [add your first scope](#add-your-first-scope).
 
 ## Add your first scope
 
-[Open the UDOT Utah setup form in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=udot_utah) after installation, or follow the steps below.
+A scope is the area or route you follow. For a first check on I-15, put a **10 km** radius around a familiar stretch.
 
-1. Open **Settings → Devices & services → Add integration**, search for **UDOT Utah**, and select it.
-2. Enter your **UDOT Traffic Developer API Key** and a **Scope name** such as `Local roads`. For **Geographic coverage**, choose **Radius around a location**.
-3. Set the center with the **Location** map picker and enter a **Radius (km)**. The initial feed choices include **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras**. Pick the feeds you want for this scope. [Scope choices and examples](user-guide.md#choose-what-to-monitor)
-4. To follow another route or monitor the entire state, repeat setup with a distinct scope name. Scopes can reuse the same developer key.
+1. In **Settings → Devices & services → Add integration**, select **UDOT Utah**. [Open the setup form in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=udot_utah)
+2. Enter the **UDOT Traffic Developer API Key** and a **Scope name** such as `I-15 near home`. Set **Geographic coverage** to **Radius around a location**.
+3. Place the **Location** pin and enter **Radius (km)**. **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras** are selected initially. Save the scope with the feeds you want.
+
+To keep a canyon road on a separate dashboard, add UDOT Utah again and choose **Route corridor** with the same key. [Scope choices and route examples](user-guide.md#choose-what-to-monitor)
 
 ## Check your first results
 
-Your scope appears as soon as one of its enabled feeds loads. Allow a minute or two for the rest to fill in automatically. During that time, **Feed available** may show **Waiting for the first UDOT update** in its attributes.
+> [!NOTE]
+> Your scope appears when its first enabled feed loads. Give the rest a minute or two to fill in. A feed may show **Waiting for the first UDOT update** in its state attributes while it loads.
 
-1. Open **Settings → Devices & services → UDOT Utah** and select the scope you added.
-2. Open one of its source devices. Check **Feed available**, **Last successful fetch**, and **Matching records**. A healthy feed can have zero matches. An unavailable feed may include an error in its state attributes. **Records per feed** limits the individual records Home Assistant can show as entities. **Matching records** counts the whole scope for that feed.
-3. Compare a familiar road segment or report with the [UDOT Traffic map](https://www.udottraffic.utah.gov/map). The site and Home Assistant can differ in update time and scope.
-4. Check another feed. If you enabled **Traffic cameras**, open a still image for a view within your scope. [Troubleshooting](user-guide.md#troubleshooting)
+Open your scope under **Settings → Devices & services → UDOT Utah**. Select an enabled feed device such as **Traffic events** and check these three states.
+
+- **Feed available** tells you whether Home Assistant has a usable feed. When it’s off, open the entity’s attributes for the latest error.
+- **Last successful fetch** tells you when Home Assistant last received a complete result.
+- **Matching records** counts all reports for the feed within your scope. Zero is a valid result for a healthy feed. **Records per feed** sets how many matching records can appear individually.
+
+If you enabled cameras, open a still image near your route. Compare a familiar road segment with the provider’s map, accounting for differences in update time and scope. [UDOT Traffic map](https://www.udottraffic.utah.gov/map) · [Troubleshooting](user-guide.md#troubleshooting)
 
 ## Update or remove
 
-To update a Marketplace installation, use **Settings → Updates**. Follow Home Assistant’s restart prompt when one appears. For a manual installation, back up your configuration, replace the folder with the one from the new release, and restart Home Assistant.
+- **Update.** Use **Settings → Updates** for Marketplace installations and follow the restart prompt. For manual installations, back up your configuration, replace the `udot_utah` folder with the one from the new release, and restart Home Assistant.
+- **Remove.** Remove each UDOT Utah entry in **Settings → Devices & services** and update any automations or cards that used its entities. Uninstall a Marketplace copy from its repository page. For a manual copy, remove `custom_components/udot_utah` and restart Home Assistant.
 
-To remove the integration, remove each UDOT Utah entry in **Settings → Devices & services**, then update any automations or cards that use its entities. Uninstall a Marketplace copy from its repository page. For a manual copy, remove `custom_components/udot_utah` and restart Home Assistant.
+[Use UDOT Utah](user-guide.md) · [Compare The 511’s Utah provider](utah-comparison.md) · [Return to the overview](../README.md)

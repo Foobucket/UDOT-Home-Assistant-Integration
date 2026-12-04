@@ -2,40 +2,43 @@
 
 # Development and verification
 
-The integration targets Python 3.14.2 or newer in the 3.14 series and Home
-Assistant Core 2026.12.0 or newer. Its production manifest uses packages supplied
-by Home Assistant.
+UDOT Utah targets Python 3.14.2 or newer in the 3.14 series and Home Assistant
+Core 2026.12.0 or newer. The integration uses packages supplied by Home Assistant.
 
-| Area | Source |
+[Source map](#source-map) · [Contribution conventions](#contribution-conventions) · [Tests and release checks](#tests-and-release-checks) · [Repository file limit](#repository-file-limit)
+
+## Source map
+
+| Working on | Start here |
 | --- | --- |
-| UDOT endpoint catalog and rate budget | `definitions.py`, `gateway.py` |
-| Provider fields, coordinates, and identity | `records.py` |
-| Radius, route, and statewide selection | `scope.py`, `coordinator.py` |
-| Published flags and restriction windows | `reports.py`, `calendar.py`, `binary_sensor.py` |
-| Native configuration and lifecycle | `config_flow.py`, `__init__.py`, `runtime.py` |
-| Response actions and redacted diagnostics | `actions.py`, `diagnostics.py` |
+| Feed endpoints, freshness, and request pacing | [Feed definitions](../custom_components/udot_utah/definitions.py), [gateway](../custom_components/udot_utah/gateway.py) |
+| Provider fields, coordinates, and record IDs | [Record normalization](../custom_components/udot_utah/records.py) |
+| Radius, route, and statewide coverage | [Scope selection](../custom_components/udot_utah/scope.py), [coordinator](../custom_components/udot_utah/coordinator.py) |
+| Report flags and published schedules | [Report interpretation](../custom_components/udot_utah/reports.py), [calendar](../custom_components/udot_utah/calendar.py), [binary sensors](../custom_components/udot_utah/binary_sensor.py) |
+| Setup, key changes, and entity lifecycle | [Config flow](../custom_components/udot_utah/config_flow.py), [integration setup](../custom_components/udot_utah/__init__.py), [shared runtime](../custom_components/udot_utah/runtime.py), [entities](../custom_components/udot_utah/entities.py) |
+| Action responses and diagnostics | [Actions](../custom_components/udot_utah/actions.py), [diagnostics](../custom_components/udot_utah/diagnostics.py) |
 
 ## Contribution conventions
 
-- Use UTF-8, LF line endings, four-space Python indentation, and a final
-  newline. Follow idiomatic Python naming and preserve required framework
-  methods and upstream field names.
-- Use Foobucket copyright notices in project-owned commentable files and
-  preserve third-party attribution. Document project types and operations
-  with useful docstrings, including units and bounds where relevant.
-- Check the published UDOT source contract before changing a feed, its
-  timing, or its units. Keep source timestamps separate from fetch times and
-  distinguish a failed request from a healthy feed with zero matches.
-- Share one metadata cache per key and one paced request queue per instance. Keep stable
-  entity IDs and independent scopes. Use every matching report in aggregates
-  and apply the entity cap to individual records.
-- Treat published work windows as schedules. Use UDOT's explicit closure
-  flag for reported closure status.
+- Use UTF-8, LF line endings, four-space Python indentation, and a final newline.
+  Use idiomatic Python names and preserve required framework methods and upstream
+  field names. Keep the Foobucket copyright notice in project-owned files that
+  support comments, and retain third-party attribution.
+- Give project types and operations practical docstrings. Include units and
+  bounds where they affect callers, and check the published source contract when
+  changing a feed, its timing, or its units. [UDOT Traffic API documentation](https://www.udottraffic.utah.gov/developers/doc)
+- Share one metadata cache per developer key and one paced request queue per Home
+  Assistant instance. Keep source timestamps separate from fetch times and preserve
+  the distinction between a failed request and a healthy feed with zero matches.
+- Preserve stable entity IDs and independent scopes. Use all matching reports in
+  aggregates and apply the entity cap when publishing individual records.
+- Use the published dates for work schedules and UDOT's explicit closure flag for
+  the reported closure state.
 
 ## Tests and release checks
 
-Use an isolated Linux environment to run the local checks on the supported
-Python version. From the project root:
+From the repository root in an isolated Linux environment with Python 3.14.2 or
+newer in the 3.14 series, run the same checks as GitHub Actions.
 
 ```bash
 python3.14 -m venv .venv
@@ -45,24 +48,24 @@ python3.14 -m venv .venv
 .venv/bin/python -m pytest --cov=custom_components.udot_utah --cov-report=term-missing --cov-fail-under=90
 ```
 
-The test suite uses Home Assistant 2026.12.0 with synthetic UDOT responses.
-Strict type checking covers the transport, feed definitions, normalized records,
-spatial filtering and report windows. Lifecycle tests use Home Assistant’s
-config flows, registries, service permissions and entity platforms.
-Use the supplied tests to check the Python integration, Home Assistant
-lifecycle, and failure behavior without a developer key. To check a real
-installation, follow the [first-results checklist](installation.md#check-your-first-results)
-with the key entered in Home Assistant. Record which sources returned usable
-metadata and which camera views opened. Keep credentials and private scope
-data out of fixtures and reports.
+| Check | Coverage |
+| --- | --- |
+| Ruff | Lint the integration and tests. |
+| mypy | Strict checking of the feed definitions, transport, record normalization, report windows, and scope selection. |
+| pytest | Home Assistant 2026.12.0 with synthetic UDOT responses, including config flows, registries, service permissions, entity platforms, and failure behavior. The suite requires 90% coverage. |
 
-Run both **hassfest** and **HACS** on the release commit before publishing.
-The [release checklist](releasing.md) covers GitHub publication and the shared
-Marketplace catalog.
+The automated suite uses synthetic data and runs without a developer key. For a
+live check, enter your key through Home Assistant and follow the first-results
+checklist. Record the feeds that returned usable data and the camera views that
+opened. Keep credentials and private scope details out of fixtures and reports.
+[Check your first results](installation.md#check-your-first-results) · [Security and privacy](../SECURITY.md)
+
+For a release, verify **hassfest** and **HACS** against the intended commit.
+[Test workflow](../.github/workflows/tests.yml) · [Release checklist](releasing.md)
 
 ## Repository file limit
 
 Every file intended for version control must be **smaller than 50,000,000 bytes**.
-Check all files proposed for commit, including assets and generated deliverables
-that the project intentionally tracks. Resolve files at or above the limit
-before publishing so each destination receives the same project content.
+Check proposed assets and generated deliverables against this limit before
+publishing. The release smoke test also checks the size of the complete source
+archive. [Release archive checks](releasing.md#check-the-release-archive)

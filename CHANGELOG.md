@@ -2,6 +2,16 @@
 
 # Changelog
 
+[Overview](README.md) · [Installation](docs/installation.md) · [All releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
+
+## 1.1.1
+
+This documentation release adds an illustrated Utah road atlas to the README and guides.
+
+- Choose a radius, corridor, or statewide scope using illustrated examples, then follow the installation guide from developer-key request to first road report.
+- Compare all ten Utah feeds, find the included dashboard and notification blueprints, and look up action inputs and responses in a dedicated reference.
+- Find reporting instructions, diagnostics guidance, and release checks through the security and contributor guides.
+
 ## 1.1.0
 
 **Upgrading from 1.0.0:** Saved scopes and entity identities carry forward. The three response actions now require an administrator when a user runs them. Check scripts used by restricted dashboard accounts. Automations running in system context can continue to call the actions.

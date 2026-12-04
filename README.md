@@ -1,48 +1,57 @@
 <!-- Copyright 2026 - Foobucket -->
 
-<img src="custom_components/udot_utah/brand/icon.png" alt="A winding road through red-rock country" width="80">
-
 # UDOT Utah
 
-See the road reports, weather, and traffic cameras that matter to your trip in Home Assistant. Keep an I-15 commute, a canyon road, and a statewide overview on separate dashboards, or send yourself a notification when UDOT reports a closure near your route.
+Bring ten Utah Department of Transportation feeds into Home Assistant. Follow closures on I-15, snowplow positions in the canyons, and camera views along your own route.
 
-**Home Assistant 2026.12.0 or newer · UDOT Traffic developer key required**
+![A highway winds between Utah’s red-rock mesas beside a map of I-15, I-70 and I-80](docs/assets/utah-road-atlas.svg)
+
+**Home Assistant 2026.12.0 or newer** · **Personal UDOT Traffic developer key**
 
 <!-- ha-marketplace:exclude-start -->
 
-[![Open UDOT Utah in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Foobucket&repository=UDOT-Home-Assistant-Integration&category=integration)
-
-Default catalog inclusion is pending. The button adds UDOT Utah from its GitHub repository. Already installed? [Start setting up UDOT Utah](https://my.home-assistant.io/redirect/config_flow_start/?domain=udot_utah).
+[![Open UDOT Utah in your Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Foobucket&repository=UDOT-Home-Assistant-Integration&category=integration)
 
 <!-- ha-marketplace:exclude-end -->
 
-[Get a developer key](docs/installation.md#get-a-udot-traffic-developer-key) · [Install](docs/installation.md) · [Set up a route](docs/user-guide.md#choose-what-to-monitor)
-
-## What you can do
-
-| Before you leave | In Home Assistant |
-| --- | --- |
-| Check a regular drive | Follow a radius around a place, a buffered GeoJSON corridor, or all of Utah. Give each scope its own feeds and road filters, and choose a travel direction for reports that publish one. |
-| Find closures and upcoming roadwork | Use UDOT’s reported closure flags and dated calendar windows. Limit individual entities while keeping counts across every matching report. |
-| Check winter conditions | Put road observations, forecasts, weather stations, snowplow locations, and camera stills on the same dashboard. |
-| Know when data is missing | Check the health and last successful download of each feed. A healthy zero means no matching reports. An unavailable source needs a separate check. |
-
-The 511’s Utah provider covers cameras, incidents, current road conditions, and weather stations. UDOT Utah also brings in alerts, overhead signs, snowplows, forecast road conditions, mountain passes, and rest areas. The 511 covers more regions if you follow roads outside Utah. [Feed and scope comparison](docs/utah-comparison.md)
+[Installation guide](docs/installation.md) · [User guide](docs/user-guide.md) · [Compare with The 511](docs/utah-comparison.md) · [Action reference](docs/actions.md)
 
 ## Start with one route
 
-1. Sign in to UDOT Traffic and [request your developer key](docs/installation.md#get-a-udot-traffic-developer-key).
-2. [Install UDOT Utah](docs/installation.md#install-through-marketplace), then open **Settings → Devices & services → Add integration** and select **UDOT Utah**.
-3. Start with a radius around a road you recognize. Enable **Traffic events** and **Current road conditions**. The first feed appears as soon as it loads, and the rest fill in automatically. [First checks](docs/installation.md#check-your-first-results)
+1. **Get a key.** Sign in to UDOT Traffic and request a personal developer key. The guide includes sample wording for the request. [Get a developer key](docs/installation.md#get-a-udot-traffic-developer-key)
+2. **Install UDOT Utah.** Open the repository in Marketplace, select **Install**, then add **UDOT Utah** under **Settings → Devices & services**. [Marketplace and manual installation](docs/installation.md#install-through-marketplace)
+3. **Choose a familiar road.** Try a 10 km radius around your usual I-15 exit. Open the Traffic events device and check **Feed available** and **Matching records**. Add a canyon corridor later using the same key. [Set up your first scope](docs/installation.md#add-your-first-scope)
+
+## What you can do
+
+| For this trip | Put this on your dashboard |
+| --- | --- |
+| **An I-15 commute** | A **Full closure reported** sensor, a camera still near your exit, and a calendar of published roadwork. |
+| **A canyon drive** | A route corridor with current and forecast road conditions, mountain-pass reports, and the latest reported plow positions. |
+| **A trip across Utah** | A statewide view of public alerts, overhead signs, and rest areas. Choose a location to put nearby individual records first. |
+
+Each monitored area is a **scope**. You can give home, work, and a weekend route different feeds and filters. New scopes start with four feeds and show up to five individual records per feed. Counts and calendars include every matching record. [Choose a radius, corridor, or statewide scope](docs/user-guide.md#choose-what-to-monitor)
+
+When **Feed available** is on, a count of **zero** means UDOT returned a complete feed with no reports matching your scope. When the feed is unavailable, treat the closure status and count as unknown. [Read the states](docs/user-guide.md#read-the-states)
+
+## Why use it in Utah?
+
+UDOT Utah reads **ten official Utah feeds**. The 511’s Utah provider covers traffic incidents, cameras, current road conditions, and weather stations. UDOT Utah also covers **public alerts, overhead signs, snowplows, forecast road conditions, mountain passes, and rest areas**.
+
+For a canyon trip, that means you can check a plow’s reported location and a pass report alongside a camera still. The 511 also serves other states and Canadian provinces if your routes cross state lines. [Compare all ten feeds and route tools](docs/utah-comparison.md)
 
 ## Make it useful at home
 
-- **Dashboard.** Start with the [Utah Traffic dashboard](dashboards/utah-traffic.yaml). Add a camera view for a road you use and the calendar for upcoming work. Camera entities show still images.
-- **Notifications.** Use the [full closure blueprint](blueprints/automation/udot_utah/closure-notification.yaml) to get a Home Assistant notification for a newly reported closure from a healthy feed. Use the [record-change blueprint](blueprints/automation/udot_utah/record-changes.yaml) for events or public alerts in a scope.
-- **Briefings and maps.** Administrators and Home Assistant automations running in system context can request scoped briefings, individual reports, and GeoJSON with optional published detours and plow trails. [Dashboard, automation, and action examples](docs/user-guide.md)
+| Build | Start here |
+| --- | --- |
+| **A traffic dashboard** | Add the included dashboard for closure flags, high-importance alerts, matching counts, and a map. [Dashboard YAML](dashboards/utah-traffic.yaml) · [Use the dashboard](docs/user-guide.md#show-your-commute-on-a-dashboard) |
+| **A closure notification** | Pick your scope’s closure sensor in the supplied blueprint. A separate blueprint reacts when an event or public alert changes. [Closure blueprint](blueprints/automation/udot_utah/closure-notification.yaml) · [Record-change blueprint](blueprints/automation/udot_utah/record-changes.yaml) |
+| **A briefing or a road map** | Get report details for a scope or export GeoJSON with optional plow trails and event detours. User calls require an administrator. Automations in system context can also call the actions. [Action inputs and examples](docs/actions.md) |
 
 ## Help
 
-UDOT Utah is a community integration for the public data available through UDOT Traffic. Feed coverage and camera availability depend on what UDOT publishes for each area.
+If a feed disappears or a camera stops updating, start with the source device’s **Feed available** and **Last successful fetch**. [Troubleshooting](docs/user-guide.md#troubleshooting) · [Report an issue](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/issues)
 
-[Troubleshooting](docs/user-guide.md#troubleshooting) · [Report an issue](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/issues) · [Development](docs/development.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT License](LICENSE)
+UDOT Utah is a community integration. The Utah Department of Transportation supplies the traveler information. [UDOT Traffic map](https://www.udottraffic.utah.gov/map)
+
+[Changelog](CHANGELOG.md) · [Security and privacy](SECURITY.md) · [Development](docs/development.md) · [Release guide](docs/releasing.md) · [MIT license](LICENSE)

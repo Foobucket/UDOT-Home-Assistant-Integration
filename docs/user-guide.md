@@ -2,24 +2,31 @@
 
 # Use UDOT Utah
 
-A scope is the area or route an integration entry monitors. Give each trip or place its own scope, then pick its entities when you set up a dashboard or automation. [Install UDOT Utah](installation.md) · [Read the overview](../README.md).
+[Overview](../README.md) · [Install](installation.md) · **User guide** · [Compare](utah-comparison.md) · [Action reference](actions.md)
+
+A scope is a place or route you follow in Home Assistant. Use one scope for roads near home, another for your commute, and a statewide scope if you want an overview of Utah.
+
+[Choose a scope](#choose-what-to-monitor) · [Read conditions](#read-the-states) · [Build a dashboard or automation](#build-a-dashboard-or-automation) · [Troubleshooting](#troubleshooting)
 
 ## Choose what to monitor
 
-| Geographic coverage | Use it for | What to enter |
-| --- | --- | --- |
-| **Radius around a location** | Roads near home, work, or a destination | Set the center on the **Location** map, then enter the **Radius (km)**. The default radius is 50 km. |
-| **Route corridor** | A commute, canyon road, or trip across several areas | Paste the route into **Corridor GeoJSON** and set **Corridor buffer (km)**. The default buffer is 2 km. |
-| **Statewide** | Reports across Utah | Choose the location used to rank individual reports. It defaults to your Home Assistant home location. The whole state stays in scope. |
+![A radius around a place, a buffered road corridor, and statewide coverage](assets/scope-atlas.svg)
 
-For a first commute scope, name it `Local roads`, center a 10 km radius on a familiar stretch of road, and enable **Traffic events**, **Current road conditions**, and **Traffic cameras**. Once you recognize the results, add filters if you want a narrower view.
+| Geographic coverage | What to set |
+| --- | --- |
+| **Radius around a location** | Place the **Location** pin near home, work, or a destination. Set **Radius (km)**. The default is 50 km. |
+| **Route corridor** | Paste a line along your commute or canyon road into **Corridor GeoJSON**. Set **Corridor buffer (km)** to the distance on either side. The default is 2 km. |
+| **Statewide** | Keep all of Utah in scope. Set **Location** to rank reports by distance. It defaults to your Home Assistant home location. |
 
-- Use **Road filter** for route numbers or names such as `I-15, Legacy Parkway`. Select a travel direction for reports that describe traffic direction. A camera’s viewing direction and a plow’s heading do not filter those records. Clear the road field and choose **All directions** to remove both filters.
-- Turn off **Include records without location** to require a usable position or line. Leave it on if you want reports such as alerts that lack coordinates.
-- New scopes start with Traffic events, Public alerts, Current road conditions, and Traffic cameras. **Records per feed** starts at **5**. Change either setting in the scope’s options. Existing scopes keep their saved choices.
-- Radius and statewide scopes show the nearest individual records first. Corridors rank by distance to the nearest point along the whole route. Counts, calendars, and actions include matches beyond the individual entity limit.
+For a first scope, name it `Local roads` and place a 10 km radius over a familiar stretch of I‑15. New scopes start with **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras**. Change **Enabled feeds** or add filters in scope options after reviewing the results.
 
-**Corridor GeoJSON** accepts a `LineString`, `MultiLineString`, or a `Feature` or `FeatureCollection` containing lines. Enter coordinates as `[longitude, latitude]`. Simplify long routes to at most 5,000 positions, 50 lines, and 200,000 pasted characters. The example below is an approximate line in the Salt Lake Valley. Replace its points with coordinates along the road you actually drive.
+- **Road filter** accepts comma-separated route numbers and road names such as `I-15, Legacy Parkway`. **Direction filter** applies to traffic events and overhead message signs. A record with missing road or applicable direction information can still match the other filters. Clear the road filter and choose **All directions** to remove both filters.
+- **Include records without location** lets reports with no usable point or line, such as some public alerts, pass the geographic filter. Turn it off if you want geographically located reports only.
+- **Records per feed** starts at five. Radius and statewide scopes rank individual reports by distance to the chosen location. A corridor ranks them by their nearest distance to the full route. A reported road segment can match when its line crosses the scope. Matching counts, calendars, and actions can include records beyond the individual entity limit.
+
+### Set up a route corridor
+
+Paste a GeoJSON `LineString`, `MultiLineString`, or a `Feature` or `FeatureCollection` containing lines. Use `[longitude, latitude]` pairs and keep the input to at most 5,000 positions, 50 lines, and 200,000 characters. This approximate Salt Lake Valley line shows the format. Replace its coordinates with points along your route.
 
 ```json
 {
@@ -28,42 +35,35 @@ For a first commute scope, name it `Local roads`, center a 10 km radius on a fam
 }
 ```
 
-To follow a second route, add **UDOT Utah** again from **Settings → Devices & services → Add integration**. To edit an existing scope, open its entry’s options, choose the coverage type, and select **Next** to change its settings. Scopes using the same key share downloads in one Home Assistant instance. Each applies its own filters and publishes its own states.
-
-```mermaid
-flowchart LR
-    U[UDOT Traffic] --> F[Shared downloads]
-    F --> R[Home radius]
-    F --> C[Commute corridor]
-    F --> S[Statewide view]
-```
+To follow a second route, go to **Settings → Devices & services → Add integration** and add **UDOT Utah** again. To edit a scope, open its entry’s options, choose the coverage type, and select **Next**. Each scope uses its own filters and publishes its own states. Scopes that use the same key share downloads on the same Home Assistant instance.
 
 ## Read the states
 
-| State or report | How to interpret it |
+Start with **Feed available** and **Last successful fetch** on the device for your chosen feed and scope. Then check counts, flags, and the individual reports for details.
+
+| State or report | What it tells you |
 | --- | --- |
-| **Full closure reported** | At least one matching traffic event has an explicit full-closure flag set to true. |
-| **High importance alert reported** | At least one matching public alert is flagged as high importance by UDOT. |
-| A scheduled event | A report or restriction has a future published window. Check **Roadwork and restrictions** for the published dates. |
-| **Matching records** is `0` | The feed worked and returned no records that match this scope. |
-| **Feed available** is off | Home Assistant lacks a usable result for this feed. Treat its count and closure state as unknown. |
-| A listed camera | UDOT lists the camera. Its picture depends on whether that particular view supplies a reachable, supported image. |
+| **Full closure reported** | At least one matching traffic event has UDOT’s explicit full-closure flag. Check the event’s date window and lane details before using the flag to make a travel decision. |
+| **High importance alert reported** | At least one matching public alert carries UDOT’s high-importance flag. |
+| **Matching records** is `0` | A complete feed contains no reports that match your scope and filters. |
+| **Feed available** is off | Home Assistant lacks a complete usable result for this feed. Treat current counts and flags as unknown. |
+| A dated roadwork or alert report | **Roadwork and restrictions** and **Public alert windows** show the explicit date ranges UDOT supplies. A future window can appear before the work or alert begins. |
+| A listed camera | UDOT published a camera record. Each view’s still image depends on UDOT making that view available. |
 
-Counts and closure flags use all matching records even if **Records per feed** limits which reports you can open individually. Read a restriction window for the published schedule and **Full closure reported** for UDOT’s explicit closure flag.
+**Last successful fetch** is when Home Assistant last received a complete feed. Use a report’s own observation or update timestamp to tell when UDOT recorded it. Weather readings come from individual stations. Forecasts describe expected conditions and may include a reason. A plow marker shows its latest reported position. Rest-area stall counts describe capacity.
 
-**Last successful fetch** shows the time of the last complete feed. If UDOT returns a few malformed rows, a previously selected text report may show `data_status: incomplete`. Counts, closure flags, calendars and report-change notifications need a complete response. A transport outage makes current reports unavailable. Use the report’s own timestamp for the time UDOT observed or updated it.
-
-Weather readings come from individual stations. Plow markers show the most recent position UDOT reported, and rest-area stall counts describe capacity. To see UDOT’s traveler information directly, open the [UDOT Traffic map](https://www.udottraffic.utah.gov/map).
+> [!NOTE]
+> A partially readable feed can leave a previously selected text report visible with `data_status: incomplete`. Current counts, closure flags, calendars, and report-change notifications require a complete feed. A transport outage makes current reports unavailable. Compare trip-critical reports with the provider’s current information. [UDOT Traffic map](https://www.udottraffic.utah.gov/map)
 
 ## Build a dashboard or automation
 
 ### Show your commute on a dashboard
 
-1. Add an **Entities** card. In the card editor, select **Matching records**, **Feed available**, and **Full closure reported** from your scope’s Traffic events device.
-2. Add a **Picture entity** card and select a camera view along the route.
-3. Add a **Calendar** card and select **Roadwork and restrictions** or **Public alert windows** to see explicitly dated windows for that scope. You can enable additional map markers and narrative sensors from the feed device’s entity list.
+1. Add an **Entities** card and select **Matching records**, **Feed available**, and **Full closure reported** from your scope’s Traffic events device.
+2. Add a **Picture entity** card and select a camera view along the route. The camera fetches a still image on demand.
+3. Add a **Calendar** card and select **Roadwork and restrictions** or **Public alert windows** for dated reports. Enable any additional map markers or narrative sensors from the relevant feed device’s entity list.
 
-Use this configuration to add a map with markers from all UDOT Utah scopes. [Home Assistant Map card](https://www.home-assistant.io/dashboards/map/).
+To put reported locations on a map, add the configuration below. This map includes marker entities from every UDOT Utah scope. Traffic event markers are enabled by default. To focus on one trip, add individual entities from its scope to your other cards. [Home Assistant Map card](https://www.home-assistant.io/dashboards/map/)
 
 ```yaml
 type: map
@@ -73,21 +73,17 @@ geo_location_sources:
 
 ### Get a notification when UDOT reports a closure
 
-Use the [full closure notification blueprint](../blueprints/automation/udot_utah/closure-notification.yaml) to get a notification in Home Assistant. Select the **Full closure reported** summary on your scope’s Traffic events device. The blueprint runs on an off-to-on change and confirms availability and the closure flag in the current Events briefing. This avoids a duplicate notification when an outage ends and an already reported closure reappears.
+Use the [full closure notification blueprint](../blueprints/automation/udot_utah/closure-notification.yaml) ([setup steps](#use-the-included-examples)) and select **Full closure reported** from your scope’s Traffic events device. It sends a Home Assistant notification when the flag changes from off to on and the current Events briefing confirms a healthy feed and the closure flag. Recovery from an unavailable state alone does not trigger the notification.
 
-If you build your own automation, set the state trigger’s **From** to off and **To** to on. Check **Feed available** for the same device before notifying. Use the published dates and lane details to interpret the reported closure. [Home Assistant state changed trigger](https://www.home-assistant.io/triggers/state/)
-
-For an automation that reads a count aloud, check **Feed available** first and use a separate message when the source is unavailable.
+For your own automation, set the state trigger’s **From** to off and **To** to on. Check **Feed available** on the same device before notifying. If an automation reads a traffic count aloud, give it a separate message for an unavailable feed. [Home Assistant state changed trigger](https://www.home-assistant.io/triggers/state/)
 
 ## Get a briefing or export geometry
 
-The three actions can read records beyond the individual entities a user can see. Home Assistant allows calls by administrators and by automations running in system context. A script run with a user’s context uses that user’s permissions.
+1. In **Settings → Tools → Actions**, choose **Get traffic briefing** and select a **Scope**.
+2. Use **Enabled feeds** to limit the response to particular enabled feeds, or leave the field blank for all enabled feeds. Set **Records per feed** to control how many report details are returned.
+3. Select **Perform action**. In the response, check each feed’s availability and matching count before using its reports. [Home Assistant action tools](https://www.home-assistant.io/docs/tools/dev-tools/#performing-an-action)
 
-1. Open **Settings → Tools → Actions** and choose **Get traffic briefing**.
-2. Select your **Scope**. Choose **Sources** to restrict the response to selected enabled feeds. Leave it unset for all enabled feeds. Set **Records per feed** if you want a shorter response.
-3. Select **Perform action**. Under **Response**, check each feed’s health and match count. `omitted_records` counts the matches beyond the detail limit. [Home Assistant action tools](https://www.home-assistant.io/docs/tools/dev-tools/#performing-an-action).
-
-In a script or automation, store the action response in a variable. Replace the example entity ID with an entity from the scope you want to query.
+For a script or automation, replace the example entity ID with an entity from your scope. Later steps can read `traffic_briefing.sources`.
 
 ```yaml
 action: udot_utah.get_briefing
@@ -100,58 +96,43 @@ data:
 response_variable: traffic_briefing
 ```
 
-Later steps can read `traffic_briefing.sources`. To export a map, choose **Get road report geometry** (`udot_utah.get_geojson`). Its feature limit applies across all selected feeds. It takes one candidate per feed in turn. A plow’s latest position is a point. Enable **Include reported plow trails** or **Include reported detours** for additional line features when UDOT supplies them. The FeatureCollection reports `omitted` for features skipped by the limits and `unavailable_feeds` for unavailable sources. Responses have a shared 1 MiB detail budget. Geometry has a further limit of 30,000 positions. [Action responses](https://www.home-assistant.io/docs/automation/action/#action-response-data) · [Config entry template function](https://www.home-assistant.io/template-functions/config_entry_id/)
+Choose **Get road report geometry** to export matching points and road lines as GeoJSON. Add the optional plow trails or detours if your map needs them. The actions can read all matching reports from the scope’s cache. [Action permissions, response fields, and limits](actions.md)
 
 ### Look up a changed report
 
-Listen for `udot_utah_report_changed` and filter on your scope’s `config_entry_id`. The event includes `source`, `record_id`, `change`, `title`, `roadway`, `direction`, and the published `is_full_closure` or `high_importance` flag. The first complete snapshot establishes the baseline. A timestamp-only edit does not send a notification.
-
-| Change | Meaning |
-| --- | --- |
-| `added` | The report entered or re-entered your scope. |
-| `updated` | UDOT changed a monitored report. |
-| `left_scope` | UDOT still lists the report and it has moved outside your scope or stopped matching your filters. |
-| `removed` | UDOT withdrew a report that was still in your scope. |
-
-For an added or updated report, pass the event fields to `udot_utah.get_report`. Check `is_available` and `found` before reading `record`. This lookup searches all matches, including records outside the individual entity limit.
-
-```yaml
-action: udot_utah.get_report
-data:
-  config_entry_id: "{{ trigger.event.data.config_entry_id }}"
-  source: "{{ trigger.event.data.source }}"
-  record_id: "{{ trigger.event.data.record_id }}"
-response_variable: traffic_report
-```
-
-A scope emits up to 200 individual changes in one refresh. When the limit is exceeded, `udot_utah_report_changes_skipped` includes `config_entry_id` and the number `skipped`. Use a briefing to reconcile the current view if you rely on record-change automations.
+The [record changes blueprint](../blueprints/automation/udot_utah/record-changes.yaml) lets you choose a scope, an Events or Alerts feed, and a change. For a custom automation, subscribe to `udot_utah_report_changed` and filter by your scope’s `config_entry_id`. Use the event’s `source` and `record_id` with **Get traffic report** for added or updated reports. Read the event itself for the last known details of a report that left. [Record change meanings and lookup example](actions.md#record-change-events)
 
 ## Data updates
 
-On first setup, the scope becomes available as soon as the first enabled feed loads. Home Assistant fetches the remaining feeds in the background and can take a minute or two to populate them all. **Feed available** may show **Waiting for the first UDOT update** during this sweep. Let it finish automatically.
+The scope becomes available when the first enabled feed loads. The remaining feeds load in the background. Give them a minute or two on a first setup. **Feed available** may show **Waiting for the first UDOT update** in the meantime.
 
-Home Assistant caches traffic events and alerts for two minutes and rest areas for 24 hours. Each feed has its own interval. **Refresh traffic feeds** reuses a result fetched in the past 30 seconds. All keys on this Home Assistant instance share a paced request queue. A provider throttle pauses that queue for up to 15 minutes before Home Assistant tries again.
+| Feeds | Local cache interval |
+| --- | --- |
+| Traffic events and public alerts | 2 minutes |
+| Overhead message signs and snowplow locations | 3 minutes |
+| Current road conditions and road weather stations | 5 minutes |
+| Forecast road conditions and mountain passes | 10 minutes |
+| Traffic camera listings | 15 minutes |
+| Rest areas | 24 hours |
+
+These intervals apply to Home Assistant downloads. UDOT publishes its reports on its own schedule. **Refresh traffic feeds** reuses a result fetched in the past 30 seconds, and all keys on one Home Assistant instance share a paced request queue. A provider throttle can pause the queue for up to 15 minutes.
 
 ## Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
-| **UDOT Utah doesn’t appear under Add integration** | Check for `custom_components/udot_utah/manifest.json` in the active configuration directory and restart Home Assistant. |
-| **UDOT rejected the developer API key** | Follow the repair prompt once to update every scope sharing the rejected key. To move one scope to another valid key, use **Reconfigure** and leave **Update every scope using this key** off. |
-| **UDOT Traffic could not be reached** | Check the Home Assistant server’s network connection and see if other clients are using the same key. Then retry. |
-| **An expected road or event is missing** | Check **Feed available** and compare with the UDOT Traffic map. Temporarily widen the radius or corridor buffer, or remove a road or direction filter to see what is filtering out the record. |
-| **Feed available is on and Matching records is zero** | Check whether UDOT currently lists any reports for the roads in your scope. |
-| **A camera has no image** | Open another camera in the scope and check whether the specific camera view is available on the UDOT website. Image availability varies by view. |
-| **Home Assistant reports request throttling** | Allow a refresh cycle to recover. Check whether the same UDOT key is in use by other integrations, scripts, or Home Assistant instances. |
+| **UDOT Utah doesn’t appear under Add integration** | Verify that `custom_components/udot_utah/manifest.json` is in the active configuration directory, then restart Home Assistant. [Installation](installation.md) |
+| **UDOT rejected the developer API key** | Follow the repair prompt once to update every scope sharing the rejected key. To give only one scope another valid key, open **Reconfigure** and leave **Update every scope using this key** off. |
+| **UDOT Traffic could not be reached** | Check the Home Assistant server’s internet connection and whether UDOT Traffic is reachable. Retry once the connection recovers. |
+| **A road or event is missing** | Check **Feed available** and compare with UDOT’s map. Try widening the radius or corridor buffer or clearing a road or direction filter. If the match count is higher than the number of entities, raise **Records per feed** or use a briefing. |
+| **A report matches, but it has no marker** | Check whether the record has a usable location and whether its marker entity is enabled on the feed device. |
+| **A camera has no image** | Open a second camera and check the original view on UDOT’s website. Image availability varies by view. |
+| **Home Assistant reports request throttling** | Give the queue time to recover. Check whether other integrations, scripts, or Home Assistant instances use the same key. |
 
-When reporting a problem, include your Home Assistant and UDOT Utah versions, the affected source or entity, and what you saw. Remove keys and private locations from anything you share. [Security and reporting guidance](../SECURITY.md).
+When reporting an issue, include your Home Assistant and UDOT Utah versions, the affected feed or entity, and what happened. Remove developer keys and private locations from anything you share. [Security and reporting guidance](../SECURITY.md)
 
 ## Use the included examples
 
-**Dashboard.** Create a private dashboard in Home Assistant and paste the [Utah Traffic dashboard configuration](../dashboards/utah-traffic.yaml) into its raw configuration editor. It lists closure flags, alerts, feed counts, and reported locations for all loaded scopes. Add a camera or calendar card when a particular route needs its own view.
+**Dashboard.** Create a dedicated Home Assistant dashboard and paste the [Utah Traffic dashboard configuration](../dashboards/utah-traffic.yaml) into its raw configuration editor. The **Trip overview** includes closure flags, high-importance alerts, feed counts, and a map of reported locations across loaded scopes.
 
-**Notifications.** To make an automation from either supplied blueprint, follow these steps.
-
-1. Copy the [full closure notification](../blueprints/automation/udot_utah/closure-notification.yaml) or [record changes](../blueprints/automation/udot_utah/record-changes.yaml) YAML into `blueprints/automation/udot_utah` under your Home Assistant configuration directory.
-2. Reload automations, then go to **Settings → Automations & scenes → Blueprints** and create an automation from that blueprint. [Using blueprints](https://www.home-assistant.io/docs/automation/using_blueprints/)
-3. For a closure notification, select the **Full closure reported** summary. For record changes, pick your scope, feed, and change, then choose what to do under **Actions**.
+**Automations.** Copy the [full closure notification](../blueprints/automation/udot_utah/closure-notification.yaml) or [record changes](../blueprints/automation/udot_utah/record-changes.yaml) YAML into `blueprints/automation/udot_utah/` under your Home Assistant configuration directory. Reload automations, then go to **Settings → Automations & scenes → Blueprints** and create an automation. For closure notifications, select your scope’s **Full closure reported** summary. For record changes, select the scope, feed, and change, then set what should happen under **Actions**. [Home Assistant blueprints](https://www.home-assistant.io/docs/automation/using_blueprints/)

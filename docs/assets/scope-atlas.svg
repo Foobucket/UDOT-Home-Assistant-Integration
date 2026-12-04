@@ -1,0 +1,46 @@
+<!-- Copyright 2026 - Foobucket -->
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="238" viewBox="0 0 870 238" role="img" aria-labelledby="title desc">
+  <title id="title">Three ways to choose a Utah scope</title>
+  <desc id="desc">A radius includes an area around a point. A corridor follows the route along its entire length. Statewide covers Utah and uses a point to rank individual records.</desc>
+  <defs>
+    <g id="streets"><path fill="#d8e4d6" d="M0 0h246v130H0z"/>
+      <path d="M0 25q30-7 58-3t52-17l18-10H0z" fill="#a7c9c0"/>
+      <path d="M179-4q18 31 4 49t0 33q19 14 5 34l-17 24h89V0z" fill="#bed0b4"/>
+      <g fill="none" stroke="#96b299" stroke-width="1.3">
+        <path d="M195-4q20 27 7 50t3 34q13 11-2 36l-17 22m23-140q17 28 5 48t3 34q15 13-1 39l-16 24m24-145q16 27 6 45t2 38q18 17 5 36l-19 28"/>
+      </g>
+      <g stroke="#fff8db" stroke-width="3.2" fill="none">
+        <path d="M-8 91q56-4 91-26t70-22l99-8M69-7q17 33 39 53l31 30 41 62M4 22l37 39 28 75"/>
+      </g>
+      <path d="M-8 112q48-15 67-33t47-20q36-1 60-22t80-26" fill="none" stroke="#758c7f" stroke-width="7" stroke-linecap="round"/>
+      <path d="M-8 112q48-15 67-33t47-20q36-1 60-22t80-26" fill="none" stroke="#f6e5b6" stroke-width="3.4" stroke-linecap="round"/></g>
+    <clipPath id="panel"><rect width="246" height="130" rx="7"/></clipPath>
+    <g id="pin"><circle r="7" fill="#914829" stroke="#fff6db" stroke-width="3"/><circle r="2" fill="#fff6db"/></g>
+    <g id="report"><path d="m0-4.8 4.8 4.8L0 4.8-4.8 0z" fill="#203f40" stroke="#fff8db" stroke-width="1.1"/></g>
+  </defs>
+  <rect width="870" height="238" rx="12" fill="#f7efdf"/>
+  <g font-family="Arial, sans-serif" font-size="22" font-weight="700" fill="#204644"><text x="27" y="40">Radius</text>
+    <text x="309" y="40">Corridor</text>
+    <text x="591" y="40">Statewide</text></g>
+  <g transform="translate(27 54)" clip-path="url(#panel)">
+    <use href="#streets"/>
+    <circle cx="112" cy="64" r="43" fill="#e9ac68" fill-opacity=".53" stroke="#9a4a2f" stroke-width="2.5" stroke-dasharray="6 3"/>
+    <use href="#report" x="90" y="52"/><use href="#report" x="140" y="65"/><use href="#pin" x="112" y="64"/>
+  </g>
+  <g transform="translate(309 54)" clip-path="url(#panel)">
+    <use href="#streets"/>
+    <path d="M38 96q13-7 21-17 20-20 47-20 34 0 60-22 12-10 27-15" stroke="#ad582f" stroke-width="29" opacity=".36" fill="none" stroke-linecap="round"/>
+    <path d="M38 96q13-7 21-17 20-20 47-20 34 0 60-22 12-10 27-15" stroke="#97492e" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <use href="#pin" x="38" y="96"/><use href="#pin" x="193" y="22"/><use href="#report" x="124" y="50"/>
+  </g>
+  <g transform="translate(591 54)" clip-path="url(#panel)">
+    <rect width="246" height="130" fill="#dce6d8"/>
+    <g stroke="#c5d3c6" stroke-width="1" fill="none"><path d="M0 28h246M0 63h246M0 100h246M49 0v130m50-130v130m50-130v130m50-130v130"/></g>
+    <path d="M77 8h54v22h35v91H77z" fill="#e6bd89" stroke="#955033" stroke-width="2.3" stroke-linejoin="round"/>
+    <path d="m102 11 7 13 3 19 8 11-5 10-1 11-13 14-4 13-12 14m12-14 15-11 5-8 21 1 18-6 9 3M78 36l21 .5 13 1 10-4 9-4" fill="none" stroke="#f9ead2" stroke-width="2.8"/>
+    <use href="#pin" x="113" y="40"/><use href="#report" x="86" y="114"/><use href="#report" x="144" y="90"/>
+  </g>
+  <g fill="#354f49" font-family="Arial, sans-serif" font-size="17.5">
+    <text x="27" y="215">Around a place</text><text x="309" y="215">Along a route</text><text x="591" y="215">Across Utah</text>
+  </g>
+</svg>
