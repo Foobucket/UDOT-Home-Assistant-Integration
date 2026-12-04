@@ -296,6 +296,7 @@ async def test_failure_and_obsolete_registry_entries(hass, udot_api) -> None:
     health = _entity(hass, entry, "binary_sensor", "events:feed_health")
     summary = _entity(hass, entry, "sensor", "events:matching")
     first_report = _entity(hass, entry, "sensor", "events:101:report")
+    assert first_report.aliases == [er.COMPUTED_NAME]
     pinned_report = _entity(hass, entry, "sensor", "events:102:report")
     renamed_report = _entity(hass, entry, "sensor", "events:103:report")
     registry = er.async_get(hass)
