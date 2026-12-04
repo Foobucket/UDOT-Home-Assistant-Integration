@@ -1,0 +1,67 @@
+# Copyright 2026 - Foobucket
+
+blueprint:
+  name: UDOT Utah full closure notification
+  description: >
+    Create a Home Assistant notification when a scope first reports a full
+    closure. Uses the Traffic events feed to check the report before notifying.
+  domain: automation
+  homeassistant:
+    min_version: 2026.12.0
+  input:
+    closure_entity:
+      name: Full closure reported
+      description: Select the summary binary sensor on your scope’s Traffic events device.
+      selector:
+        entity:
+          filter:
+            - integration: udot_utah
+              domain: binary_sensor
+
+variables:
+  closure_entity: !input closure_entity
+
+triggers:
+  - trigger: state
+    entity_id: !input closure_entity
+    from: "off"
+    to: "on"
+
+actions:
+  - variables:
+      scope_id: "{{ config_entry_id(closure_entity) }}"
+  - condition: template
+    value_template: "{{ scope_id is string and scope_id | length > 0 }}"
+  - action: udot_utah.get_briefing
+    data:
+      config_entry_id: "{{ scope_id }}"
+      sources:
+        - events
+      limit: 20
+    response_variable: briefing
+  - variables:
+      events: "{{ briefing.get('sources', {}).get('events', {}) }}"
+  - condition: template
+    value_template: >-
+      {{ events.get('is_available') is true
+         and events.get('is_full_closure_reported') is true }}
+  - action: persistent_notification.create
+    data:
+      title: UDOT reported a full closure
+      notification_id: "udot_utah_closure_{{ scope_id }}"
+      message: >-
+        {{ trigger.to_state.name }} switched on.
+        {% set closures = namespace(roads=[]) %}
+        {% for report in events.get('records', []) %}
+          {% set flag = report.get('attributes', {}).get('is_full_closure') | string | lower %}
+          {% set road = report.get('roadway') %}
+          {% if flag in ['true', '1'] and road and road not in closures.roads %}
+            {% set closures.roads = closures.roads + [road] %}
+          {% endif %}
+        {% endfor %}
+        {% if closures.roads %}
+          Affected roads in this briefing include {{ closures.roads[:3] | join(', ') }}.
+        {% endif %}
+        Check published dates and lane details before your trip.
+
+mode: single

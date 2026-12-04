@@ -1,0 +1,332 @@
+# Copyright 2026 - Foobucket
+
+"""Read the documented JSON feeds into immutable geographic reports."""
+
+import re
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from html import unescape
+from itertools import batched
+from math import isfinite
+from types import MappingProxyType
+from typing import Any
+
+from .definitions import FEEDS
+
+type Coordinate = tuple[float, float]
+type Geometry = tuple[tuple[Coordinate, ...], ...]
+
+MAX_RECORDS = 50_000
+MAX_POINTS_PER_RECORD = 10_000
+MAX_FIELD_DEPTH = 20
+COORDINATE_SCALE = 100_000
+
+_FIELD_CASE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_FIELD_SEPARATOR = re.compile(r"[^a-z0-9]+")
+_SIGN_BREAK = re.compile(r"<br\s*/?\s*>", re.IGNORECASE)
+_SIGN_TAG = re.compile(r"</?msg\s*>", re.IGNORECASE)
+_FLAG_FIELDS = frozenset({"is_full_closure", "high_importance", "send_notification"})
+_TIME_FIELDS = frozenset(
+    {"last_updated", "reported", "start_date", "planned_end_date", "end_date", "start_time", "end_time"}
+)
+_STATION_UNITS = {
+    "air_temperature": ("°f", "f"),
+    "surface_temp": ("°f", "f"),
+    "relative_humidity": ("%",),
+    "wind_speed_avg": ("mph",),
+    "wind_speed_gust": ("mph",),
+}
+_LABEL_FIELDS = {
+    "alerts": ("message",),
+    "cameras": ("location", "roadway"),
+    "events": ("name", "description", "location", "roadway_name"),
+    "forecast": ("roadway",),
+    "messagesigns": ("name", "roadway"),
+    "mountainpasses": ("name", "roadway"),
+    "restareas": ("name", "location"),
+    "roadconditions": ("roadway_name",),
+    "snowplows": ("name",),
+    "weatherstations": ("station_name",),
+}
+
+
+class MalformedFeed(ValueError):
+    """The candidate response is incomplete and cannot replace a good snapshot."""
+
+
+def _immutable(value: Any) -> Any:
+    """Protect explicitly constructed records as well as source-parsed records."""
+    if isinstance(value, MappingProxyType):
+        return value
+    if isinstance(value, Mapping):
+        return MappingProxyType({name: _immutable(item) for name, item in value.items()})
+    if isinstance(value, list | tuple):
+        return tuple(map(_immutable, value))
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class TrafficRecord:
+    """Stable provider identity, location and source fields from one feed.
+
+    Geometry uses longitude-latitude tuples with at least two vertices per
+    line. Latitude and longitude describe a point or a line's first position.
+    Snowplow latitude and longitude always describe its reported current fix.
+    """
+
+    source: str
+    identifier: str
+    title: str
+    latitude: float | None
+    longitude: float | None
+    roadway: str | None
+    direction: str | None
+    geometry: Geometry
+    attributes: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        """Ensure shared report attributes cannot be changed by a consumer."""
+        object.__setattr__(self, "attributes", _immutable(self.attributes))
+
+
+def read_number(value: object) -> float | None:
+    """Read finite JSON numbers or their documented textual representations."""
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return None
+    try:
+        parsed = float(value)
+    except ValueError, OverflowError:
+        return None
+    return parsed if isfinite(parsed) else None
+
+
+def read_flag(value: object) -> bool | None:
+    """Recognize explicit flag values without interpreting general truthiness."""
+    if type(value) is bool:
+        return value
+    if type(value) is int:
+        return {0: False, 1: True}.get(value)
+    if isinstance(value, str):
+        return {"0": False, "1": True, "false": False, "true": True}.get(value.strip().casefold())
+    return None
+
+
+def _field_name(key: str) -> str:
+    """Normalize provider casing, including names such as ID and MPStart."""
+    return _FIELD_SEPARATOR.sub("_", _FIELD_CASE.sub("_", key).casefold()).strip("_")
+
+
+def _field_value(value: Any, key: str, depth: int) -> Any:
+    """Keep source scalar fields, immutable containers, and explicit flag values."""
+    if depth > MAX_FIELD_DEPTH:
+        raise MalformedFeed("UDOT returned excessively nested record details")
+    if key in _FLAG_FIELDS:
+        return read_flag(value)
+    if isinstance(value, dict):
+        fields = {}
+        for raw_key, item in value.items():
+            if not isinstance(raw_key, str):
+                raise MalformedFeed("UDOT returned an invalid record field name")
+            name = _field_name(raw_key)
+            if not name or name in fields:
+                raise MalformedFeed("UDOT returned ambiguous record fields")
+            fields[name] = _field_value(item, name, depth + 1)
+        return MappingProxyType(fields)
+    if isinstance(value, list):
+        return tuple(_field_value(item, "", depth + 1) for item in value)
+    if isinstance(value, float) and not isfinite(value):
+        raise MalformedFeed("UDOT returned an invalid numeric field")
+    if key in _TIME_FIELDS and isinstance(value, str) and (seconds := read_number(value)) is not None:
+        return int(seconds) if seconds.is_integer() else seconds
+    return value
+
+
+def _label(fields: Mapping[str, Any], *keys: str) -> str | None:
+    """Select the first nonblank published label."""
+    for key in keys:
+        text = fields.get(key)
+        if isinstance(text, str) and (label := text.strip()):
+            return label
+    return None
+
+
+def _provider_id(value: object) -> str | None:
+    """Accept integer and textual IDs, including zero and signed integers."""
+    if type(value) is int:
+        return str(value)
+    if isinstance(value, str):
+        return value.strip() or None
+    return None
+
+
+def _coordinates(lon_value: object, lat_value: object) -> Coordinate | None:
+    """Validate a fully reported WGS84 fix and leave missing fixes unknown."""
+    lon, lat = read_number(lon_value), read_number(lat_value)
+    if lon_value not in (None, "") and (lon is None or not -180 <= lon <= 180):
+        raise MalformedFeed("UDOT supplied an invalid longitude")
+    if lat_value not in (None, "") and (lat is None or not -90 <= lat <= 90):
+        raise MalformedFeed("UDOT supplied an invalid latitude")
+    return (lon, lat) if lon is not None and lat is not None else None
+
+
+def _encoded_deltas(polyline: str) -> Iterator[int]:
+    """Yield signed precision-five deltas from Google's polyline format."""
+    shift = encoded = 0
+    for symbol in polyline:
+        bits = ord(symbol) - 63
+        if not 0 <= bits < 64 or shift > 30:
+            raise MalformedFeed("UDOT supplied an invalid polyline symbol")
+        encoded |= (bits & 31) << shift
+        if bits < 32:
+            yield (encoded >> 1) ^ -(encoded & 1)
+            shift = encoded = 0
+        else:
+            shift += 5
+    if shift:
+        raise MalformedFeed("UDOT supplied a truncated polyline")
+
+
+def _linework(value: object) -> tuple[Geometry, Coordinate | None]:
+    """Decode one polyline or an array of paths within a shared vertex budget."""
+    if value is None or value == "":
+        return (), None
+    lines = []
+    anchor = None
+    count = 0
+    for encoded in value if isinstance(value, tuple) else (value,):
+        if not isinstance(encoded, str):
+            raise MalformedFeed("UDOT supplied an unsupported polyline shape")
+        latitude = longitude = 0
+        vertices = []
+        for index, pair in enumerate(batched(_encoded_deltas(encoded), 2), start=1):
+            if len(pair) != 2:
+                raise MalformedFeed("UDOT supplied an incomplete polyline position")
+            if count + index > MAX_POINTS_PER_RECORD:
+                raise MalformedFeed("UDOT supplied too much line geometry")
+            latitude += pair[0]
+            longitude += pair[1]
+            if not -90 * COORDINATE_SCALE <= latitude <= 90 * COORDINATE_SCALE or not (
+                -180 * COORDINATE_SCALE <= longitude <= 180 * COORDINATE_SCALE
+            ):
+                raise MalformedFeed("UDOT supplied invalid polyline coordinates")
+            vertices.append((longitude / COORDINATE_SCALE, latitude / COORDINATE_SCALE))
+        count += len(vertices)
+        if vertices and anchor is None:
+            anchor = vertices[0]
+        if len(vertices) > 1:
+            lines.append(tuple(vertices))
+    return tuple(lines), anchor
+
+
+def _normalize_views(value: object) -> tuple[Mapping[str, Any], ...]:
+    """Read camera arrays and the provider's documented View wrapper shape."""
+    if value is None:
+        return ()
+    if isinstance(value, Mapping):
+        value = value.get("view", value)
+        if isinstance(value, Mapping):
+            value = (value,)
+    if not isinstance(value, tuple):
+        raise MalformedFeed("UDOT supplied an invalid list of camera views")
+    views = []
+    seen: set[str] = set()
+    for view in value:
+        identifier = _provider_id(view.get("id")) if isinstance(view, Mapping) else None
+        if identifier is None or identifier in seen:
+            raise MalformedFeed("UDOT supplied a camera view without a distinct ID")
+        seen.add(identifier)
+        views.append(MappingProxyType({**view, "id": identifier}))
+    return tuple(views)
+
+
+def _normalize_readings(fields: dict[str, Any], source: str) -> None:
+    """Decode quantities with documented units and present rotating sign text."""
+    if source == "weatherstations":
+        for name, suffixes in _STATION_UNITS.items():
+            raw = fields.get(name)
+            if isinstance(raw, str):
+                reading = raw.strip().casefold()
+                for suffix in suffixes:
+                    if reading.endswith(suffix):
+                        reading = reading.removesuffix(suffix).strip()
+                        break
+                if (number := read_number(reading)) is not None:
+                    fields[name] = number
+    elif source == "restareas":
+        for name in ("car_stalls", "truck_stalls"):
+            count = read_number(fields.get(name))
+            if count is not None and count >= 0 and count.is_integer():
+                fields[name] = int(count)
+    elif source == "messagesigns" and (messages := fields.get("messages")) is not None:
+        if isinstance(messages, str):
+            messages = (messages,)
+        if not isinstance(messages, tuple) or any(not isinstance(message, str) for message in messages):
+            raise MalformedFeed("UDOT supplied an invalid list of sign messages")
+        fields["message_text"] = tuple(
+            unescape(_SIGN_TAG.sub("", _SIGN_BREAK.sub("\n", message))).strip() for message in messages
+        )
+
+
+def _read_record(source: str, raw: dict[str, Any]) -> TrafficRecord:
+    """Read the identity and geographic extent, then retain source details."""
+    fields = dict(_field_value(raw, "", 0))
+    identifier = _provider_id(fields.get("id"))
+    if identifier is None:
+        upstream = _provider_id(fields.get("source_id"))
+        agency = _label(fields, "source", "organization")
+        if upstream is None or agency is None:
+            raise MalformedFeed("UDOT supplied a record without stable identity")
+        identifier = f"{agency}:{upstream}"
+
+    place = _coordinates(fields.get("longitude"), fields.get("latitude"))
+    lines, anchor = _linework(fields.get("encoded_polyline"))
+    if source == "events":
+        other = _coordinates(fields.get("longitude_secondary"), fields.get("latitude_secondary"))
+        if not lines and place is not None and other is not None and place != other:
+            lines = ((place, other),)
+        detour, _ = _linework(fields.get("detour_polyline"))
+        if detour:
+            fields["detour_geometry"] = detour
+    if source == "cameras" and "views" in fields:
+        fields["views"] = _normalize_views(fields["views"])
+    if (
+        source == "forecast"
+        and (periods := fields.get("forecast_info")) is not None
+        and (not isinstance(periods, tuple) or any(not isinstance(period, Mapping) for period in periods))
+    ):
+        raise MalformedFeed("UDOT supplied an invalid list of forecast periods")
+
+    _normalize_readings(fields, source)
+    if place is None and source != "snowplows":
+        place = anchor
+    longitude, latitude = place or (None, None)
+    return TrafficRecord(
+        source,
+        identifier,
+        _label(fields, *_LABEL_FIELDS[source]) or f"{FEEDS[source].name} {identifier}",
+        latitude,
+        longitude,
+        _label(fields, "roadway_name", "roadway"),
+        _label(fields, "direction_of_travel", "direction", "bearing"),
+        lines,
+        MappingProxyType(fields),
+    )
+
+
+def normalize_records(source: str, payload: object) -> tuple[TrafficRecord, ...]:
+    """Parse a complete feed atomically, with an empty array a valid result."""
+    if source not in FEEDS:
+        raise ValueError("Unknown UDOT feed")
+    if not isinstance(payload, list) or len(payload) > MAX_RECORDS:
+        raise MalformedFeed("UDOT supplied an invalid feed array")
+    normalized = []
+    identifiers: set[str] = set()
+    for raw in payload:
+        if not isinstance(raw, dict):
+            raise MalformedFeed("UDOT supplied an invalid feed row")
+        record = _read_record(source, raw)
+        if record.identifier in identifiers:
+            raise MalformedFeed("UDOT supplied duplicate record identities")
+        identifiers.add(record.identifier)
+        normalized.append(record)
+    return tuple(normalized)

@@ -1,0 +1,88 @@
+# Copyright 2026 - Foobucket
+
+get_briefing:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: udot_utah
+    limit:
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 200
+          mode: box
+    sources:
+      selector:
+        select:
+          multiple: true
+          options:
+            - events
+            - alerts
+            - roadconditions
+            - weatherstations
+            - cameras
+            - messagesigns
+            - snowplows
+            - forecast
+            - mountainpasses
+            - restareas
+
+get_geojson:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: udot_utah
+    limit:
+      default: 350
+      selector:
+        number:
+          min: 1
+          max: 1500
+          mode: box
+    sources:
+      selector:
+        select:
+          multiple: true
+          options:
+            - events
+            - alerts
+            - roadconditions
+            - weatherstations
+            - cameras
+            - messagesigns
+            - snowplows
+            - forecast
+            - mountainpasses
+            - restareas
+
+get_report:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: udot_utah
+    source:
+      required: true
+      selector:
+        select:
+          options:
+            - events
+            - alerts
+            - roadconditions
+            - weatherstations
+            - cameras
+            - messagesigns
+            - snowplows
+            - forecast
+            - mountainpasses
+            - restareas
+    record_id:
+      required: true
+      selector:
+        text: {}

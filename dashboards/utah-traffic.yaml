@@ -1,0 +1,56 @@
+# Copyright 2026 - Foobucket
+
+title: Utah Traffic
+views:
+  - title: Trip overview
+    path: utah-roads
+    icon: mdi:road
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: markdown
+            title: Closures and high-importance alerts
+            content: |-
+              {%- set flags = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.traffic_summary', 'defined')
+                | selectattr('attributes.traffic_summary', 'in', ['full_closure_reported', 'high_importance_alert_reported'])
+                | sort(attribute='name') -%}
+              {% if flags %}
+              | Scope and report | UDOT status |
+              | --- | --- |
+              {% for item in flags -%}
+              | {{ item.name | replace('\n', ' ') | replace('|', ' ') | e }} | {{ {'on': 'Reported', 'off': 'No match', 'unknown': 'Unknown'}.get(item.state, 'Unavailable') }} |
+              {% endfor %}
+
+              A reported closure flag can accompany a scheduled report. Check the dates and lane details before you travel.
+              {% else %}
+              Enable **Traffic events** or **Public alerts** in a UDOT Utah scope to see report flags here.
+              {% endif %}
+          - type: map
+            title: Reported locations
+            geo_location_sources:
+              - udot_utah
+            default_zoom: 7
+            cluster: true
+      - type: grid
+        cards:
+          - type: markdown
+            title: Feeds and matching records
+            content: |-
+              {%- set counts = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.traffic_summary', 'defined')
+                | selectattr('attributes.traffic_summary', 'eq', 'matching_records')
+                | sort(attribute='name') -%}
+              {% if counts %}
+              | Scope and feed | Matching | Shown individually |
+              | --- | ---: | ---: |
+              {% for item in counts -%}
+              | {{ item.name | replace('\n', ' ') | replace('|', ' ') | e }} | {{ 'Unavailable' if item.state in ['unknown', 'unavailable'] else item.state }} | {{ '—' if item.attributes.selected_records is none else item.attributes.selected_records }} |
+              {% endfor %}
+
+              A healthy feed can have zero matches. Open the scope’s feed device for the last successful fetch and health details.
+              {% else %}
+              Add **UDOT Utah** in **Settings → Devices & services** to populate this view.
+              {% endif %}

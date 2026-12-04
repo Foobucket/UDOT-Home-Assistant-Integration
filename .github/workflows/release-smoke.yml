@@ -1,0 +1,145 @@
+# Copyright 2026 - Foobucket
+
+name: Release archive smoke test
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag (for example, v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      HA_VERSION: '2026.12.0'
+    steps:
+      - name: Download GitHub's published source ZIP
+        timeout-minutes: 2
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]]
+          root=$(mktemp -d "$RUNNER_TEMP/udot-release-smoke.XXXXXXXX")
+          printf 'SMOKE_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+          mkdir "$root/config"
+          curl --fail --silent --show-error --retry 3 --max-time 20 --max-filesize 1000000 --proto '=https' \
+            --header 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
+            --output "$root/release.json"
+          jq -e --arg tag "$RELEASE_TAG" \
+            '.tag_name == $tag and .draft == false and .published_at != null' "$root/release.json"
+          curl --fail --silent --show-error --retry 3 --max-time 30 --max-filesize 25000000 --proto '=https' \
+            "https://codeload.github.com/$GITHUB_REPOSITORY/zip/refs/tags/$RELEASE_TAG" \
+            --output "$root/source.zip"
+
+      - name: Pull the pinned Home Assistant image
+        timeout-minutes: 4
+        run: docker pull "ghcr.io/home-assistant/home-assistant:$HA_VERSION"
+
+      - name: Validate, install and open the setup form
+        timeout-minutes: 3
+        run: |
+          timeout --kill-after=10s 150s docker run --rm --init --interactive \
+            --name "udot-release-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --env HOME=/config --env PYTHONDONTWRITEBYTECODE=1 \
+            --env PYTHONOPTIMIZE=0 \
+            --env HA_VERSION --env RELEASE_TAG \
+            --mount "type=bind,source=$SMOKE_ROOT/source.zip,target=/release.zip,readonly" \
+            --mount "type=bind,source=$SMOKE_ROOT/config,target=/config" \
+            --entrypoint python "ghcr.io/home-assistant/home-assistant:$HA_VERSION" - <<'PY'
+          import asyncio
+          from io import BytesIO
+          import json
+          import os
+          from pathlib import Path
+          import stat
+          from zipfile import ZipFile
+
+          from awesomeversion import AwesomeVersion
+          from homeassistant import bootstrap, loader, setup
+          from homeassistant.components.marketplace.repositories.base import RepositoryArchive
+          from homeassistant.components.marketplace.repositories.integration import _check_loadable_manifest
+          from homeassistant.config_entries import SOURCE_USER
+          from homeassistant.const import __version__
+          from homeassistant.data_entry_flow import FlowResultType
+          from homeassistant.runner import RuntimeConfig
+
+          domain = "udot_utah"
+          config = Path("/config")
+          component_path = f"custom_components/{domain}"
+          component = config / component_path
+          expected_version = os.environ["RELEASE_TAG"].removeprefix("v")
+          assert __version__ == os.environ["HA_VERSION"], "Unexpected Home Assistant version"
+
+          archive_bytes = Path("/release.zip").read_bytes()
+          with ZipFile(BytesIO(archive_bytes)) as archive:
+              members = archive.infolist()
+              assert len(members) <= 500 and sum(member.file_size for member in members) <= 25_000_000
+              roots = set()
+              paths = set()
+              for member in members:
+                  path = member.filename.rstrip("/")
+                  parts = path.split("/")
+                  assert "\\" not in path and all(part not in ("", ".", "..") for part in parts)
+                  assert stat.S_IFMT(member.external_attr >> 16) in (0, stat.S_IFDIR, stat.S_IFREG)
+                  assert path not in paths, "Duplicate archive path"
+                  roots.add(parts[0])
+                  paths.add(path)
+              assert len(roots) == 1, "Expected a single GitHub source archive root"
+
+          # These are the archive extractor and post-write manifest check used
+          # by Marketplace in the exact Core version tested above.
+          archive = RepositoryArchive(archive_bytes)
+          metadata = json.loads(archive.read("hacs.json"))
+          assert metadata["name"] == "UDOT Utah" and metadata.get("zip_release", False) is False
+          assert AwesomeVersion(metadata["homeassistant"]) <= AwesomeVersion(__version__)
+          archive.extract_directory(component_path, str(component))
+          _check_loadable_manifest(component, domain)
+          manifest = json.loads((component / "manifest.json").read_text(encoding="utf-8"))
+          assert manifest["domain"] == domain and manifest["config_flow"] is True
+          assert manifest["version"] == expected_version, "Released manifest version differs from the tag"
+          (config / "configuration.yaml").write_text("homeassistant: {}\n", encoding="utf-8")
+
+          async def smoke_test():
+              """Boot Core and start the published integration's native config flow."""
+              hass = await bootstrap.async_setup_hass(RuntimeConfig(str(config), skip_pip=True))
+              assert hass is not None, "Home Assistant could not initialize the staged configuration"
+              try:
+                  await hass.async_start()
+                  assert hass.is_running
+                  integration = await loader.async_get_integration(hass, domain)
+                  assert not integration.is_built_in and str(integration.version) == expected_version
+                  module = await integration.async_get_component()
+                  assert Path(module.__file__).resolve() == component / "__init__.py"
+                  assert await setup.async_setup_component(hass, domain, {})
+                  result = await hass.config_entries.flow.async_init(domain, context={"source": SOURCE_USER})
+                  assert result["type"] is FlowResultType.FORM and result["step_id"] == "user"
+                  assert result["data_schema"] is not None and not hass.config_entries.async_entries(domain)
+                  print(f"Home Assistant {__version__} opened the setup form from release {expected_version}.")
+              finally:
+                  await hass.async_stop()
+
+          asyncio.run(smoke_test())
+          PY
+
+      - name: Clean up the disposable config and container
+        if: always()
+        timeout-minutes: 1
+        run: |
+          docker rm -f "udot-release-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >/dev/null 2>&1 || true
+          if [[ "${SMOKE_ROOT:-}" == "$RUNNER_TEMP"/udot-release-smoke.* ]]; then
+            rm -rf -- "$SMOKE_ROOT"
+          fi

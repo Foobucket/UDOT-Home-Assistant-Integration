@@ -1,0 +1,50 @@
+# Copyright 2026 - Foobucket
+
+blueprint:
+  name: UDOT Utah record changes
+  description: React to a published Events or Alerts record change in one UDOT Utah scope.
+  domain: automation
+  homeassistant:
+    min_version: 2026.12.0
+  input:
+    scope_entry:
+      name: UDOT Utah scope
+      selector:
+        config_entry:
+          integration: udot_utah
+    feed:
+      name: Feed
+      default: events
+      selector:
+        select:
+          options:
+            - value: events
+              label: Events
+            - value: alerts
+              label: Alerts
+    change:
+      name: Change
+      description: A removal means the provider stopped listing the report.
+      default: added
+      selector:
+        select:
+          options:
+            - added
+            - updated
+            - removed
+    user_actions:
+      name: Actions
+      selector:
+        action: {}
+
+triggers:
+  - trigger: event
+    event_type: udot_utah_report_changed
+    event_data:
+      config_entry_id: !input scope_entry
+      source: !input feed
+      change: !input change
+
+actions: !input user_actions
+
+mode: queued

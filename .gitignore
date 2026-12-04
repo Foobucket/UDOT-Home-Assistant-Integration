@@ -1,0 +1,11 @@
+# Copyright 2026 - Foobucket
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+.venv/
+build/
+dist/
+*.egg-info/

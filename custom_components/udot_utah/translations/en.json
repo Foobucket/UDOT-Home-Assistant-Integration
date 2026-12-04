@@ -1,0 +1,177 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to UDOT Traffic",
+        "description": "Request your personal key from [UDOT Traffic](https://www.udottraffic.utah.gov/developers/doc). Give this scope a name such as Cottonwood commute.",
+        "data": {
+          "api_key": "UDOT Traffic Developer API Key",
+          "title": "Scope name",
+          "mode": "Geographic coverage"
+        }
+      },
+      "scope": {
+        "title": "Configure your Utah scope",
+        "description": "Choose your feeds and where to look for reports. The record limit applies to individual entities. Counts and actions include all matches.",
+        "data": {
+          "location": "Location",
+          "radius_km": "Radius (km)",
+          "corridor": "Corridor GeoJSON",
+          "buffer_km": "Corridor buffer (km)",
+          "roads": "Road filter",
+          "direction": "Direction filter",
+          "is_unlocated_included": "Include records without location",
+          "record_limit": "Records per feed",
+          "sources": "Enabled feeds"
+        },
+        "data_description": {
+          "corridor": "Paste a GeoJSON LineString or MultiLineString in [longitude, latitude] order. Features containing lines are also accepted.",
+          "roads": "Separate road names with commas, for example I-15, SR-190.",
+          "direction": "Use northbound, southbound, eastbound or westbound. Leave blank for every direction.",
+          "is_unlocated_included": "Include regional alerts and other reports that UDOT publishes without coordinates."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Update the UDOT developer key",
+        "description": "Enter the developer key issued to your UDOT Traffic account.",
+        "data": {
+          "api_key": "UDOT Traffic Developer API Key"
+        }
+      },
+      "reconfigure": {
+        "title": "Update the UDOT developer key",
+        "description": "Enter the developer key issued to your UDOT Traffic account.",
+        "data": {
+          "api_key": "UDOT Traffic Developer API Key"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "UDOT rejected the developer API key.",
+      "invalid_scope": "Check the location, distances, GeoJSON or direction for this scope.",
+      "cannot_connect": "Could not get a usable response from UDOT Traffic. Try again after a minute.",
+      "missing_feeds": "Choose at least one UDOT feed."
+    },
+    "abort": {
+      "reauth_successful": "Developer key updated.",
+      "reconfigure_successful": "Developer key updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Choose geographic coverage",
+        "data": {
+          "mode": "Geographic coverage"
+        }
+      },
+      "scope": {
+        "title": "Configure your Utah scope",
+        "description": "Choose your feeds and where to look for reports. The record limit applies to individual entities. Counts and actions include all matches.",
+        "data": {
+          "location": "Location",
+          "radius_km": "Radius (km)",
+          "corridor": "Corridor GeoJSON",
+          "buffer_km": "Corridor buffer (km)",
+          "roads": "Road filter",
+          "direction": "Direction filter",
+          "is_unlocated_included": "Include records without location",
+          "record_limit": "Records per feed",
+          "sources": "Enabled feeds"
+        },
+        "data_description": {
+          "corridor": "Paste a GeoJSON LineString or MultiLineString in [longitude, latitude] order. Features containing lines are also accepted.",
+          "roads": "Separate road names with commas, for example I-15, SR-190.",
+          "direction": "Use northbound, southbound, eastbound or westbound. Leave blank for every direction.",
+          "is_unlocated_included": "Include regional alerts and other reports that UDOT publishes without coordinates."
+        }
+      }
+    },
+    "error": {
+      "missing_feeds": "Choose at least one UDOT feed.",
+      "invalid_scope": "Check the location, distances, GeoJSON or direction for this scope."
+    }
+  },
+  "selector": {
+    "mode": {
+      "options": {
+        "radius": "Radius around a location",
+        "corridor": "Route corridor",
+        "statewide": "Statewide"
+      }
+    }
+  },
+  "services": {
+    "get_briefing": {
+      "name": "Get traffic briefing",
+      "description": "Read counts, work windows and road reports for a scope.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Scope",
+          "description": "Which UDOT Utah entry to read."
+        },
+        "limit": {
+          "name": "Records per feed",
+          "description": "Maximum number of results to include."
+        },
+        "sources": {
+          "name": "Enabled feeds",
+          "description": "Choose specific feeds or omit this field for every enabled feed."
+        }
+      }
+    },
+    "get_geojson": {
+      "name": "Get road report geometry",
+      "description": "Read complete mapped reports as a GeoJSON FeatureCollection.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Scope",
+          "description": "Which UDOT Utah entry to read."
+        },
+        "limit": {
+          "name": "Features",
+          "description": "Maximum number of results to include."
+        },
+        "sources": {
+          "name": "Enabled feeds",
+          "description": "Choose specific feeds or omit this field for every enabled feed."
+        }
+      }
+    },
+    "get_report": {
+      "name": "Get traffic report",
+      "description": "Look up one report in a scope by its UDOT source and record ID.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Scope",
+          "description": "Which UDOT Utah entry to read."
+        },
+        "source": {
+          "name": "Feed",
+          "description": "The source from the report change event."
+        },
+        "record_id": {
+          "name": "Record ID",
+          "description": "The record_id from a change event, as text."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "UDOT rejected the developer API key. Reauthenticate the integration."
+    },
+    "no_sources": {
+      "message": "None of the selected UDOT feeds could be loaded."
+    },
+    "scope_not_loaded": {
+      "message": "Select a loaded UDOT Utah scope."
+    },
+    "scope_unavailable": {
+      "message": "The scope is unavailable. Check the integration status."
+    },
+    "source_disabled": {
+      "message": "Choose feeds that are enabled for this scope."
+    }
+  }
+}
