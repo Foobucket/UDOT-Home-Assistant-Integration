@@ -31,6 +31,8 @@ jobs:
     steps:
       - name: Download the exact GitHub source ZIP
         timeout-minutes: 2
+        env:
+          RELEASE_LOOKUP_TOKEN: ${{ github.token }}
         run: |
           root=$(mktemp -d "$RUNNER_TEMP/udot-release-smoke.XXXXXXXX")
           printf 'SMOKE_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
@@ -40,8 +42,11 @@ jobs:
             ref="$GITHUB_SHA"
           else
             [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]]
+            # Hosted runners share an anonymous API quota. Use this repository's
+            # read-only token only for the release lookup on api.github.com.
             curl --fail --silent --show-error --retry 3 --max-time 20 --max-filesize 1000000 --proto '=https' \
               --header 'Accept: application/vnd.github+json' \
+              --header "Authorization: Bearer $RELEASE_LOOKUP_TOKEN" \
               "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
               --output "$root/release.json"
             jq -e --arg tag "$RELEASE_TAG" \
