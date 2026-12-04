@@ -11,8 +11,9 @@ from math import cos, hypot, radians
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.geo_location import GeolocationEvent
-from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, UnitOfLength
+from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, Platform, UnitOfLength
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util.location import distance
 
@@ -53,16 +54,23 @@ def _marker_position(record: TrafficRecord) -> tuple[float, float] | None:
 
 
 async def async_setup_entry(
-    _hass: HomeAssistant, entry: UdotConfigEntry, _async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: UdotConfigEntry, _async_add_entities: AddEntitiesCallback
 ) -> None:
     """Discover a marker for each selected report with a usable location."""
 
+    registry = er.async_get(hass)
+
     def create_markers(record: TrafficRecord) -> Iterator[EntitySpec]:
-        """Skip records that cannot be placed on a map."""
+        """Require a position for new markers and retain an existing marker's identity."""
+        has_position = (record.latitude is not None and record.longitude is not None) or (
+            record.geometry and record.source != "snowplows"
+        )
         if (
-            record.latitude is not None
-            and record.longitude is not None
-            or (record.geometry and record.source != "snowplows")
+            has_position
+            or registry.async_get_entity_id(
+                Platform.GEO_LOCATION, DOMAIN, f"{entry.entry_id}:{record.source}:{record.identifier}:map"
+            )
+            is not None
         ):
             yield EntitySpec("map", partial(_TrafficMarker, entry, record))
 

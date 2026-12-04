@@ -2,6 +2,7 @@
 """Exercise response action permissions, template inputs and bounded outputs."""
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from json import dumps
 from unittest.mock import Mock
 
@@ -17,11 +18,11 @@ from test_home_assistant import _add_scope, _entity
 from test_home_assistant import hass as hass  # noqa: PLC0414
 from test_home_assistant import udot_api as udot_api  # noqa: PLC0414
 
-from custom_components.udot_utah import actions
+from custom_components.udot_utah import actions, reports
 from custom_components.udot_utah.coordinator import ScopeFeed
-from custom_components.udot_utah.definitions import DOMAIN
+from custom_components.udot_utah.definitions import DOMAIN, FEEDS
 from custom_components.udot_utah.gateway import FeedSnapshot
-from custom_components.udot_utah.records import normalize_records
+from custom_components.udot_utah.records import MAX_IDENTIFIER_LENGTH, normalize_records
 
 
 def _feed(records):
@@ -94,11 +95,26 @@ async def test_report_action_resolves_numeric_change_id_in_system_script(hass, u
     assert result.variables["report"]["record"]["id"] == "102"
 
     lookup = {"config_entry_id": entry.entry_id, "source": "events"}
-    for invalid_id in (True, 102.0, " ", [], "x" * 513):
+    for invalid_id in (
+        True,
+        102.0,
+        " ",
+        [],
+        "\ud800",
+        "x" * (MAX_IDENTIFIER_LENGTH + 1),
+        10**MAX_IDENTIFIER_LENGTH,
+        -(10 ** (MAX_IDENTIFIER_LENGTH - 1)),
+    ):
         with pytest.raises(probatio.Invalid):
             await hass.services.async_call(
                 DOMAIN, "get_report", {**lookup, "record_id": invalid_id}, blocking=True, return_response=True
             )
+    for accepted_id in ("x" * MAX_IDENTIFIER_LENGTH, 10 ** (MAX_IDENTIFIER_LENGTH - 1)):
+        response = await hass.services.async_call(
+            DOMAIN, "get_report", {**lookup, "record_id": accepted_id}, blocking=True, return_response=True
+        )
+        assert response["record_id"] == str(accepted_id)
+        assert response["found"] is False
 
 
 def test_briefing_fills_sources_in_turn_before_byte_budget_is_exhausted(monkeypatch):
@@ -173,12 +189,81 @@ def test_geojson_separates_plow_fixes_trails_and_detours_from_road_geometry():
 
 
 def test_briefing_byte_ceiling_includes_full_response_wrapper():
-    """Large text exhausts the serialization budget without starving a second feed."""
+    """Account for public error text in the envelope before packing large details."""
     events = normalize_records(
         "events", [{"ID": i, "Name": "Road work", "Description": "東" * 2048} for i in range(100)]
     )
     cameras = normalize_records("cameras", [{"Id": 100, "Location": "Canyon"}])
-    response = actions.get_briefing({"events": _feed(events), "cameras": _feed(cameras)}, limit=100)
+    unavailable = ScopeFeed(FeedSnapshot(error="🚧" * 3000), (), (), {})
+    feeds = {source: unavailable for source in FEEDS}
+    feeds.update(events=_feed(events), cameras=_feed(cameras))
+    response = actions.get_briefing(feeds, limit=100)
     assert response["sources"]["cameras"]["records"]
     assert response["sources"]["events"]["omitted_records"] > 0
+    assert response["sources"]["alerts"]["error"] == "🚧" * reports.DETAIL_TEXT_LIMIT
     assert len(dumps(response, ensure_ascii=True).encode()) < 1024 * 1024
+
+
+def test_report_fallback_keeps_bounded_public_identity_and_rejects_oversize_lookup_ids():
+    """A large payload cannot leak attributes or make a fallback response exceed its cap."""
+    identifier = "🚧" * MAX_IDENTIFIER_LENGTH
+    payload = [
+        {
+            "ID": identifier,
+            "Name": "UDOT?token=secret-test-value " + "🚧" * 3000,
+            "AdditionalDetails": ["🚧" * reports.DETAIL_TEXT_LIMIT] * reports.DETAIL_ITEM_LIMIT,
+        }
+    ]
+    feeds = {"events": _feed(normalize_records("events", payload))}
+    response = actions.get_report(feeds, source="events", record_id=identifier)
+    assert response["record_id"] == identifier
+    fallback = response["record"]
+    assert set(fallback) == {"id", "title", "details_omitted"}
+    assert fallback["id"] == identifier
+    assert fallback["title"].startswith("UDOT?token=[redacted] ")
+    assert len(fallback["title"]) <= reports.DETAIL_TEXT_LIMIT
+    assert fallback["details_omitted"] is True
+    assert len(dumps(response, ensure_ascii=True).encode()) < 1024 * 1024
+    for invalid_id in (identifier + "x", -(10**5000)):
+        with pytest.raises(probatio.Invalid):
+            actions.get_report(feeds, source="events", record_id=invalid_id)
+
+
+def test_geojson_byte_ceiling_keeps_complete_features():
+    """The response wrapper, escaped labels and positions all share the byte budget."""
+    path = ((-111.92345678901234, 40.73234567890123), (-111.82345678901234, 40.83234567890123)) * 250
+    records = normalize_records("events", [{"ID": i, "Name": "🚧" * 2000} for i in range(60)])
+    feeds = {"events": _feed(tuple(replace(record, geometry=(path,)) for record in records))}
+    response = actions.get_geojson(feeds, limit=60)
+    assert response["features"]
+    assert response["omitted"] == 60 - len(response["features"]) > 0
+    assert all(len(feature["geometry"]["coordinates"]) == len(path) for feature in response["features"])
+    assert len(dumps(response, ensure_ascii=True).encode()) <= 1024 * 1024
+
+
+def test_briefing_reuses_decoded_windows_and_classifies_from_all_of_them(monkeypatch):
+    """Keep future phases derived from all windows even if only the first window fits the list."""
+    now = datetime.now(UTC)
+    restrictions = [
+        {
+            "StartDate": int((now + timedelta(days=day)).timestamp()),
+            "EndDate": int((now + timedelta(days=day, hours=1)).timestamp()),
+        }
+        for day in (-2, 2)
+    ]
+    events = normalize_records("events", [{"ID": 1, "TrafficRestrictions": restrictions}])
+    feeds = {"events": _feed(events)}
+    parse = Mock(wraps=reports.get_report_windows)
+    monkeypatch.setattr(actions, "_BRIEF_LIMIT", 1)
+    monkeypatch.setattr(actions, "get_report_windows", parse)
+    monkeypatch.setattr(reports, "get_report_windows", parse)
+
+    briefing = actions.get_briefing(feeds, limit=10)["sources"]["events"]
+    assert briefing["event_phases"] == {"scheduled": 1}
+    assert briefing["records"][0]["phase"] == "scheduled"
+    assert len(briefing["records"][0]["published_windows"]) == 1
+    assert parse.call_count == 1
+
+    parse.reset_mock()
+    assert actions.get_report(feeds, source="events", record_id="1")["record"]["phase"] == "scheduled"
+    assert parse.call_count == 1

@@ -120,7 +120,13 @@ def _settings(mode: str, submitted: Mapping[str, Any]) -> tuple[dict[str, Any], 
 
 async def _check_key(hass: HomeAssistant, key: str) -> str | None:
     """Validate without writing the key, request URLs, or provider text to logs."""
-    if not key or len(key) > 256 or not key.isascii() or any(ch.isspace() for ch in key):
+    if (
+        not key
+        or len(key) > 256
+        or not key.isascii()
+        or not key.isprintable()
+        or any(ch.isspace() for ch in key)
+    ):
         return "invalid_auth"
     lease = acquire_gateway(hass, key)
     try:
@@ -137,12 +143,19 @@ async def _check_key(hass: HomeAssistant, key: str) -> str | None:
     return None
 
 
+def _stored_key(data: Mapping[str, Any]) -> str:
+    """Keep an entry with a missing credential repairable without grouping it with others."""
+    key = data.get("api_key")
+    return key.strip() if isinstance(key, str) else ""
+
+
 class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
     """A credential may serve multiple routes. An entry represents one named scope."""
 
     VERSION = 1
 
     def __init__(self) -> None:
+        """Retain only the inputs needed to complete this flow."""
         self._key = ""
         self._title = _TITLE
         self._mode = "radius"
@@ -190,7 +203,7 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
         """Remember the rejected credential across a multi-step repair."""
-        self._old_key = entry_data.get("api_key", "").strip()
+        self._old_key = _stored_key(entry_data)
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -204,8 +217,9 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _replace_key(
         self, entry: ConfigEntry, step: str, user_input: dict[str, Any] | None
     ) -> ConfigFlowResult:
+        """Validate the replacement before changing entries or resolving repair flows."""
         error = None
-        old_key = entry.data["api_key"].strip()
+        old_key = _stored_key(entry.data)
         if self._old_key is None:
             self._old_key = old_key
         if self._old_key != old_key:
@@ -216,13 +230,13 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
             return [
                 other
                 for other in self.hass.config_entries.async_entries(DOMAIN)
-                if other.entry_id != entry.entry_id and other.data.get("api_key", "").strip() == old_key
+                if old_key and other.entry_id != entry.entry_id and _stored_key(other.data) == old_key
             ]
 
         if user_input is not None:
             key = user_input["api_key"].strip()
             if not (error := await _check_key(self.hass, key)):
-                if entry.data["api_key"].strip() != old_key:
+                if _stored_key(entry.data) != old_key:
                     return self.async_abort(reason="credential_changed")
                 if step == "reauth_confirm" or user_input.get("update_shared"):
                     for other in siblings():

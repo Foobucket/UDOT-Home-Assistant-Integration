@@ -42,7 +42,7 @@ python3.14 -m venv .venv
 .venv/bin/python -m pip install --group test
 .venv/bin/python -m ruff check .
 .venv/bin/python -m mypy
-.venv/bin/python -m pytest --cov=custom_components.udot_utah --cov-report=term-missing --cov-fail-under=75
+.venv/bin/python -m pytest --cov=custom_components.udot_utah --cov-report=term-missing --cov-fail-under=90
 ```
 
 The test suite uses Home Assistant 2026.12.0 with synthetic UDOT responses.

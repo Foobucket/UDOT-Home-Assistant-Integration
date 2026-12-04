@@ -4,7 +4,7 @@
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.typing import ConfigType
@@ -60,7 +60,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: UdotConfigEntry) -> bool
         sources = tuple(dict.fromkeys(enabled))
     except TypeError, ValueError:
         raise ConfigEntryError(translation_domain=DOMAIN, translation_key="invalid_scope") from None
-    lease = acquire_gateway(hass, entry.data["api_key"])
+    key = entry.data.get("api_key")
+    if not isinstance(key, str) or not key.strip():
+        raise ConfigEntryAuthFailed(translation_domain=DOMAIN, translation_key="invalid_auth")
+    lease = acquire_gateway(hass, key)
     entry.async_on_unload(lease.release)
     coordinator = TrafficCoordinator(hass, entry, lease, scope, sources)
     await coordinator.async_config_entry_first_refresh()

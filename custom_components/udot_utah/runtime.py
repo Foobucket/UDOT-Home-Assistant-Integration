@@ -55,7 +55,9 @@ def acquire_gateway(hass: HomeAssistant, api_key: str) -> GatewayLease:
         # A setup flow can finish before the scopes that use this session. Manage
         # its lifetime here and leave the underlying connector to Home Assistant.
         pool = hass.data[_POOL] = _Pool(
-            async_create_clientsession(hass, auto_cleanup=False, cookie_jar=aiohttp.DummyCookieJar())
+            async_create_clientsession(
+                hass, auto_cleanup=False, cookie_jar=aiohttp.DummyCookieJar(), trust_env=False
+            )
         )
 
         @callback

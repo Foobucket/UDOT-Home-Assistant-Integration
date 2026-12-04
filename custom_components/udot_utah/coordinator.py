@@ -39,6 +39,7 @@ class ScopeFeed:
 
     @property
     def is_available(self) -> bool:
+        """A complete source snapshot can support scoped totals and all-clear states."""
         return self.snapshot.is_available
 
 
@@ -95,6 +96,7 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
         scope: Scope,
         sources: tuple[str, ...],
     ) -> None:
+        """Keep selection state local to this entry while sharing the provider cache."""
         super().__init__(
             hass,
             _LOGGER,

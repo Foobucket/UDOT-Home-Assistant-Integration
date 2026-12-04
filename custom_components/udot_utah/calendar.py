@@ -4,9 +4,10 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from itertools import chain
+from hashlib import blake2s
 from typing import TYPE_CHECKING
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
@@ -15,7 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .entities import STATE_TEXT_LIMIT, FeedEntity
 from .records import TrafficRecord
-from .reports import ReportWindow, get_report_windows
+from .reports import ReportWindow, get_public_value, get_report_windows
 
 if TYPE_CHECKING:
     from . import UdotConfigEntry
@@ -38,13 +39,18 @@ async def async_setup_entry(
 def _calendar_event(report: TrafficRecord, window: ReportWindow) -> CalendarEvent:
     """Use the provider report's readable label and preserve window details."""
     detail = window.description or report.attributes.get("description") or report.attributes.get("message")
+    restriction = (
+        blake2s(window.description.encode(), digest_size=8).hexdigest()
+        if window.description
+        else window.title
+    )
     return CalendarEvent(
         start=window.start,
         end=window.end,
         summary=report.title[:STATE_TEXT_LIMIT],
-        description=detail if isinstance(detail, str) else None,
+        description=get_public_value(detail) if isinstance(detail, str) else None,
         location=report.roadway,
-        uid=f"{report.identifier}:{window.start.isoformat()}:{window.end.isoformat()}:{window.title}",
+        uid=f"{report.identifier}:{window.start.isoformat()}:{window.end.isoformat()}:{restriction}",
     )
 
 
@@ -71,7 +77,7 @@ class _PublishedWindows(FeedEntity, CalendarEntity):
                 )
             )
             self._boundaries = tuple(
-                sorted(set(chain.from_iterable((window.start, window.end) for _, window in self._windows)))
+                sorted({date for _, window in self._windows for date in (window.start, window.end)})
             )
         return self._windows
 
@@ -86,7 +92,8 @@ class _PublishedWindows(FeedEntity, CalendarEntity):
         """Update the calendar state as a scheduled window starts or ends."""
         if not self._current_windows():
             return None
-        return next((date for date in self._boundaries if date > now), None)
+        index = bisect_right(self._boundaries, now)
+        return self._boundaries[index] if index < len(self._boundaries) else None
 
     async def async_get_events(
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime

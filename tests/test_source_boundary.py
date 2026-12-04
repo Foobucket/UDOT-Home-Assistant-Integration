@@ -6,9 +6,12 @@ import asyncio
 import json
 import sys
 from collections import deque
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from importlib import import_module
+from itertools import pairwise
+from math import inf, sin
 from pathlib import Path
 from types import ModuleType
 
@@ -279,7 +282,13 @@ def test_partial_rows_keep_previous_ids_and_never_report_complete(monkeypatch):
         {"Message": "No identifier"},
         *({"Id": number, "Message": "Synthetic alert"} for number in range(3, 63)),
     ]
-    session = _Session(_Response(payload=initial), _Response(payload=partial), _Response(payload=[]))
+    next_partial = [{"Message": "No identifier"}, *({"Id": number} for number in range(90, 110))]
+    session = _Session(
+        _Response(payload=initial),
+        _Response(payload=partial),
+        _Response(payload=next_partial),
+        _Response(payload=[]),
+    )
 
     async def check():
         gateway = gateway_module.TrafficGateway(session, "synthetic-key")
@@ -291,6 +300,10 @@ def test_partial_rows_keep_previous_ids_and_never_report_complete(monkeypatch):
         assert {record.identifier: record for record in candidate.records}["1"].title == "Known report"
         assert {record.identifier: record for record in candidate.records}["2"].title == "Previously seen"
         assert gateway.get_fresh_sources(("alerts",)) == ()
+        replacement = (await gateway.async_refresh(("alerts",), force=True))["alerts"]
+        assert not replacement.is_available and replacement.rejected_rows == 1
+        assert replacement.last_success == before.last_success
+        assert {record.identifier for record in replacement.records} == {"1", "2", *map(str, range(90, 110))}
         complete = (await gateway.async_refresh(("alerts",), force=True))["alerts"]
         assert complete.is_available and complete.records == () and complete.rejected_rows == 0
         assert gateway.get_fresh_sources(("alerts",)) == ("alerts",)
@@ -315,6 +328,53 @@ def test_normalization_recovers_known_good_field_variants():
     assert area.attributes["car_stalls"] is None and area.attributes["truck_stalls"] is None
     segment = records_module.normalize_records("roadconditions", [{"Id": 9, "EncodedPolyline": "??AA"}])[0]
     assert segment.geometry and segment.latitude is None and segment.longitude is None
+
+
+def test_provider_id_length_is_bounded_for_records_and_views():
+    """Allow exact-length primary and composed IDs, and reject oversized identities."""
+    limit = records_module.MAX_IDENTIFIER_LENGTH
+    primary = "p" * limit
+    agency = "a" * (limit - 2)
+    first, second = records_module.normalize_records(
+        "forecast", [{"Id": primary}, {"Source": agency, "SourceId": "s"}]
+    )
+    assert first.identifier == primary and second.identifier == f"{agency}:s"
+    for source, row in (
+        ("forecast", {"Id": f"{primary}p", "Source": "ADX", "SourceId": "fallback"}),
+        ("forecast", {"Id": 10**limit}),
+        ("forecast", {"Source": agency, "SourceId": "ss"}),
+        ("cameras", {"Id": 1, "Views": [{"Id": f"{primary}v", "Status": "Enabled"}]}),
+    ):
+        with pytest.raises(records_module.MalformedFeed):
+            records_module.normalize_records(source, [row])
+
+
+def test_normalization_keeps_valid_utf8_and_rejects_lone_escaped_surrogates():
+    """Keep provider Unicode while preventing invalid JSON text in Home Assistant states."""
+    [report] = records_module.normalize_records("alerts", [{"Id": "uté", "Message": "Route – closed"}])
+    assert report.identifier == "uté" and report.title == "Route – closed"
+    for field in ("Id", "Message"):
+        row = {"Id": 1, "Message": "Synthetic alert", field: "\ud800"}
+        with pytest.raises(records_module.MalformedFeed):
+            records_module.normalize_records("alerts", [row])
+
+
+def test_record_hash_works_with_immutable_nested_attributes():
+    """Keep attribute equality while allowing records to be used in sets."""
+    [report] = records_module.normalize_records("alerts", [{"Id": 12, "Regions": ["Synthetic"]}])
+    equal = replace(report, attributes=dict(report.attributes))
+    changed = replace(report, attributes={**report.attributes, "regions": ["Other"]})
+    assert report == equal and hash(report) == hash(equal)
+    assert report != changed and len({report, equal, changed}) == 2
+
+
+@pytest.mark.parametrize(("longitude", "latitude"), [(0, 25), (-110, 0), (0, 0)])
+def test_zero_coordinates_are_valid_provider_positions(longitude, latitude):
+    """Apply the published coordinate ranges without inventing a sentinel."""
+    [record] = records_module.normalize_records(
+        "cameras", [{"Id": 12, "Longitude": longitude, "Latitude": latitude}]
+    )
+    assert (record.longitude, record.latitude) == (longitude, latitude)
 
 
 def test_retry_after_caps_provider_values_and_handles_invalid_dates():
@@ -351,6 +411,36 @@ def test_instance_budget_shares_throttle_and_validation_uses_cached_success(monk
         assert second.calls == []
         assert secondary.diagnostics(("alerts", "unknown"))["sources"].keys() == {"alerts"}
         assert secondary.diagnostics(("alerts",))["provider_pause_remaining_s"] > 0
+        assert secondary.diagnostics(("alerts",))["sources"]["alerts"]["attempts_failed"] == 0
+        assert primary.diagnostics(("events",))["sources"]["events"]["attempts_failed"] == 1
+
+    asyncio.run(check())
+
+
+def test_provider_pause_deferrals_do_not_extend_feed_backoff(monkeypatch):
+    """Read a due feed as soon as the provider pause expires after repeated deferrals."""
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
+    monkeypatch.setattr(gateway_module, "MIN_FORCED_AGE_SECONDS", 0)
+    session = _Session(_Response(payload=[]))
+
+    async def check():
+        loop = asyncio.get_running_loop()
+        time = loop.time
+        offset = 0
+        monkeypatch.setattr(loop, "time", lambda: time() + offset)
+        budget = gateway_module.RequestBudget()
+        budget.pause(90)
+        gateway = gateway_module.TrafficGateway(session, "synthetic-key", budget)
+        for _ in range(4):
+            snapshot = (await gateway.async_refresh(("alerts",), force=True))["alerts"]
+            assert not snapshot.is_available and snapshot.error == gateway_module.RATE_PAUSED
+        health = gateway.diagnostics(("alerts",))
+        assert health["sources"]["alerts"]["attempts_failed"] == 0
+        assert health["sources"]["alerts"]["due_in_s"] == health["provider_pause_remaining_s"]
+        assert not session.calls
+        offset = 91
+        snapshot = (await gateway.async_refresh(("alerts",)))["alerts"]
+        assert snapshot.is_available and len(session.calls) == 1
 
     asyncio.run(check())
 
@@ -442,6 +532,28 @@ def test_corridor_ranks_by_route_clearance_instead_of_its_start():
         {"mode": "radius", "latitude": 40.2, "longitude": -111.9, "radius_km": 150}
     )
     assert radius.select(ranked) == tuple(reversed(ranked))
+
+
+def test_indexed_point_clearance_matches_exhaustive_segment_separation():
+    """Check branch pruning and exact inclusion at the corridor buffer boundary."""
+    curved = [(index / 4, sin(index / 5)) for index in range(80)]
+    route = tuple(
+        scope_module._Segment.between(start, end)
+        for start, end in [*pairwise(curved), ((24.0, 0.0), (30.0, 0.0))]
+    )
+    index = scope_module._Index.build(route)
+    candidates = [(x / 3, y / 2) for x in range(-3, 64, 3) for y in range(-5, 6)]
+    candidates.extend(((27.0, 1.999999), (27.0, 2.0), (27.0, 2.000001)))
+    squared_buffer = 2.0**2
+    for point in candidates:
+        surrogate = scope_module._Segment.between(point, point)
+        expected = min(surrogate.separation_squared(segment) for segment in route)
+        assert index.nearest_point_squared(point, inf) == pytest.approx(expected, abs=1e-12)
+        limited = index.nearest_point_squared(point, squared_buffer)
+        if expected <= squared_buffer:
+            assert limited == pytest.approx(expected, abs=1e-12)
+        else:
+            assert limited > squared_buffer
 
 
 def test_statewide_rank_and_direction_respect_provider_semantics():

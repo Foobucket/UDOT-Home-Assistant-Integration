@@ -76,3 +76,20 @@ def test_explicit_restriction_uses_its_own_window():
     assert window.start == datetime.fromtimestamp(RESTRICTION_START, UTC)
     assert get_report_phase(record, datetime.fromtimestamp(WORK_START, UTC)) == "scheduled"
     assert get_report_phase(record, window.start) == "within_published_window"
+    assert window.title == record.title
+    assert "Project: Ramp work" in window.description
+
+
+def test_nonrecurring_intervals_accept_milliseconds_and_an_actual_end_date():
+    """Keep exact published bounds even when the optional recurrence field is text."""
+    report = _create_report(
+        "known-window",
+        attributes={
+            "start_date": WORK_START * 1000,
+            "end_date": RESTRICTION_END * 1000,
+            "recurrence": "None",
+        },
+    )
+    (window,) = get_report_windows(report)
+    assert window.end == datetime.fromtimestamp(RESTRICTION_END, UTC)
+    assert get_report_phase(report, window.end, windows=(window,)) == "past_published_window"

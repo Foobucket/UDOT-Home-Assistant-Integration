@@ -119,9 +119,12 @@ def get_report_windows(record: TrafficRecord) -> tuple[ReportWindow, ...]:
     return (interval,) if interval is not None else ()
 
 
-def get_report_phase(record: TrafficRecord, instant: datetime) -> str:
+def get_report_phase(
+    record: TrafficRecord, instant: datetime, *, windows: tuple[ReportWindow, ...] | None = None
+) -> str:
     """Describe when the report applies without deciding whether a road is open."""
-    windows = get_report_windows(record)
+    if windows is None:
+        windows = get_report_windows(record)
     if not windows:
         return "unknown"
     is_future = False

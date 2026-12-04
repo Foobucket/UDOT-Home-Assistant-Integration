@@ -224,6 +224,14 @@ def _intersects(box: Box, other: Box) -> bool:
     return box[0] <= other[2] and other[0] <= box[2] and box[1] <= other[3] and other[1] <= box[3]
 
 
+def _box_distance_squared(box: Box, point: Point) -> float:
+    """Give a lower bound on distance to any segment enclosed by a box."""
+    x, y = point
+    dx = max(0.0, box[0] - x, x - box[2])
+    dy = max(0.0, box[1] - y, y - box[3])
+    return dx * dx + dy * dy
+
+
 @dataclass(frozen=True, slots=True)
 class _Segment:
     """Projected segment with precomputed extent and squared length."""
@@ -327,14 +335,20 @@ class _Index:
                         return 0.0
         return best
 
-
-def _selection_lines(record: TrafficRecord) -> Lines:
-    """Use full road linework and the actual reported fix for moving plows."""
-    if record.geometry and record.source != "snowplows":
-        return record.geometry
-    if record.longitude is None or record.latitude is None:
-        return ()
-    return (((record.longitude, record.latitude),),)
+    def nearest_point_squared(self, point: Point, limit: float) -> float:
+        """Search near branches first so the closest segment narrows later searches."""
+        if _box_distance_squared(self.extent, point) > limit:
+            return inf
+        if not self.children:
+            return min(part.distance_squared(point) for part in self.segments)
+        first, second = self.children
+        if _box_distance_squared(second.extent, point) < _box_distance_squared(first.extent, point):
+            first, second = second, first
+        best = first.nearest_point_squared(point, limit)
+        if not best:
+            return 0.0
+        # The box lower bound can rule out the other child once a near segment is found.
+        return min(best, second.nearest_point_squared(point, min(best, limit)))
 
 
 def _recency_rank(record: TrafficRecord) -> float:
@@ -473,11 +487,18 @@ class Scope:
     def select(self, records: Sequence[TrafficRecord]) -> tuple[TrafficRecord, ...]:
         """Return the full matching set, ordered by distance and stable identity."""
         ranked: list[tuple[float, TrafficRecord]] = []
+        limit = {"radius": self.radius_km**2, "corridor": self.buffer_km**2}.get(self.mode, inf)
         for record in records:
             if not self._matches_metadata(record):
                 continue
-            lines = _selection_lines(record)
-            if not lines:
+            # A plow's trail is historical. Its last reported fix determines scope membership.
+            lines = record.geometry if record.source != "snowplows" else ()
+            point = (
+                (record.longitude, record.latitude)
+                if record.longitude is not None and record.latitude is not None
+                else None
+            )
+            if not lines and point is None:
                 if self.is_unlocated_included:
                     rank = _recency_rank(record) if self._map is None else inf
                     ranked.append((rank, record))
@@ -485,14 +506,22 @@ class Scope:
             if self._map is None:
                 ranked.append((_recency_rank(record), record))
                 continue
-            segments = _segments(lines, self._map)
-            if self._route is not None:
-                distance = self._route_distance(segments)
-                if distance <= self.buffer_km**2:
-                    ranked.append((distance, record))
-                continue
-            distance = min(part.distance_squared(self._reference) for part in segments)
-            if self.mode != "radius" or distance <= self.radius_km**2:
+            if not lines and point is not None:
+                projected = self._map.project(point)
+                if self._route is not None:
+                    distance = self._route.nearest_point_squared(projected, limit)
+                else:
+                    dx = projected[0] - self._reference[0]
+                    dy = projected[1] - self._reference[1]
+                    distance = dx * dx + dy * dy
+            else:
+                segments = _segments(lines, self._map)
+                distance = (
+                    self._route_distance(segments)
+                    if self._route is not None
+                    else min(part.distance_squared(self._reference) for part in segments)
+                )
+            if distance <= limit:
                 ranked.append((distance, record))
         ranked.sort(key=lambda item: (item[0], item[1].source, _identifier_rank(item[1].identifier)))
         return tuple(record for _, record in ranked)

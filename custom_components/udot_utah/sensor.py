@@ -19,7 +19,14 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .definitions import DOMAIN
-from .entities import STATE_TEXT_LIMIT, EntitySpec, FeedEntity, SelectedRecordEntity, async_discover_entities
+from .entities import (
+    OPTIONAL_AS_REPORTED_READINGS,
+    STATE_TEXT_LIMIT,
+    EntitySpec,
+    FeedEntity,
+    SelectedRecordEntity,
+    async_discover_entities,
+)
 from .records import TrafficRecord
 from .reports import get_public_value, get_report_phase, get_report_windows
 
@@ -66,22 +73,6 @@ _PARKING_CAPACITY = (
     _Measurement("truck_stalls", "Truck parking capacity"),
 )
 _MEASUREMENTS = {"weatherstations": _STATION_MEASUREMENTS, "restareas": _PARKING_CAPACITY}
-_AS_REPORTED = {
-    "weatherstations": {
-        "dewpoint_temp": "Dew point as reported",
-        "sub_surface_temp": "Subsurface temperature as reported",
-        "wind_direction": "Wind direction",
-    },
-    "mountainpasses": {
-        "air_temperature": "Air temperature as reported",
-        "surface_temp": "Road temperature as reported",
-        "visibility": "Visibility as reported",
-        "wind_speed": "Wind speed as reported",
-        "wind_gust": "Wind gust as reported",
-        "wind_direction": "Wind direction",
-        "max_elevation": "Elevation as reported",
-    },
-}
 PARALLEL_UPDATES = 0
 
 
@@ -98,6 +89,7 @@ async def async_setup_entry(
     registry = er.async_get(hass)
 
     def is_registered(record: TrafficRecord, field: str) -> bool:
+        """Keep a previously discovered reading when the source no longer supplies it."""
         return (
             registry.async_get_entity_id(
                 Platform.SENSOR, DOMAIN, f"{entry.entry_id}:{record.source}:{record.identifier}:{field}"
@@ -113,7 +105,7 @@ async def async_setup_entry(
             field = measurement.field
             if _measurement_value(record, field) is not None or is_registered(record, field):
                 yield EntitySpec(field, partial(_MeasuredValue, entry, record, measurement))
-        for field, name in _AS_REPORTED.get(record.source, {}).items():
+        for field, name in OPTIONAL_AS_REPORTED_READINGS.get(record.source, {}).items():
             if _as_text(record.attributes.get(field)) is not None or is_registered(record, field):
                 yield EntitySpec(field, partial(_PublishedText, entry, record, field, name))
 

@@ -88,6 +88,10 @@ class _RateResponse(FeedError):
         self.delay = delay
 
 
+class _ProviderPause(FeedError):
+    """An active shared pause prevented an HTTP attempt from starting."""
+
+
 @dataclass(frozen=True, slots=True)
 class FeedSnapshot:
     """Latest feed health, last complete records, and successful fetch time."""
@@ -107,6 +111,7 @@ class _FeedSlot:
 
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     snapshot: FeedSnapshot = FeedSnapshot()
+    authoritative_records: tuple[TrafficRecord, ...] = ()
     attempts_failed: int = 0
     completed_at: float = -1.0
     due_at: float = -1.0
@@ -118,13 +123,17 @@ class _FeedSlot:
         is_complete = parsed.rejected_rows == 0
         records = parsed.records
         if not is_complete:
-            # An unidentified malformed row could be any previously seen record.
-            # Keep all previous IDs until a complete array proves their absence.
-            retained = {record.identifier: record for record in previous.records}
+            # Retain the last complete array and overlay only this observation.
+            # Merging previous partial overlays would accumulate IDs unboundedly.
+            retained = {record.identifier: record for record in self.authoritative_records}
             retained.update((record.identifier, record) for record in records)
             records = tuple(retained.values())
+        if previous.records == records:
+            records = previous.records
+        if is_complete:
+            self.authoritative_records = records
         self.snapshot = FeedSnapshot(
-            records=previous.records if previous.records == records else records,
+            records=records,
             is_available=is_complete,
             last_success=received if is_complete else previous.last_success,
             error=None if is_complete else INCOMPLETE_FEED,
@@ -149,6 +158,15 @@ class _FeedSlot:
         self.attempts_failed += 1
         retry = min(MAX_RETRY_SECONDS, INITIAL_RETRY_SECONDS * 2 ** min(self.attempts_failed - 1, 4))
         self.due_at = max(current + retry, resume_at)
+
+    def defer(self, current: float, resume_at: float) -> None:
+        """Wait for the shared pause without counting an unstarted request as a failure."""
+        if self.snapshot.is_available and current < self.due_at:
+            # A manual refresh blocked by the pause leaves a current cache healthy.
+            return
+        self.snapshot = replace(self.snapshot, is_available=False, error=RATE_PAUSED)
+        self.completed_at = current
+        self.due_at = max(self.due_at, resume_at)
 
 
 def _retry_after(header: str | None) -> float:
@@ -259,7 +277,7 @@ class RequestBudget:
             while True:
                 now = loop.time()
                 if now < self.pause_until:
-                    raise _RateResponse(delay=0)
+                    raise _ProviderPause(RATE_PAUSED)
                 if self._key_checks and not is_key_check:
                     await self._normal_turn.wait()
                 elif (delay := self.next_start - now) > 0:
@@ -380,12 +398,10 @@ class TrafficGateway:
             except AuthError:
                 self._reject_key()
                 raise
+            except _ProviderPause:
+                slot.defer(loop.time(), self._budget.pause_until)
             except _RateResponse as err:
-                # A recently successful feed remains current when a request
-                # could not start because another feed was throttled.
-                current = loop.time()
-                if not (slot.snapshot.is_available and current < slot.due_at and err.delay == 0):
-                    slot.failed(err, current, self._budget.pause_until)
+                slot.failed(err, loop.time(), self._budget.pause_until)
             except FeedError as err:
                 slot.failed(err, loop.time())
             else:
@@ -414,6 +430,11 @@ class TrafficGateway:
                     raise AuthError(AUTH_REJECTED)
                 body = await self._async_request(name)
                 return await asyncio.to_thread(_parse_feed, name, body)
+            except _ProviderPause:
+                if attempt:
+                    # A prior attempt in this poll did fail before the shared pause began.
+                    raise _RateResponse(delay=0) from None
+                raise
             except _RateResponse as err:
                 if err.delay:
                     self._budget.pause(err.delay)

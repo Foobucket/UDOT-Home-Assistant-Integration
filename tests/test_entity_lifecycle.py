@@ -67,10 +67,17 @@ async def test_partial_rows_do_not_change_closure_or_prune_entities(hass, udot_a
     closure = _entity(hass, entry, "binary_sensor", "events:102:closure")
     first = _entity(hass, entry, "sensor", "events:101:report")
     second = _entity(hass, entry, "sensor", "events:102:report")
-    reports["events"] = [dict(reports["events"][0], Description="Updated shoulder work"), {}]
+    original = reports["events"][0]
+    reports["events"] = [
+        dict(original, Description="Updated shoulder work"),
+        {},
+        # Supply a statewide snapshot with enough sound rows to accept one rejected row.
+        *(dict(original, ID=number, Latitude=37.1) for number in range(200, 220)),
+    ]
 
     await _refresh(hass, entry)
     assert hass.states.get(status.entity_id).state == STATE_OFF
+    assert entry.runtime_data.get_feed("events").snapshot.rejected_rows == 1
     assert hass.states.get(closure.entity_id).state == STATE_UNAVAILABLE
     assert hass.states.get(first.entity_id).state == "Updated shoulder work"
     assert hass.states.get(second.entity_id).attributes["data_status"] == "incomplete"
@@ -87,11 +94,43 @@ async def test_optional_measurement_keeps_registry_entry_when_reading_disappears
     reports["weatherstations"][0]["SurfaceTemp"] = "0 °F"
     await _refresh(hass, entry)
     reading = _entity(hass, entry, "sensor", "weatherstations:505:surface_temp")
-    assert float(hass.states.get(reading.entity_id).state) == 0
+    state = hass.states.get(reading.entity_id)
+    assert state.attributes["unit_of_measurement"] == "°C"
+    assert float(state.state) == pytest.approx(-17.7777777778)
     reports["weatherstations"][0]["SurfaceTemp"] = None
     await _refresh(hass, entry)
     assert hass.states.get(reading.entity_id).state == STATE_UNKNOWN
     assert registry.async_get(reading.entity_id).id == reading.id
+
+
+async def test_unchanged_reports_are_not_written_again(hass, udot_api) -> None:
+    """A refreshed timestamp and other changed rows do not republish an unchanged report."""
+    reports, _, _ = udot_api
+    entry = await _add_scope(hass, "Stable report states", ["events"], record_limit=2)
+    first = _entity(hass, entry, "sensor", "events:101:report")
+    timestamp = _entity(hass, entry, "sensor", "events:last_fetch")
+    first_write = hass.states.get(first.entity_id).last_reported
+    last_fetch = hass.states.get(timestamp.entity_id).last_reported
+    reports["events"][1]["Description"] = "New ramp report"
+
+    await _refresh(hass, entry)
+    assert hass.states.get(first.entity_id).last_reported == first_write
+    assert hass.states.get(timestamp.entity_id).last_reported > last_fetch
+
+
+async def test_enabled_optional_marker_is_retained(hass, udot_api) -> None:
+    """Keep an explicitly enabled map entry as its weather station leaves the feed."""
+    reports, _, _ = udot_api
+    entry = await _add_scope(hass, "Optional map", ["weatherstations"], record_limit=1)
+    registry = er.async_get(hass)
+    marker = _entity(hass, entry, "geo_location", "weatherstations:505:map")
+    assert marker.disabled_by == er.RegistryEntryDisabler.INTEGRATION
+    registry.async_update_entity(marker.entity_id, disabled_by=None)
+
+    reports["weatherstations"] = []
+    await _refresh(hass, entry)
+    assert registry.async_get(marker.entity_id).id == marker.id
+    assert registry.async_get(marker.entity_id).disabled_by is None
 
 
 async def test_pending_add_is_reconciled_after_newer_snapshot(hass, udot_api, monkeypatch) -> None:

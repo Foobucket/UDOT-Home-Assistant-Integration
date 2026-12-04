@@ -4,7 +4,7 @@
 
 import re
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import unescape
 from itertools import batched
 from math import isfinite
@@ -17,6 +17,9 @@ type Coordinate = tuple[float, float]
 type Geometry = tuple[tuple[Coordinate, ...], ...]
 
 MAX_RECORDS = 50_000
+# Bound identities used in URLs, actions, events, and Home Assistant registries.
+MAX_IDENTIFIER_LENGTH = 256
+_IDENTIFIER_MAGNITUDE_LIMIT = 10**MAX_IDENTIFIER_LENGTH
 MAX_POINTS_PER_RECORD = 10_000
 MAX_FIELD_DEPTH = 20
 MAX_REJECTED_ROWS = 25
@@ -99,7 +102,8 @@ class TrafficRecord:
     roadway: str | None
     direction: str | None
     geometry: Geometry
-    attributes: Mapping[str, Any]
+    # Source details participate in equality, but immutable mappings aren't hashable.
+    attributes: Mapping[str, Any] = field(hash=False)
 
     def __post_init__(self) -> None:
         """Ensure shared report attributes cannot be changed by a consumer."""
@@ -133,16 +137,28 @@ def _field_name(key: str) -> str:
     return _FIELD_SEPARATOR.sub("_", _FIELD_CASE.sub("_", key).casefold()).strip("_")
 
 
+def _is_utf8_text(text: str) -> bool:
+    """Exclude lone escaped surrogates that HA cannot serialize as UTF-8."""
+    if not text.isascii():
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            return False
+    return True
+
+
 def _field_value(value: Any, key: str, depth: int) -> Any:
     """Keep source scalar fields, immutable containers, and explicit flag values."""
     if depth > MAX_FIELD_DEPTH:
         raise MalformedFeed("UDOT returned excessively nested record details")
+    if isinstance(value, str) and not _is_utf8_text(value):
+        raise MalformedFeed("UDOT returned invalid Unicode text")
     if key in _FLAG_FIELDS:
         return read_flag(value)
     if isinstance(value, dict):
         fields: dict[str, Any] = {}
         for raw_key, item in value.items():
-            if not isinstance(raw_key, str):
+            if not isinstance(raw_key, str) or not _is_utf8_text(raw_key):
                 raise MalformedFeed("UDOT returned an invalid record field name")
             name = _field_name(raw_key)
             normalized = _field_value(item, name, depth + 1)
@@ -169,28 +185,37 @@ def _label(fields: Mapping[str, Any], *keys: str) -> str | None:
 
 
 def _provider_id(value: object) -> str | None:
-    """Accept integer and textual IDs, including zero and signed integers."""
-    if type(value) is int:
-        return str(value)
-    if isinstance(value, str):
-        return value.strip() or None
-    return None
+    """Accept bounded integer and textual IDs, including zero and negatives."""
+    if type(value) is int and abs(value) < _IDENTIFIER_MAGNITUDE_LIMIT:
+        identifier = str(value)
+    elif isinstance(value, str):
+        identifier = value.strip()
+    else:
+        return None
+    return identifier if 0 < len(identifier) <= MAX_IDENTIFIER_LENGTH and _is_utf8_text(identifier) else None
 
 
 def _record_id(fields: Mapping[str, Any]) -> str | None:
     """Keep provider IDs stable and only use a source ID with its namespace."""
-    if (identifier := _provider_id(fields.get("id"))) is not None:
-        return identifier
+    if (reported_id := fields.get("id")) not in (None, ""):
+        return _provider_id(reported_id)
     upstream = _provider_id(fields.get("source_id"))
     agency = _label(fields, "source", "organization")
-    return f"{agency}:{upstream}" if upstream is not None and agency is not None else None
+    if upstream is None or agency is None or len(agency) + len(upstream) + 1 > MAX_IDENTIFIER_LENGTH:
+        return None
+    return f"{agency}:{upstream}"
 
 
 def _raw_record_id(raw: Mapping[str, Any]) -> str | None:
     """Recover a rejected row's identity only when its original ID is unambiguous."""
     fields: dict[str, object] = {}
     for key, value in raw.items():
-        if not isinstance(key, str) or (name := _field_name(key)) not in {"id", "source_id", "source", "organization"}:
+        if not isinstance(key, str) or (name := _field_name(key)) not in {
+            "id",
+            "source_id",
+            "source",
+            "organization",
+        }:
             continue
         if name in fields and fields[name] != value:
             return None
@@ -364,7 +389,9 @@ def normalize_feed(source: str, payload: object) -> ParsedFeed:
     if not isinstance(payload, list):
         raise MalformedFeed("UDOT supplied an invalid feed array")
     if len(payload) > MAX_RECORDS:
-        raise MalformedFeed("UDOT supplied too many feed rows", row_count=len(payload), rejected_rows=len(payload))
+        raise MalformedFeed(
+            "UDOT supplied too many feed rows", row_count=len(payload), rejected_rows=len(payload)
+        )
     records: dict[str, TrafficRecord] = {}
     rejected_ids: set[str] = set()
     rejected_rows = 0

@@ -17,45 +17,55 @@ from homeassistant.helpers.service import async_register_admin_service
 
 from .coordinator import ScopeFeed
 from .definitions import DOMAIN, FEEDS
-from .records import Geometry, TrafficRecord
-from .reports import get_aggregate_flag, get_public_value, get_report_phase, get_report_windows
+from .records import MAX_IDENTIFIER_LENGTH, Geometry, TrafficRecord
+from .reports import ReportWindow, get_aggregate_flag, get_public_value, get_report_phase, get_report_windows
 
-# Leave space for counts, timestamps and the outer JSON objects on the response.
-_RESPONSE_BYTES = 1024 * 1024 - 16 * 1024
+_MAX_RESPONSE_BYTES = 1024 * 1024
+_RESPONSE_BYTES = _MAX_RESPONSE_BYTES - 16 * 1024
 _MIN_ITEM_BYTES = 64  # Even an empty detail row uses this much space for its field names.
+_IDENTIFIER_MAGNITUDE_LIMIT = 10**MAX_IDENTIFIER_LENGTH
 _POSITION_LIMIT = 30_000
 _BRIEF_LIMIT = 200
 _MAP_LIMIT = 1500
 type PublishedFeeds = Mapping[str, ScopeFeed]
 type MapCandidate = tuple[TrafficRecord, Geometry, str | None]
+type Schedule = tuple[str, tuple[ReportWindow, ...]]
 
 
-def _detail(record: TrafficRecord, now: datetime) -> dict[str, Any]:
-    # The dedicated map action carries linework. Duplicating encoded polylines here
-    # crowds useful road and schedule fields out of notifications.
-    attributes = {
-        key: value
-        for key, value in record.attributes.items()
-        if "polyline" not in key and key != "detour_geometry"
-    }
+def _detail(record: TrafficRecord, now: datetime, *, schedule: Schedule | None = None) -> dict[str, Any]:
+    """Keep public report fields and reuse any schedule parsed for the aggregate counts."""
     result = {
         "id": record.identifier,
         "title": get_public_value(record.title),
         "roadway": get_public_value(record.roadway),
         "direction": get_public_value(record.direction),
-        "attributes": get_public_value(attributes),
+        "attributes": get_public_value(record.attributes),
     }
     if record.source in ("events", "alerts"):
-        result["phase"] = get_report_phase(record, now)
+        if schedule is None:
+            windows = get_report_windows(record)
+            schedule = get_report_phase(record, now, windows=windows), windows
+        result["phase"], windows = schedule
         result["published_windows"] = [
             {"title": get_public_value(w.title), "start": w.start.isoformat(), "end": w.end.isoformat()}
-            for w in get_report_windows(record)[:_BRIEF_LIMIT]
+            for w in windows[:_BRIEF_LIMIT]
         ]
     return result
 
 
+def _serialized_bytes(item: dict) -> int:
+    """Measure ASCII JSON, including the extra spacing used by ordinary encoders."""
+    return len(json.dumps(item, ensure_ascii=True, allow_nan=False))
+
+
 def _size(item: dict) -> int:
-    return len(json.dumps(item, ensure_ascii=True, separators=(",", ":"), allow_nan=False)) + 1
+    """Reserve the item plus its separator inside the response."""
+    return _serialized_bytes(item) + 2
+
+
+def _payload_budget(envelope: dict) -> int:
+    """Reserve the complete response envelope before adding records or features."""
+    return min(_RESPONSE_BYTES, max(0, _MAX_RESPONSE_BYTES - _serialized_bytes(envelope)))
 
 
 def _round_robin[T](groups: Iterable[Iterable[T]]) -> Iterator[T]:
@@ -67,38 +77,49 @@ def _round_robin[T](groups: Iterable[Iterable[T]]) -> Iterator[T]:
 def get_briefing(data: PublishedFeeds, *, limit: int) -> ServiceResponse:
     """Keep full aggregate counts even if a caller's record or byte budget runs out."""
     now = datetime.now(UTC)
-    rows: dict[str, list[dict[str, Any]]] = {source: [] for source in data}
-    budget = _RESPONSE_BYTES
+    sources = {}
+    schedules: dict[str, Schedule] = {}
+    for source, feed in data.items():
+        summary = {
+            "is_available": feed.is_available,
+            "last_success": feed.snapshot.last_success.isoformat() if feed.snapshot.last_success else None,
+            "error": get_public_value(feed.snapshot.error),
+            "matching_records": len(feed.matches) if feed.is_available else None,
+            "selected_records": len(feed.selected) if feed.is_available else None,
+            "omitted_records": len(feed.matches) if feed.is_available else None,
+            "records": [],
+        }
+        if source == "events" and feed.is_available:
+            phases: Counter[str] = Counter()
+            for index, record in enumerate(feed.matches):
+                windows = get_report_windows(record)
+                phase = get_report_phase(record, now, windows=windows)
+                phases[phase] += 1
+                if index < limit:
+                    schedules[record.identifier] = phase, windows[:_BRIEF_LIMIT]
+            summary["event_phases"] = dict(phases)
+            summary["is_full_closure_reported"] = get_aggregate_flag(feed.matches, "is_full_closure")
+        sources[source] = summary
+    response = {"generated_at": now.isoformat(), "sources": sources}
+
+    budget = _payload_budget(response)
     candidates = _round_robin(islice(feed.matches, limit) for feed in data.values() if feed.is_available)
     for record in candidates:
         if budget < _MIN_ITEM_BYTES:
             break
-        item = _detail(record, now)
+        schedule = schedules.get(record.identifier) if record.source == "events" else None
+        item = _detail(record, now, schedule=schedule)
         size = _size(item)
         if size <= budget:
-            rows[record.source].append(item)
+            summary = sources[record.source]
+            summary["records"].append(item)
+            summary["omitted_records"] -= 1
             budget -= size
-
-    sources = {}
-    for source, feed in data.items():
-        records = rows[source]
-        summary = {
-            "is_available": feed.is_available,
-            "last_success": feed.snapshot.last_success.isoformat() if feed.snapshot.last_success else None,
-            "error": feed.snapshot.error,
-            "matching_records": len(feed.matches) if feed.is_available else None,
-            "selected_records": len(feed.selected) if feed.is_available else None,
-            "omitted_records": len(feed.matches) - len(records) if feed.is_available else None,
-            "records": records,
-        }
-        if source == "events" and feed.is_available:
-            summary["is_full_closure_reported"] = get_aggregate_flag(feed.matches, "is_full_closure")
-            summary["event_phases"] = dict(Counter(get_report_phase(r, now) for r in feed.matches))
-        sources[source] = summary
-    return {"generated_at": now.isoformat(), "sources": sources}
+    return response
 
 
 def _primary_features(feed: ScopeFeed) -> Iterator[MapCandidate]:
+    """Yield reported lines or points, using only the reported fix for snowplows."""
     for record in feed.matches:
         is_plow = record.source == "snowplows"
         lines = () if is_plow else record.geometry
@@ -107,6 +128,7 @@ def _primary_features(feed: ScopeFeed) -> Iterator[MapCandidate]:
 
 
 def _extra_features(feed: ScopeFeed, source: str) -> Iterator[MapCandidate]:
+    """Yield published supplemental lines for the selected matching records."""
     for record in feed.matches:
         if source == "snowplows":
             if record.geometry:
@@ -131,8 +153,18 @@ def get_geojson(
             if requested_extras.get(source)
         ),
     )
+    response = {
+        "type": "FeatureCollection",
+        "features": features,
+        # Reserve enough digits even if none of the eligible features fit.
+        "omitted": sum(
+            len(feed.matches) * (2 if requested_extras.get(source) else 1)
+            for source, feed in available.items()
+        ),
+        "unavailable_feeds": unavailable,
+    }
     omitted = 0
-    budget, points_left = _RESPONSE_BYTES, _POSITION_LIMIT
+    budget, points_left = _payload_budget(response), _POSITION_LIMIT
     for record, lines, role in candidates:
         if len(features) >= limit or not points_left or budget < _MIN_ITEM_BYTES:
             omitted += 1 + sum(1 for _ in candidates)
@@ -170,16 +202,13 @@ def get_geojson(
         features.append(feature)
         budget -= size
         points_left -= positions
-    return {
-        "type": "FeatureCollection",
-        "features": features,
-        "omitted": omitted,
-        "unavailable_feeds": unavailable,
-    }
+    response["omitted"] = omitted
+    return response
 
 
-def get_report(data: PublishedFeeds, *, source: str, record_id: str) -> ServiceResponse:
+def get_report(data: PublishedFeeds, *, source: str, record_id: str | int) -> ServiceResponse:
     """Find a report by its change-event ID, including matches outside the entity cap."""
+    record_id = _record_id(record_id)
     feed = data[source]
     record = next((r for r in feed.matches if r.identifier == record_id), None) if feed.is_available else None
     result = {
@@ -191,32 +220,39 @@ def get_report(data: PublishedFeeds, *, source: str, record_id: str) -> ServiceR
     }
     if record:
         item = _detail(record, datetime.now(UTC))
-        if _size(item) > _RESPONSE_BYTES:
+        if _size(item) > _payload_budget(result):
             # Keep the identity useful even when a single provider record exhausts the budget.
-            item = {"id": record_id, "title": get_public_value(record.title), "details_omitted": True}
+            item = {"id": record.identifier, "title": item["title"], "details_omitted": True}
         result["record"] = item
     return result
 
 
 def _error(key: str) -> ServiceValidationError:
+    """Use the same translated scope errors in the UI and automations."""
     return ServiceValidationError(translation_domain=DOMAIN, translation_key=key)
 
 
 def _record_id(value: object) -> str:
-    """Accept the native integers produced when Home Assistant renders numeric IDs."""
-    if type(value) is int:
+    """Accept UTF-8 IDs and bound native integers before converting them to text."""
+    if type(value) is int and -_IDENTIFIER_MAGNITUDE_LIMIT < value < _IDENTIFIER_MAGNITUDE_LIMIT:
+        value = str(value)
+    if isinstance(value, str) and len(value) <= MAX_IDENTIFIER_LENGTH and (identifier := value.strip()):
         try:
-            return str(value)
-        except ValueError as err:
-            raise probatio.Invalid("record_id is too long") from err
-    if isinstance(value, str) and (identifier := value.strip()):
+            identifier.encode()
+        except UnicodeEncodeError as err:
+            raise probatio.Invalid("record_id must be valid UTF-8 text") from err
         return identifier
-    raise probatio.Invalid("record_id must be a nonblank string or integer")
+    raise probatio.Invalid(
+        f"record_id must be a nonblank string or integer up to {MAX_IDENTIFIER_LENGTH} characters"
+    )
 
 
 @callback
 def async_register_actions(hass: HomeAssistant) -> None:
+    """Register response-only scope reads with Home Assistant's administrator check."""
+
     async def handle(call: ServiceCall) -> ServiceResponse:
+        """Capture the loaded scope's snapshot before building a response off the event loop."""
         entry_id = call.data["config_entry_id"]
         entry = hass.config_entries.async_get_entry(entry_id)
         if not entry or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
@@ -253,7 +289,7 @@ def async_register_actions(hass: HomeAssistant) -> None:
             fields.update(
                 {
                     probatio.Required("source"): probatio.In(FEEDS),
-                    probatio.Required("record_id"): probatio.All(_record_id, probatio.Length(min=1, max=512)),
+                    probatio.Required("record_id"): _record_id,
                 }
             )
         else:
