@@ -289,13 +289,20 @@ async def test_setup_platforms_actions_and_shared_gateway(hass, udot_api) -> Non
 async def test_failure_and_obsolete_registry_entries(hass, udot_api) -> None:
     """Keep stale reports through failures and preserve user customizations after removal."""
     reports, _, _ = udot_api
-    entry = await _add_scope(hass, "Local roads", ["events"], record_limit=2)
+    reports["events"].append(
+        {"ID": 103, "Description": "Synthetic bridge work", "Latitude": 40.76, "Longitude": -111.9}
+    )
+    entry = await _add_scope(hass, "Local roads", ["events"], record_limit=3)
     health = _entity(hass, entry, "binary_sensor", "events:feed_health")
     summary = _entity(hass, entry, "sensor", "events:matching")
     first_report = _entity(hass, entry, "sensor", "events:101:report")
     pinned_report = _entity(hass, entry, "sensor", "events:102:report")
+    renamed_report = _entity(hass, entry, "sensor", "events:103:report")
     registry = er.async_get(hass)
     registry.async_update_entity(pinned_report.entity_id, name="Personal label")
+    renamed_report = registry.async_update_entity(
+        renamed_report.entity_id, new_entity_id="sensor.followed_bridge_work"
+    )
     changes = []
 
     @callback
@@ -332,7 +339,9 @@ async def test_failure_and_obsolete_registry_entries(hass, udot_api) -> None:
         assert hass.states.get(summary.entity_id).state == "0"
         assert registry.async_get(first_report.entity_id) is None
         assert registry.async_get(pinned_report.entity_id).name == "Personal label"
-        assert {event["record_id"] for event in changes if event["change"] == "removed"} == {"101", "102"}
+        assert registry.async_get(renamed_report.entity_id).unique_id == renamed_report.unique_id
+        removed = {event["record_id"] for event in changes if event["change"] == "removed"}
+        assert removed == {"101", "102", "103"}
     finally:
         stop_listening()
 

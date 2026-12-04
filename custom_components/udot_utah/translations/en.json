@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect to UDOT Traffic",
-        "description": "Request your personal key from [UDOT Traffic](https://www.udottraffic.utah.gov/developers/doc). Give this scope a name such as Cottonwood commute.",
+        "description": "Request your personal key from [UDOT Traffic]({registration_url}). Give this scope a name such as Cottonwood commute.",
         "data": {
           "api_key": "UDOT Traffic Developer API Key",
           "title": "Scope name",

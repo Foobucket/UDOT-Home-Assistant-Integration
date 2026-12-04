@@ -117,6 +117,7 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_scope()
         return self.async_show_form(
             step_id="user",
+            description_placeholders={"registration_url": "https://www.udottraffic.utah.gov/developers/doc"},
             data_schema=probatio.Schema(
                 {
                     _KEY: _PASSWORD,

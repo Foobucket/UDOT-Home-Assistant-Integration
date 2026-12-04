@@ -3,6 +3,8 @@
 name: Release archive smoke test
 
 on:
+  push:
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
@@ -27,21 +29,27 @@ jobs:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
       HA_VERSION: '2026.12.0'
     steps:
-      - name: Download GitHub's published source ZIP
+      - name: Download the exact GitHub source ZIP
         timeout-minutes: 2
         run: |
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]]
           root=$(mktemp -d "$RUNNER_TEMP/udot-release-smoke.XXXXXXXX")
           printf 'SMOKE_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
           mkdir "$root/config"
-          curl --fail --silent --show-error --retry 3 --max-time 20 --max-filesize 1000000 --proto '=https' \
-            --header 'Accept: application/vnd.github+json' \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
-            --output "$root/release.json"
-          jq -e --arg tag "$RELEASE_TAG" \
-            '.tag_name == $tag and .draft == false and .published_at != null' "$root/release.json"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+            ref="$GITHUB_SHA"
+          else
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]]
+            curl --fail --silent --show-error --retry 3 --max-time 20 --max-filesize 1000000 --proto '=https' \
+              --header 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
+              --output "$root/release.json"
+            jq -e --arg tag "$RELEASE_TAG" \
+              '.tag_name == $tag and .draft == false and .published_at != null' "$root/release.json"
+            ref="refs/tags/$RELEASE_TAG"
+          fi
           curl --fail --silent --show-error --retry 3 --max-time 30 --max-filesize 25000000 --proto '=https' \
-            "https://codeload.github.com/$GITHUB_REPOSITORY/zip/refs/tags/$RELEASE_TAG" \
+            "https://codeload.github.com/$GITHUB_REPOSITORY/zip/$ref" \
             --output "$root/source.zip"
 
       - name: Pull the pinned Home Assistant image
@@ -56,7 +64,7 @@ jobs:
             --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --env HOME=/config --env PYTHONDONTWRITEBYTECODE=1 \
             --env PYTHONOPTIMIZE=0 \
-            --env HA_VERSION --env RELEASE_TAG \
+            --env HA_VERSION --env RELEASE_TAG --env GITHUB_EVENT_NAME \
             --mount "type=bind,source=$SMOKE_ROOT/source.zip,target=/release.zip,readonly" \
             --mount "type=bind,source=$SMOKE_ROOT/config,target=/config" \
             --entrypoint python "ghcr.io/home-assistant/home-assistant:$HA_VERSION" - <<'PY'
@@ -66,6 +74,7 @@ jobs:
           import os
           from pathlib import Path
           import stat
+          import tomllib
           from zipfile import ZipFile
 
           from awesomeversion import AwesomeVersion
@@ -81,7 +90,6 @@ jobs:
           config = Path("/config")
           component_path = f"custom_components/{domain}"
           component = config / component_path
-          expected_version = os.environ["RELEASE_TAG"].removeprefix("v")
           assert __version__ == os.environ["HA_VERSION"], "Unexpected Home Assistant version"
 
           archive_bytes = Path("/release.zip").read_bytes()
@@ -103,6 +111,11 @@ jobs:
           # These are the archive extractor and post-write manifest check used
           # by Marketplace in the exact Core version tested above.
           archive = RepositoryArchive(archive_bytes)
+          project_version = tomllib.loads(archive.read("pyproject.toml").decode("utf-8"))["project"]["version"]
+          expected_version = project_version
+          if os.environ["GITHUB_EVENT_NAME"] != "push":
+              expected_version = os.environ["RELEASE_TAG"].removeprefix("v")
+              assert project_version == expected_version, "Archived project version differs from the release tag"
           metadata = json.loads(archive.read("hacs.json"))
           assert metadata["name"] == "UDOT Utah" and metadata.get("zip_release", False) is False
           assert AwesomeVersion(metadata["homeassistant"]) <= AwesomeVersion(__version__)
@@ -110,11 +123,11 @@ jobs:
           _check_loadable_manifest(component, domain)
           manifest = json.loads((component / "manifest.json").read_text(encoding="utf-8"))
           assert manifest["domain"] == domain and manifest["config_flow"] is True
-          assert manifest["version"] == expected_version, "Released manifest version differs from the tag"
+          assert manifest["version"] == expected_version, "Archived manifest version differs from the expected version"
           (config / "configuration.yaml").write_text("homeassistant: {}\n", encoding="utf-8")
 
           async def smoke_test():
-              """Boot Core and start the published integration's native config flow."""
+              """Boot Core and start the archived integration's native config flow."""
               hass = await bootstrap.async_setup_hass(RuntimeConfig(str(config), skip_pip=True))
               assert hass is not None, "Home Assistant could not initialize the staged configuration"
               try:
@@ -128,7 +141,7 @@ jobs:
                   result = await hass.config_entries.flow.async_init(domain, context={"source": SOURCE_USER})
                   assert result["type"] is FlowResultType.FORM and result["step_id"] == "user"
                   assert result["data_schema"] is not None and not hass.config_entries.async_entries(domain)
-                  print(f"Home Assistant {__version__} opened the setup form from release {expected_version}.")
+                  print(f"Home Assistant {__version__} opened the setup form from source version {expected_version}.")
               finally:
                   await hass.async_stop()
 
