@@ -128,3 +128,110 @@ async def test_failure_is_cached_for_concurrent_camera_viewers(error):
     assert await asyncio.gather(transport.async_image(_URL), transport.async_image(_URL)) == [None, None]
     assert await transport.async_image(_URL) is None
     assert len(session.calls) == 1
+
+
+@pytest.mark.parametrize("address", [None, "", f"{_ORIGIN}:abc/snapshot"])
+def test_incomplete_camera_address(address):
+    """Missing locations and invalid published ports cannot identify a still."""
+    assert camera._snapshot_address(address) is None
+
+
+def test_jpeg_markers_before_the_frame():
+    """Skip header padding and metadata, then read the actual frame dimensions."""
+    metadata = bytes.fromhex("ffffe000040001")
+    assert camera._jpeg_size(_JPEG[:2] + metadata + _JPEG[2:]) == (1, 1)
+    for body in (
+        bytes.fromhex("ffd8ffda0002ffd9"),  # Scan begins before any frame.
+        bytes.fromhex("ffd8ffe00010ffd9"),  # Incomplete metadata segment.
+        bytes.fromhex("ffd8ffe00002ffd9"),  # Only metadata, with no frame.
+    ):
+        assert camera._validated_media_type(body, "image/jpeg") is None
+
+
+@pytest.mark.parametrize(
+    ("chunk", "payload", "dimensions"),
+    [
+        (b"VP8L", bytes.fromhex("2f01800000"), (2, 3)),
+        (b"VP8 ", bytes.fromhex("1000009d012a12000700"), (18, 7)),
+        (b"JUNK", bytes(6), None),
+    ],
+)
+def test_webp_frame_variants(chunk, payload, dimensions):
+    """Check dimensions for both frame formats and ignore non-image chunks."""
+    frame = b"WEBP" + chunk + len(payload).to_bytes(4, "little") + payload
+    if len(payload) % 2:
+        frame += b"\0"
+    body = b"RIFF" + len(frame).to_bytes(4, "little") + frame
+    assert camera._webp_size(body) == dimensions
+
+
+def test_image_cache_replacement_eviction_and_expiry(monkeypatch):
+    """Replacements charge their actual size, and the least recent still expires first."""
+    transport = camera._ImageTransport(_Session())
+    monkeypatch.setattr(camera, "MAX_CACHE_BYTES", len(_PNG))
+    other = _URL.with_path("/map/Cctv/2")
+    jpeg = camera._Image(_JPEG, "image/jpeg")
+    png = camera._Image(_PNG, "image/png")
+
+    transport._remember(_URL, jpeg, 0)
+    transport._remember(_URL, png, 1)
+    assert transport._recent(_URL, 2).image == png
+    transport._remember(other, jpeg, 2)
+    assert transport._recent(_URL, 2) is None
+    assert transport._recent(other, 2).image == jpeg
+    assert transport._recent(other, 2 + camera.IMAGE_LIFETIME_SECONDS) is None
+
+
+async def test_queue_timeout_can_retry_after_the_first_view_finishes(monkeypatch):
+    """A waiting view can retry immediately after the download slot becomes free."""
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class PausedResponse(_Response):
+        async def __aenter__(self):
+            entered.set()
+            await release.wait()
+            return self
+
+    monkeypatch.setattr(camera, "MAX_PARALLEL_IMAGES", 1)
+    session = _Session(PausedResponse(), _Response())
+    transport = camera._ImageTransport(session)
+    other = _URL.with_path("/map/Cctv/2")
+    active = asyncio.create_task(transport.async_image(_URL))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        monkeypatch.setattr(camera, "IMAGE_QUEUE_TIMEOUT_SECONDS", 0)
+        assert await transport.async_image(other) is None
+        assert len(session.calls) == 1
+    finally:
+        release.set()
+        await active
+    assert (await transport.async_image(other)).data == _PNG
+    assert [url for url, _ in session.calls] == [_URL, other]
+
+
+async def test_download_admission_and_redirect_limit(monkeypatch):
+    """Admit only valid still addresses and stop after the allowed number of redirects."""
+    session = _Session(_Response(302, location="/two"), _Response(302, location="/three"))
+    transport = camera._ImageTransport(session)
+    monkeypatch.setattr(camera, "MAX_REDIRECTS", 1)
+    assert await transport.async_image(URL("https://example.invalid/still")) is None
+    assert session.calls == []
+    assert await transport.async_image(_URL) is None
+    assert [url.path for url, _ in session.calls] == [_URL.path, "/two"]
+
+
+async def test_camera_response_status_size_and_format():
+    """Reject unavailable or unsuitable responses and accept the alternate JPEG MIME spelling."""
+    responses = [
+        _Response(404),
+        _Response(content_type="text/plain"),
+        _Response(),
+        _Response(body=_JPEG, content_type="image/jpg"),
+    ]
+    responses[2].content_length = camera.MAX_IMAGE_BYTES + 1
+    transport = camera._ImageTransport(_Session(*responses))
+    for index in range(3):
+        assert await transport.async_image(_URL.with_path(f"/map/Cctv/{index}")) is None
+    image = await transport.async_image(_URL.with_path("/map/Cctv/3"))
+    assert image.data == _JPEG
+    assert image.media_type == "image/jpeg"

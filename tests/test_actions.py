@@ -11,9 +11,10 @@ import pytest
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_READ_ONLY
 from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.core import Context
-from homeassistant.exceptions import Unauthorized, UnknownUser
+from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.script import Script
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from test_home_assistant import _add_scope, _entity
 from test_home_assistant import hass as hass  # noqa: PLC0414
 from test_home_assistant import udot_api as udot_api  # noqa: PLC0414
@@ -209,6 +210,35 @@ async def test_response_actions_require_admin_for_user_calls(hass, udot_api):
             context=Context(user_id=administrator.id),
         )
         assert response[response_key]
+
+
+async def test_actions_refuse_stale_and_unloaded_scopes(hass, udot_api):
+    """Distinguish a failed refresh from a removed scope and resume reads on recovery."""
+    entry = await _add_scope(hass, "Road conditions", ["events"], record_limit=1)
+    request = {"config_entry_id": entry.entry_id}
+    coordinator = entry.runtime_data
+    previous = coordinator.data
+    downloads = list(udot_api[1])
+
+    async def briefing():
+        return await hass.services.async_call(
+            DOMAIN, "get_briefing", request, blocking=True, return_response=True
+        )
+
+    coordinator.async_set_update_error(UpdateFailed("Feed refresh failed"))
+    with pytest.raises(ServiceValidationError) as unavailable:
+        await briefing()
+    assert unavailable.value.translation_key == "scope_unavailable"
+
+    coordinator.async_set_updated_data(previous)
+    response = await briefing()
+    assert response["sources"]["events"]["matching_records"] == 2
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    with pytest.raises(ServiceValidationError) as unloaded:
+        await briefing()
+    assert unloaded.value.translation_key == "scope_not_loaded"
+    assert udot_api[1] == downloads
 
 
 async def test_report_action_resolves_numeric_change_id_in_system_script(hass, udot_api):

@@ -529,16 +529,14 @@ class Scope:
                 return False
         return True
 
-    def _route_distance(self, segments: tuple[_Segment, ...]) -> float:
+    def _route_distance(self, route: _Index, segments: tuple[_Segment, ...]) -> float:
         """Find the closest buffered route segment, ignoring the route's first vertex."""
-        if self._route is None:
-            return inf
         padding = self.buffer_km
         distance = inf
         for segment in segments:
             left, bottom, right, top = segment.box
             bounds = (left - padding, bottom - padding, right + padding, top + padding)
-            distance = min(distance, self._route.nearest_squared(segment, bounds))
+            distance = min(distance, route.nearest_squared(segment, bounds))
             if not distance:
                 break
         return distance
@@ -576,7 +574,7 @@ class Scope:
             else:
                 segments = _segments(lines, self._map)
                 distance = (
-                    self._route_distance(segments)
+                    self._route_distance(self._route, segments)
                     if self._route is not None
                     else min(part.distance_squared(self._reference) for part in segments)
                 )

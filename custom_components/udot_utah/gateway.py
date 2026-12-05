@@ -441,9 +441,7 @@ class TrafficGateway:
                 raise
             except (aiohttp.ClientError, TimeoutError, OSError, _Retryable) as err:
                 _LOGGER.debug("UDOT %s request attempt %d failed (%s)", name, attempt + 1, type(err).__name__)
-                if attempt + 1 == MAX_ATTEMPTS:
-                    raise FeedError("UDOT could not complete the metadata request") from None
-        raise FeedError("UDOT could not complete the metadata request")
+        raise FeedError("UDOT could not complete the metadata request") from None
 
     async def _async_request(self, name: str) -> bytearray:
         """Read bounded identity-encoded JSON from the fixed HTTPS origin."""

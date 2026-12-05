@@ -4,6 +4,11 @@
 
 [Overview](README.md) · [Installation](docs/installation.md) · [All releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
 
+## 1.3.1
+
+- Require 100% statement coverage for the integration in GitHub Actions. The development guide includes the same check for local runs.
+- Expand regression tests for feed retries, camera redirects, saved scope validation, entity availability, and action responses during outages and unloads.
+
 ## 1.3.0
 
 - Choose **Follow Home Assistant**, **US customary**, or **Metric** during setup or in an existing scope’s options. New scopes follow the home’s unit setting. Existing scopes retain their units and geographic coverage.

@@ -2,7 +2,7 @@
 
 [project]
 name = "homeassistant-udot-utah"
-version = "1.3.0"
+version = "1.3.1"
 description = "Utah road and weather reporting for Home Assistant"
 requires-python = ">=3.14.2"
 license = "MIT"
@@ -40,6 +40,13 @@ files = [
   "custom_components/udot_utah/scope.py",
   "custom_components/udot_utah/units.py",
 ]
+
+[tool.coverage.run]
+source = ["custom_components.udot_utah"]
+
+[tool.coverage.report]
+fail_under = 100
+precision = 2
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -239,7 +239,7 @@ class _ImageTransport:
 
     async def _async_download(self, address: URL) -> _Image | None:
         """Revalidate capped redirects and read a bounded raster body."""
-        for hop in range(MAX_REDIRECTS + 1):
+        for _ in range(MAX_REDIRECTS + 1):
             async with self._session.get(
                 address,
                 headers={"Accept": _IMAGE_ACCEPT, "Accept-Encoding": "identity"},
@@ -249,7 +249,7 @@ class _ImageTransport:
             ) as response:
                 if response.status in _REDIRECTS:
                     redirected = _snapshot_address(response.headers.get("Location"), address)
-                    if redirected is None or hop == MAX_REDIRECTS:
+                    if redirected is None:
                         return None
                     address = redirected
                     continue

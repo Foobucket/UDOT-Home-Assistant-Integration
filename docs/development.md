@@ -50,14 +50,20 @@ python3.14 -m venv .venv
 .venv/bin/python -m pip install --group test
 .venv/bin/python -m ruff check .
 .venv/bin/python -m mypy
-.venv/bin/python -m pytest --cov=custom_components.udot_utah --cov-report=term-missing --cov-fail-under=90
+.venv/bin/python -m pytest --cov --cov-report=term-missing
 ```
 
 | Check | Coverage |
 | --- | --- |
 | Ruff | Lint the integration and tests. |
 | mypy | Strict checking of feed definitions, transport, record normalization, report conversions and windows, scope selection, and unit preferences. |
-| pytest | Home Assistant 2026.12.0 with synthetic UDOT responses, including config flows, registries, service permissions, entity platforms, and failure behavior. The suite requires 90% coverage. |
+| pytest | Home Assistant 2026.12.0 with synthetic UDOT responses, including config flows, registries, service permissions, entity platforms, and failure behavior. Every measured Python statement in `custom_components/udot_utah` must run during the full suite. |
+
+The **Tests** workflow runs the same pytest command. In its coverage table, **Miss**
+counts unexecuted statements and **Missing** lists their line numbers. A single
+missed statement fails the build. While developing a fix, run a focused test
+such as `python -m pytest tests/test_actions.py`, then rerun the full suite with
+coverage. The package and threshold are configured in [pyproject.toml](../pyproject.toml).
 
 The automated suite uses synthetic data and runs without a developer key. For a
 live check, enter your key through Home Assistant and follow the first-results

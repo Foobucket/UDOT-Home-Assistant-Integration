@@ -18,7 +18,8 @@ changes and their assets in the same tag. [Marketplace repository details](https
    `pyproject.toml`, and the changelog. The release tag uses a `v` prefix, as in
    the first stable tag, `v1.0.0`. Check the minimum Home Assistant version in
    `hacs.json`. [Manifest](../custom_components/udot_utah/manifest.json) · [Project metadata](../pyproject.toml) · [Changelog](../CHANGELOG.md) · [Marketplace metadata](../hacs.json)
-2. Run the development checks and record the commit and test environment. In a
+2. Run the development checks and verify the coverage report shows zero missed
+   statements for the integration. Record the commit and test environment. In a
    disposable Home Assistant configuration, install the candidate, add a scope,
    change its options, and exercise any affected entities, actions, camera stills,
    or availability behavior. [Development checks](development.md#tests-and-release-checks)

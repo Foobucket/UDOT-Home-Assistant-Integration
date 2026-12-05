@@ -571,3 +571,181 @@ def test_statewide_rank_and_direction_respect_provider_semantics():
         {"mode": "statewide", "roads": "I-15 NB, Legacy Pkwy, State Street", "direction": "northbound"}
     )
     assert {record.identifier for record in filters.select((near, far, camera, scenic))} == {"2", "1", "21"}
+
+
+class _HeldResponse(_Response):
+    """Hold a request on the wire so other callers can finish first."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def __aenter__(self):
+        self.started.set()
+        await self.release.wait()
+        return self
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        (b'[{"Id":1,"Speed":NaN}]', "UDOT returned invalid JSON metadata"),
+        (b'{"message":"Too many requests"}', gateway_module.RATE_PAUSED),
+    ],
+)
+async def test_validation_surfaces_a_typed_feed_failure(body, error):
+    """An unsuccessful credential probe reports a feed failure without trusting the key."""
+    session = _Session(_Response(body=body))
+    client = gateway_module.TrafficGateway(session, "synthetic-key")
+    with pytest.raises(gateway_module.FeedError, match=error) as caught:
+        await client.async_validate()
+    assert not isinstance(caught.value, gateway_module.AuthError)
+    assert not client.diagnostics(("alerts",))["is_key_rejected"]
+    assert not client.get_fresh_sources(("alerts",))
+
+
+async def test_gateway_validates_inputs_before_http():
+    """Invalid inputs never consume the shared provider quota."""
+    session = _Session()
+    with pytest.raises(gateway_module.AuthError, match="Enter a UDOT developer API key"):
+        gateway_module.TrafficGateway(session, "  ")
+    gateway = gateway_module.TrafficGateway(session, "synthetic-key")
+    with pytest.raises(ValueError, match="Unknown UDOT feed"):
+        await gateway.async_refresh(("alerts", "unknown"))
+    assert not session.calls
+
+
+@pytest.mark.parametrize("declared", [True, False], ids=["content-length", "streaming"])
+async def test_oversized_success_response_preserves_last_available_data(monkeypatch, declared):
+    """Apply the same metadata byte ceiling with and without Content-Length."""
+    monkeypatch.setattr(gateway_module, "MAX_RESPONSE_BYTES", 12)
+    monkeypatch.setattr(gateway_module, "RESPONSE_CHUNK_BYTES", 4)
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
+    monkeypatch.setattr(gateway_module, "MIN_FORCED_AGE_SECONDS", 0)
+    large = _Response(body=b'[{"Id":2,"extra":true}]')
+    if not declared:
+        large.content_length = None
+    session = _Session(_Response(body=b'[{"Id":1}]'), large)
+    client = gateway_module.TrafficGateway(session, "synthetic-key")
+    good = (await client.async_refresh(("events",)))["events"]
+    failed = (await client.async_refresh(("events",), force=True))["events"]
+    assert good.is_available and not failed.is_available
+    assert failed.records is good.records and failed.last_success == good.last_success
+    assert failed.error == "UDOT metadata exceeded the response size limit"
+
+
+async def test_throttled_manual_refresh_keeps_a_fresh_feed_healthy(monkeypatch):
+    """A blocked request counts as no new failure for another feed with a current cache."""
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
+    monkeypatch.setattr(gateway_module, "MIN_FORCED_AGE_SECONDS", 0)
+    session = _Session(_Response(payload=[{"Id": 1}]), _Response(status=429, headers={"Retry-After": "NaN"}))
+    client = gateway_module.TrafficGateway(session, "synthetic-key")
+    before = (await client.async_refresh(("alerts",)))["alerts"]
+    throttled = (await client.async_refresh(("events",)))["events"]
+    after = (await client.async_refresh(("alerts",), force=True))["alerts"]
+    assert throttled.error == gateway_module.RATE_PAUSED
+    assert after is before and after.is_available
+    diagnostics = client.diagnostics(("alerts",))
+    assert 0 < diagnostics["provider_pause_remaining_s"] <= gateway_module.DEFAULT_PAUSE_SECONDS
+    assert diagnostics["sources"]["alerts"]["attempts_failed"] == 0
+    assert len(session.calls) == 2
+
+
+async def test_rejected_key_invalidates_pending_and_queued_feed_results(monkeypatch):
+    """A late HTTP success and a waiting duplicate may not revive a rejected key."""
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
+    pending = _HeldResponse(payload=[{"Id": 1}])
+    session = _Session(pending, _Response(status=403))
+    client = gateway_module.TrafficGateway(session, "synthetic-key")
+    async with asyncio.timeout(5):
+        inflight = asyncio.create_task(client.async_refresh(("alerts",)))
+        await pending.started.wait()
+        queued = asyncio.create_task(client.async_refresh(("alerts",)))
+        with pytest.raises(gateway_module.AuthError):
+            await client.async_refresh(("events",))
+        pending.release.set()
+        for task in (inflight, queued):
+            with pytest.raises(gateway_module.AuthError):
+                await task
+    with pytest.raises(gateway_module.AuthError):
+        client.get_fresh_sources(("alerts",))
+    [snapshot] = client.get_snapshots(("alerts",)).values()
+    assert snapshot.records == () and not snapshot.is_available
+    assert len(session.calls) == 2
+
+
+async def test_cancelled_validation_unblocks_a_waiting_regular_reservation():
+    """Releasing the final key-check reservation must wake background polls."""
+    loop = asyncio.get_running_loop()
+    budget = gateway_module.RequestBudget()
+    budget.next_start = loop.time() + 60
+    validation = asyncio.create_task(budget.async_reserve(is_key_check=True))
+    background = asyncio.create_task(budget.async_reserve(is_key_check=False))
+    await asyncio.sleep(0)
+    assert not validation.done() and not background.done()
+    budget.next_start = loop.time()
+    validation.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await validation
+    await asyncio.wait_for(background, 5)
+
+
+async def test_rejection_prevents_a_reserved_request_from_starting(monkeypatch):
+    """Recheck credentials after a paced wait, before sending another HTTP request."""
+
+    class WaitingBudget(gateway_module.RequestBudget):
+        """Expose the point at which a second worker is waiting for its quota slot."""
+
+        async def async_reserve(self, *, is_key_check):
+            if pending.started.is_set():
+                waiting.set()
+                await resume.wait()
+            await super().async_reserve(is_key_check=is_key_check)
+
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
+    pending = _HeldResponse(status=401)
+    session = _Session(pending)
+    waiting, resume = asyncio.Event(), asyncio.Event()
+    client = gateway_module.TrafficGateway(session, "synthetic-key", WaitingBudget())
+    async with asyncio.timeout(5):
+        rejected = asyncio.create_task(client.async_refresh(("alerts",)))
+        await pending.started.wait()
+        queued = asyncio.create_task(client.async_refresh(("events",)))
+        await waiting.wait()
+        pending.release.set()
+        with pytest.raises(gateway_module.AuthError):
+            await rejected
+        resume.set()
+        with pytest.raises(gateway_module.AuthError):
+            await queued
+    assert len(session.calls) == 1
+
+
+async def test_concurrent_throttle_stops_a_pending_retry(monkeypatch):
+    """A real failed HTTP attempt still counts if another feed then pauses all retries."""
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
+    pending = _HeldResponse(status=503)
+    session = _Session(pending, _Response(status=429))
+    client = gateway_module.TrafficGateway(session, "synthetic-key")
+    async with asyncio.timeout(5):
+        first = asyncio.create_task(client.async_refresh(("alerts",)))
+        await pending.started.wait()
+        assert (await client.async_refresh(("events",)))["events"].error == gateway_module.RATE_PAUSED
+        pending.release.set()
+        assert (await first)["alerts"].error == gateway_module.RATE_PAUSED
+    health = client.diagnostics(("alerts",))
+    assert health["sources"]["alerts"]["attempts_failed"] == 1
+    assert health["provider_pause_remaining_s"] > 0
+    assert len(session.calls) == 2
+
+
+async def test_repeated_transport_failure_stops_after_the_retry_budget(monkeypatch):
+    """Leave a failed snapshot and one feed backoff after exhausting paced attempts."""
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
+    session = _Session(*(_Response(status=503) for _ in range(gateway_module.MAX_ATTEMPTS)))
+    client = gateway_module.TrafficGateway(session, "synthetic-key")
+    snapshot = (await client.async_refresh(("events",)))["events"]
+    assert not snapshot.is_available and snapshot.error == "UDOT could not complete the metadata request"
+    assert client.diagnostics(("events",))["sources"]["events"]["attempts_failed"] == 1
+    assert len(session.calls) == gateway_module.MAX_ATTEMPTS

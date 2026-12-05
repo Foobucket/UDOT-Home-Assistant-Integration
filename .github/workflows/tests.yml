@@ -29,5 +29,5 @@ jobs:
         run: python -m ruff check .
       - name: Type-check the transport and data model
         run: python -m mypy
-      - name: Test Home Assistant behavior and coverage
-        run: python -m pytest --cov=custom_components.udot_utah --cov-report=term-missing --cov-fail-under=90
+      - name: Test Home Assistant behavior and enforce full statement coverage
+        run: python -m pytest --cov --cov-report=term-missing
