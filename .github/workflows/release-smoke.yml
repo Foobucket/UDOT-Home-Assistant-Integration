@@ -145,7 +145,14 @@ jobs:
                   assert await setup.async_setup_component(hass, domain, {})
                   result = await hass.config_entries.flow.async_init(domain, context={"source": SOURCE_USER})
                   assert result["type"] is FlowResultType.FORM and result["step_id"] == "user"
-                  assert result["data_schema"] is not None and not hass.config_entries.async_entries(domain)
+                  schema = result["data_schema"]
+                  assert schema is not None and not hass.config_entries.async_entries(domain)
+                  if AwesomeVersion(expected_version) >= AwesomeVersion("1.3.0"):
+                      # Validate the installed form locally, before any UDOT key check.
+                      form = {"api_key": "example", "title": "Local roads", "mode": "radius"}
+                      assert schema(form)["unit_system"] == "home_assistant"
+                      for choice in ("home_assistant", "imperial", "metric"):
+                          assert schema({**form, "unit_system": choice})["unit_system"] == choice
                   print(f"Home Assistant {__version__} opened the setup form from source version {expected_version}.")
               finally:
                   await hass.async_stop()

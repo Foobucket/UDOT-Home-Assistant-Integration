@@ -74,57 +74,58 @@ def _bounded(value: object, name: str, minimum: float, maximum: float) -> float:
 
 @dataclass(frozen=True, slots=True)
 class ScopeDistance:
-    """Describe a miles setting and the bounds used by older kilometer entries."""
+    """Handle one coverage distance in either unit without rounding the spatial filter."""
 
     name: str
     default_mi: float
+    default_km: float
     maximum_mi: float
-    legacy_default_km: float
-    legacy_maximum_km: float
 
-    @property
-    def miles_key(self) -> str:
-        """Give the editable and public settings key."""
-        return f"{self.name}_mi"
+    def key(self, metric: bool) -> str:
+        """Use a unit-bearing key so saved numbers always carry their meaning."""
+        return f"{self.name}_{'km' if metric else 'mi'}"
 
-    @property
-    def legacy_key(self) -> str:
-        """Give the key used before scope settings were shown in miles."""
-        return f"{self.name}_km"
+    def bounds(self, metric: bool) -> tuple[float, float]:
+        """Offer the same physical range in both systems."""
+        factor = KILOMETERS_PER_MILE if metric else 1.0
+        return MIN_SCOPE_DISTANCE_MI * factor, self.maximum_mi * factor
+
+    def _stored(self, settings: Mapping[str, Any]) -> tuple[bool, float]:
+        """Read the stored unit, including the original kilometer default when omitted."""
+        metric = self.key(False) not in settings
+        value = settings.get(self.key(metric), self.default_km)
+        return metric, _bounded(value, self.name, *self.bounds(metric))
 
     def kilometers(self, settings: Mapping[str, Any]) -> float:
-        """Use the original kilometer value directly for exact existing coverage."""
-        if self.miles_key in settings:
-            return self.miles(settings) * KILOMETERS_PER_MILE
-        return _bounded(
-            settings.get(self.legacy_key, self.legacy_default_km), self.name, 0.1, self.legacy_maximum_km
-        )
+        """Return the precise distance used by the geographic filter."""
+        metric, value = self._stored(settings)
+        return value if metric else value * KILOMETERS_PER_MILE
 
-    def miles(self, settings: Mapping[str, Any]) -> float:
-        """Validate new values or show a legacy distance to six decimal places."""
-        if self.miles_key in settings:
-            return _bounded(settings[self.miles_key], self.name, MIN_SCOPE_DISTANCE_MI, self.maximum_mi)
-        return round(self.kilometers(settings) / KILOMETERS_PER_MILE, 6)
+    def display(self, settings: Mapping[str, Any], metric: bool) -> float:
+        """Convert for display only, keeping rounded values inside the selector's range."""
+        stored_metric, value = self._stored(settings)
+        if stored_metric == metric:
+            return value
+        converted = value * KILOMETERS_PER_MILE if metric else value / KILOMETERS_PER_MILE
+        low, high = self.bounds(metric)
+        return max(low, min(high, round(converted, 6)))
 
-    def unchanged_legacy_kilometers(self, settings: Mapping[str, Any], miles: float) -> float | None:
-        """Recover the precise old boundary if the displayed miles were left unchanged."""
-        if self.miles_key in settings:
-            return None
-        try:
-            if self.miles(settings) == miles:
-                return self.kilometers(settings)
-        except ValueError:
-            pass  # Let a valid new value repair an invalid stored value.
-        return None
+    def setting(self, amount: object, metric: bool, previous: Mapping[str, Any] | None) -> tuple[str, float]:
+        """Store edits in the submitted unit and keep the precise boundary on a unit-only change."""
+        value = _bounded(amount, self.name, *self.bounds(metric))
+        if previous is not None:
+            try:
+                if value == self.display(previous, metric):
+                    stored_metric, original = self._stored(previous)
+                    return self.key(stored_metric), original
+            except ValueError:
+                pass  # A user can replace an invalid stored distance with a valid one.
+        return self.key(metric), value
 
 
 SCOPE_DISTANCES = {
-    "radius": ScopeDistance(
-        "radius", default_mi=30, maximum_mi=625, legacy_default_km=50, legacy_maximum_km=1000
-    ),
-    "corridor": ScopeDistance(
-        "buffer", default_mi=1, maximum_mi=65, legacy_default_km=2, legacy_maximum_km=100
-    ),
+    "radius": ScopeDistance("radius", default_mi=30, default_km=50, maximum_mi=625),
+    "corridor": ScopeDistance("buffer", default_mi=1, default_km=2, maximum_mi=65),
 }
 
 

@@ -28,7 +28,9 @@ For a healthy feed, `matching_records: 0` means no reports match. An unavailable
 
 Individual Events and Alerts have `phase` and `published_windows`. Each window contains `title`, `start` and `end`. The phase can be `within_published_window`, `scheduled`, `past_published_window`, or `unknown`. Use the phase to read the reported timing and the flag or lane details to read the reported impact.
 
-On report details, `measurement_units` maps names in `attributes` to `°F`, `mph`, `%`, `mi`, or `ft`. For example, a Mountain passes report can pair `attributes.max_elevation: 8200` with `measurement_units.max_elevation: ft`. A road weather station can pair `attributes.air_temperature: 32` with `measurement_units.air_temperature: °F`. The map appears when at least one measurement has a known unit. Readings whose units are unspecified stay as reported.
+When a report contains a known measurement, `measurement_units` names the unit for its field in `attributes`. A US customary scope can return `attributes.air_temperature: 32` with `measurement_units.air_temperature: °F`. A metric scope returns the same observation as `0` and `°C`. A sensor’s individual display preference applies only to that sensor. In an automation, read the value and its unit together, especially if the scope follows Home Assistant.
+
+Temperatures, wind speeds, visibility, elevation, and vehicle restrictions follow the scope’s unit choice. In an Events report, a 12-foot width limit appears under `attributes.restrictions.width`, with `"restrictions.width": "ft"` in `measurement_units`. A metric scope reports that width in meters. Weight limits use `short ton` in US customary scopes and `t` (metric tonnes) in metric scopes. Humidity stays in percent. UDOT advisories and readings without a known unit stay as reported. [Choose scope units](user-guide.md#choose-your-units) · [UDOT event fields](https://www.udottraffic.utah.gov/help/endpoint/event)
 
 ## Export road report geometry
 

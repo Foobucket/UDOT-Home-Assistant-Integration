@@ -19,6 +19,7 @@ from .records import TrafficRecord
 from .reports import get_public_value, get_source_flag
 from .runtime import GatewayLease
 from .scope import Scope
+from .units import uses_metric
 
 _LOGGER = logging.getLogger(__name__)
 REPORT_CHANGED = f"{DOMAIN}_report_changed"
@@ -87,6 +88,11 @@ def _has_changed(old: TrafficRecord, new: TrafficRecord) -> bool:
 
 class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
     """Poll on HA's clock while the gateway decides which statewide feeds are due."""
+
+    @property
+    def uses_metric(self) -> bool:
+        """Resolve public units for this scope without changing the shared feed cache."""
+        return self.config_entry is not None and uses_metric(self.hass, self.config_entry.options)
 
     def __init__(
         self,

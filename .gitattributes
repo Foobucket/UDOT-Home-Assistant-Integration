@@ -1,3 +1,4 @@
 # Copyright 2026 - Foobucket
 * text=auto eol=lf
+*.jpg binary
 *.png binary

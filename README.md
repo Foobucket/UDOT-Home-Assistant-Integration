@@ -4,7 +4,9 @@
 
 Bring ten Utah Department of Transportation feeds into Home Assistant. Follow closures on I-15, snowplow positions in the canyons, and camera views along your own route.
 
-![Utah road map showing major Interstate corridors and reference cities](docs/assets/utah-road-atlas.svg)
+![A red car follows State Route 12 around a bend on the Hogback near Boulder, Utah](docs/assets/sr-12-hogsback.jpg)
+
+*State Route 12 on the Hogback near Boulder. Photograph by A. E. Crane, public domain.* [Federal Highway Administration](https://fhwaapps.fhwa.dot.gov/bywaysp/Photos?bywayId=2020#:~:text=The%20hogsback%20of%20Scenic%20Byway%2012)
 
 **Home Assistant 2026.12.0 or newer** · **Personal UDOT Traffic developer key**
 
@@ -30,7 +32,7 @@ Bring ten Utah Department of Transportation feeds into Home Assistant. Follow cl
 | **A canyon drive** | A route corridor with current and forecast road conditions, mountain-pass reports, and the latest reported plow positions. |
 | **A trip across Utah** | A statewide view of public alerts, overhead signs, and rest areas. Choose a location to put nearby individual records first. |
 
-Each monitored area is a **scope**. Give home, work, and a weekend route their own feeds and filters, and enter distances in miles. New scopes start with four feeds and show up to five individual records per feed. Counts and calendars include every matching record. [Choose a radius, corridor, or statewide scope](docs/user-guide.md#choose-what-to-monitor)
+Each monitored area is a **scope**. Give home, work, and a weekend route their own feeds and filters. A new scope follows your Home Assistant unit system. Choose **US customary** in setup to keep distances in miles, temperatures in °F, and wind speeds in mph. You can also choose **Metric**. New scopes start with four feeds and show up to five individual records per feed. Counts and calendars include every matching record. [Choose a radius, corridor, or statewide scope](docs/user-guide.md#choose-what-to-monitor) · [Change a scope’s units](docs/user-guide.md#choose-your-units)
 
 When **Feed available** is on, a count of **zero** means UDOT returned a complete feed with no reports matching your scope. When the feed is unavailable, treat the closure status and count as unknown. [Read the states](docs/user-guide.md#read-the-states)
 
@@ -55,5 +57,3 @@ If a feed disappears or a camera stops updating, start with the source device’
 UDOT Utah is a community integration. The Utah Department of Transportation supplies the traveler information. [UDOT Traffic map](https://www.udottraffic.utah.gov/map)
 
 [Changelog](CHANGELOG.md) · [Security and privacy](SECURITY.md) · [Development](docs/development.md) · [Release guide](docs/releasing.md) · [MIT license](LICENSE)
-
-Statewide map data from the [U.S. Census Bureau, 2024 TIGER/Line roads](https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html) and [Natural Earth lakes](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-lakes/).

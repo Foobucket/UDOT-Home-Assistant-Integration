@@ -6,16 +6,14 @@
 
 A scope is a place or route you follow in Home Assistant. Use one scope for roads near home, another for your commute, and a statewide scope if you want an overview of Utah.
 
-[Choose a scope](#choose-what-to-monitor) · [Read conditions](#read-the-states) · [Build a dashboard or automation](#build-a-dashboard-or-automation) · [Troubleshooting](#troubleshooting)
+[Choose a scope](#choose-what-to-monitor) · [Units](#choose-your-units) · [Read conditions](#read-the-states) · [Build a dashboard or automation](#build-a-dashboard-or-automation) · [Troubleshooting](#troubleshooting)
 
 ## Choose what to monitor
 
-![A radius around a place, a buffered road corridor, and statewide coverage](assets/scope-atlas.svg)
-
 | Geographic coverage | What to set |
 | --- | --- |
-| **Radius around a location** | Place the **Location** pin near home, work, or a destination. Set **Radius (mi)**. The default is 30 miles. |
-| **Route corridor** | Paste a line along your commute or canyon road into **Corridor GeoJSON**. Set **Corridor buffer (mi)** to the distance on either side. The default is 1 mile. |
+| **Radius around a location** | Place the **Location** pin near home, work, or a destination. Enter the radius in the units shown. A new US customary scope starts at 30 miles. |
+| **Route corridor** | Paste a line along your commute or canyon road into **Corridor GeoJSON**. Enter the buffer on each side of the line. A new US customary corridor starts at 1 mile on each side. |
 | **Statewide** | Keep all of Utah in scope. Set **Location** to rank reports by distance. It defaults to your Home Assistant home location. |
 
 For a first scope, name it `Local roads` and place a 6-mile radius around a familiar stretch of I‑15. New scopes start with **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras**. Change **Enabled feeds** or add filters in scope options after reviewing the results.
@@ -35,9 +33,23 @@ Paste a GeoJSON `LineString`, `MultiLineString`, or a `Feature` or `FeatureColle
 }
 ```
 
+![Salt Lake Valley roads within a 6-mile radius of I-15 at 3300 South and within a 1-mile buffer along the sample route](assets/scope-atlas.svg)
+
+Road centerlines from the U.S. Census Bureau. [2024 TIGER/Line roads](https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html)
+
 To follow a second route, go to **Settings → Devices & services → Add integration** and add **UDOT Utah** again. To edit a scope, open its entry’s options, choose the coverage type, and select **Next**. Each scope uses its own filters and publishes its own states. Scopes that use the same key share downloads on the same Home Assistant instance.
 
-Saved scopes keep their coverage when you upgrade to 1.2.0, including when you open and save their options without editing the distance. Radius settings accept 0.05–625 miles. Corridor buffers accept 0.05–65 miles on each side.
+## Choose your units
+
+In **Settings → Devices & services → UDOT Utah**, open the scope’s options. Pick a **Unit system**, continue to the coverage form, and save.
+
+| Choice | What the scope uses |
+| --- | --- |
+| **Follow Home Assistant** | The unit system under **Settings → System → General**. New scopes start here. If you change the home setting later, the scope follows it. US customary is the fallback when the setting is unavailable. |
+| **US customary** | Miles for distances and visibility, feet for elevation and clearance, °F for temperature, and mph for wind and speed limits. |
+| **Metric** | Kilometers for distances and visibility, meters for elevation and clearance, °C for temperature, and km/h for wind and speed limits. |
+
+US customary radii accept 0.05 to 625 miles. Corridor buffers accept 0.05 to 65 miles on each side. An existing 6-mile radius still covers the same roads after a unit change. The options form shows the converted distance. To change which roads are included, edit the distance itself. Newly created metric scopes start at a 50 km radius or a 2 km corridor buffer. Scopes created before 1.3 keep US customary units until you choose another setting. [Home Assistant home settings](https://www.home-assistant.io/docs/configuration/basic/)
 
 ## Read the states
 
@@ -54,7 +66,7 @@ Start with **Feed available** and **Last successful fetch** on the device for yo
 
 **Last successful fetch** is when Home Assistant last received a complete feed. Use a report’s own observation or update timestamp to tell when UDOT recorded it. Weather readings come from individual stations. Forecasts describe expected conditions and may include a reason. A plow marker shows its latest reported position. Rest-area stall counts describe capacity.
 
-Map markers report distance in miles from your Home Assistant home. Road weather sensors default to **°F** for temperature and **mph** for wind speed and gusts. A unit you choose for an individual sensor in Home Assistant still applies. Relative humidity uses percent. When UDOT identifies the units for mountain-pass elevation or visibility, those readings use feet or miles, respectively. [Units in action responses](actions.md#get-a-traffic-briefing)
+Map markers measure distance from your Home Assistant home. Station sensors and report details use the scope’s units. For example, a station reporting **32 °F** appears as **0 °C** in a metric scope. If you set a unit directly on an individual sensor, Home Assistant keeps that choice for the sensor. Relative humidity stays in percent. UDOT reports mountain-pass elevation in feet and visibility in miles. A metric scope converts these to meters and kilometers. The integration also recognizes UDOT’s units for dew point and subsurface temperature. If a field has no documented unit, the integration preserves its value. Written advisories and posted mile markers keep their original wording. [Units in action responses](actions.md#get-a-traffic-briefing)
 
 > [!NOTE]
 > A partially readable feed can leave a previously selected text report visible with `data_status: incomplete`. Current counts, closure flags, calendars, and report-change notifications require a complete feed. A transport outage makes current reports unavailable. Compare trip-critical reports with the provider’s current information. [UDOT Traffic map](https://www.udottraffic.utah.gov/map)

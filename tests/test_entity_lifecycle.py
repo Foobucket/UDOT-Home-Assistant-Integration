@@ -8,6 +8,7 @@ from asyncio import Event, wait_for
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from homeassistant.components.config.core import async_update_config
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity, async_should_expose
 from homeassistant.const import (
     EVENT_CORE_CONFIG_UPDATE,
@@ -159,6 +160,97 @@ async def test_station_unit_upgrade_preserves_user_preference_and_entity_identit
     }
 
 
+async def test_units_follow_home_assistant_without_changing_a_shared_scope(hass, udot_api) -> None:
+    """Change the same cached observations and actions for one scope without another download."""
+    reports, requests, _ = udot_api
+    reports["weatherstations"][0].update(AirTemperature="68 °F", WindSpeedAvg="10 mph", DewpointTemp="41")
+    following = await _add_scope(
+        hass, "Weather at home", ["weatherstations"], record_limit=1, unit_system="home_assistant"
+    )
+    fixed = await _add_scope(
+        hass, "Weather in metric", ["weatherstations"], record_limit=1, unit_system="metric"
+    )
+    ids = {
+        entry.entry_id: {
+            field: _entity(hass, entry, "sensor", f"weatherstations:505:{field}").entity_id
+            for field in ("air_temperature", "wind_speed_avg", "report", "dewpoint_temp")
+        }
+        for entry in (following, fixed)
+    }
+    registry = er.async_get(hass)
+    registry.async_update_entity(ids[following.entry_id]["dewpoint_temp"], disabled_by=None)
+    assert await hass.config_entries.async_reload(following.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    custom = ids[fixed.entry_id]["air_temperature"]
+    registry.async_update_entity_options(
+        custom, "sensor", {"unit_of_measurement": UnitOfTemperature.FAHRENHEIT}
+    )
+    await hass.async_block_till_done()
+    request_count = len(requests)
+
+    async def check(entry, *, metric):
+        """Verify both native registry conversion and per-scope report serialization."""
+        entity_ids = ids[entry.entry_id]
+        temp_unit, wind_unit = ("°C", "km/h") if metric else ("°F", "mph")
+        temp, wind = (20, 16.09344) if metric else (68, 10)
+        state = hass.states.get(entity_ids["air_temperature"])
+        assert state.attributes["unit_of_measurement"] == ("°F" if entry is fixed else temp_unit)
+        assert float(state.state) == pytest.approx(68 if entry is fixed else temp)
+        speed = hass.states.get(entity_ids["wind_speed_avg"])
+        assert speed.attributes["unit_of_measurement"] == wind_unit
+        assert float(speed.state) == pytest.approx(wind, abs=0.1)
+        entity_details = hass.states.get(entity_ids["report"]).attributes
+        assert entity_details["report"]["air_temperature"] == pytest.approx(temp)
+        assert entity_details["report"]["wind_speed_avg"] == pytest.approx(wind)
+        assert entity_details["measurement_units"]["air_temperature"] == temp_unit
+        for service in ("get_report", "get_briefing"):
+            data = {"config_entry_id": entry.entry_id}
+            if service == "get_report":
+                data.update(source="weatherstations", record_id=505)
+            response = await hass.services.async_call(
+                DOMAIN, service, data, blocking=True, return_response=True
+            )
+            detail = (
+                response["record"]
+                if service == "get_report"
+                else response["sources"]["weatherstations"]["records"][0]
+            )
+            assert detail["attributes"]["air_temperature"] == pytest.approx(temp)
+            assert detail["attributes"]["wind_speed_avg"] == pytest.approx(wind)
+            assert detail["measurement_units"] == entity_details["measurement_units"]
+
+    await check(following, metric=True)
+    assert hass.states.get(ids[following.entry_id]["dewpoint_temp"]).state == "5 °C"
+    assert hass.states.get(custom).state != STATE_UNAVAILABLE
+    # Use the same update path as Settings > System, including the optional
+    # refresh of Home Assistant's saved unit suggestions for registered sensors.
+    await async_update_config(hass, {"unit_system": "us_customary", "update_units": True})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await check(following, metric=False)
+    await check(fixed, metric=True)
+    assert hass.states.get(ids[following.entry_id]["dewpoint_temp"]).state == "41 °F"
+    assert len(requests) == request_count
+
+
+async def test_event_only_scope_rewrites_posted_limits_on_system_change(hass, udot_api) -> None:
+    """Refresh cached event attributes when system units change in a scope without station sensors."""
+    rows, requests, _ = udot_api
+    rows["events"][0]["Restrictions"] = {"Width": 10.0}
+    entry = await _add_scope(hass, "Bridge work", ["events"], record_limit=2, unit_system="home_assistant")
+    report = _entity(hass, entry, "sensor", "events:101:report")
+    before = hass.states.get(report.entity_id)
+    count = len(requests)
+    assert before.attributes["report"]["restrictions"]["width"] == pytest.approx(3.048)
+    assert before.attributes["measurement_units"] == {"restrictions.width": "m"}
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    after = hass.states.get(report.entity_id)
+    assert after.attributes["report"]["restrictions"]["width"] == pytest.approx(10)
+    assert after.attributes["measurement_units"] == {"restrictions.width": "ft"}
+    assert after.state == before.state and len(requests) == count
+
+
 async def test_unchanged_reports_are_not_written_again(hass, udot_api) -> None:
     """A refreshed timestamp and other changed rows do not republish an unchanged report."""
     reports, _, _ = udot_api
@@ -283,19 +375,29 @@ async def test_phase_and_calendar_advance_without_feed_poll(hass, udot_api, monk
     assert len(requests) == request_count
 
 
-async def test_map_distance_uses_miles_and_follows_home_location(hass, udot_api) -> None:
-    """Keep miles across unit settings and recalculate when the home position moves."""
-    entry = await _add_scope(hass, "Map units", ["events"], record_limit=2)
+@pytest.mark.parametrize(
+    ("choice", "first_unit", "first_distance", "second_unit", "second_distance"),
+    [
+        ("imperial", "mi", 1.4, "mi", 1.4),
+        ("metric", "km", 2.2, "km", 2.2),
+        ("home_assistant", "km", 2.2, "mi", 1.4),
+    ],
+)
+async def test_map_distance_follows_scope_units_and_home_location(
+    hass, udot_api, choice, first_unit, first_distance, second_unit, second_distance
+) -> None:
+    """Update the marker when the HA unit system or home position changes."""
+    entry = await _add_scope(hass, "Map units", ["events"], record_limit=2, unit_system=choice)
     marker = _entity(hass, entry, "geo_location", "events:102:map")
     metric = hass.states.get(marker.entity_id)
-    assert metric.attributes["unit_of_measurement"] == "mi"
-    assert float(metric.state) == pytest.approx(1.4)
+    assert metric.attributes["unit_of_measurement"] == first_unit
+    assert float(metric.state) == pytest.approx(first_distance)
     hass.config.units = US_CUSTOMARY_SYSTEM
     hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE)
     await hass.async_block_till_done()
     customary = hass.states.get(marker.entity_id)
-    assert customary.attributes["unit_of_measurement"] == "mi"
-    assert customary.state == metric.state
+    assert customary.attributes["unit_of_measurement"] == second_unit
+    assert float(customary.state) == pytest.approx(second_distance)
     hass.config.latitude = 40.77
     hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE)
     await hass.async_block_till_done()

@@ -60,8 +60,9 @@ changes and their assets in the same tag. [Marketplace repository details](https
 The [release archive smoke test](../.github/workflows/release-smoke.yml) checks
 the archive layout and version, installs the integration using Home Assistant's
 Marketplace archive extractor, and opens the setup form in Home Assistant 2026.12.0.
-The job uses a disposable configuration and stops at the setup form before it
-needs a UDOT key.
+For version 1.3 and later, it also verifies the setup form accepts all three unit
+choices and defaults to **Follow Home Assistant**. The job runs in a disposable
+configuration and finishes before it needs a UDOT key.
 
 > [!IMPORTANT]
 > The smoke test uses the complete GitHub source ZIP, including documentation

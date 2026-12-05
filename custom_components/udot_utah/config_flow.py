@@ -14,8 +14,12 @@ from homeassistant.helpers import selector
 from .definitions import DOMAIN, FEEDS
 from .gateway import AuthError, FeedError
 from .runtime import acquire_gateway
-from .scope import MIN_SCOPE_DISTANCE_MI, SCOPE_DISTANCES, Scope, ScopeInputError
+from .scope import SCOPE_DISTANCES, Scope, ScopeInputError
+from .units import FOLLOW_HOME_ASSISTANT, UNIT_CHOICES, UNIT_SYSTEM, unit_preference, uses_metric
 
+_UNITS = selector.SelectSelector(
+    selector.SelectSelectorConfig(options=list(UNIT_CHOICES), translation_key=UNIT_SYSTEM)
+)
 _MODES = ("radius", "corridor", "statewide")
 _TITLE = "UDOT Utah"
 _DEFAULT_SOURCES = ("events", "alerts", "roadconditions", "cameras")
@@ -32,7 +36,7 @@ def _number(low: float, high: float, step: float | str = "any") -> selector.Numb
 
 
 def _scope_schema(
-    hass: HomeAssistant, mode: str, values: Mapping[str, Any], *, is_existing_mode: bool = False
+    hass: HomeAssistant, mode: str, values: Mapping[str, Any], metric: bool, *, is_existing_mode: bool = False
 ) -> probatio.Schema:
     """Show only settings used by the chosen coverage. Use HA's native map picker."""
     fields: dict[Any, Any] = {}
@@ -50,15 +54,14 @@ def _scope_schema(
             selector.TextSelectorConfig(multiline=True)
         )
     if (distance := SCOPE_DISTANCES.get(mode)) is not None:
-        miles = distance.default_mi
-        if is_existing_mode or distance.miles_key in values:
+        key = distance.key(metric)
+        default = distance.default_km if metric else distance.default_mi
+        if is_existing_mode or key in values:
             try:
-                miles = distance.miles(values)
+                default = distance.display(values, metric)
             except ValueError:
                 pass  # Provide an editable default if the stored distance was invalid.
-        fields[probatio.Required(distance.miles_key, default=miles)] = _number(
-            MIN_SCOPE_DISTANCE_MI, distance.maximum_mi
-        )
+        fields[probatio.Required(key, default=default)] = _number(*distance.bounds(metric))
     fields.update(
         {
             probatio.Required(
@@ -96,11 +99,16 @@ def _direction_option(value: object) -> str:
 
 
 def _settings(
-    mode: str, submitted: Mapping[str, Any], previous: Mapping[str, Any] | None = None
+    mode: str,
+    submitted: Mapping[str, Any],
+    units: str,
+    metric: bool,
+    previous: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """Build plain config-entry JSON. Do not persist coordinates from unused modes."""
     values = dict(submitted)
     values["mode"] = mode
+    values[UNIT_SYSTEM] = units
     if mode in {"radius", "statewide"}:
         center = values.pop("location", {})
         if not isinstance(center, Mapping):
@@ -116,19 +124,11 @@ def _settings(
     values["sources"] = list(dict.fromkeys(sources))
     try:
         if (distance := SCOPE_DISTANCES.get(mode)) is not None:
-            values.setdefault(distance.miles_key, distance.default_mi)
-            miles = distance.miles(values)
-            original_km = (
-                distance.unchanged_legacy_kilometers(previous, miles)
-                if previous is not None and previous.get("mode", "radius") == mode
-                else None
-            )
-            # Preserve the existing boundary if the user only edited other options.
-            if original_km is not None:
-                values[distance.legacy_key] = original_km
-                del values[distance.miles_key]
-            else:
-                values[distance.miles_key] = miles
+            # Interpret the unit shown when the scope form was opened, even if HA changed meanwhile.
+            amount = values.pop(distance.key(metric))
+            original = previous if previous is not None and previous.get("mode", "radius") == mode else None
+            key, value = distance.setting(amount, metric, original)
+            values[key] = value
         scope = Scope.create(values)
     except ScopeInputError as err:
         return values, err.translation_key
@@ -184,6 +184,8 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
         self._key = ""
         self._title = _TITLE
         self._mode = "radius"
+        self._units = FOLLOW_HOME_ASSISTANT
+        self._metric = False
         self._old_key: str | None = None
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -192,11 +194,13 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._title = user_input.get("title", "").strip() or _TITLE
             self._mode = user_input.get("mode", "radius")
+            self._units = user_input.get(UNIT_SYSTEM, FOLLOW_HOME_ASSISTANT)
             key = user_input["api_key"].strip()
-            if self._mode not in _MODES:
+            if self._mode not in _MODES or self._units not in UNIT_CHOICES:
                 error = "invalid_scope"
             elif not (error := await _check_key(self.hass, key)):
                 self._key = key
+                self._metric = uses_metric(self.hass, {UNIT_SYSTEM: self._units})
                 return await self.async_step_scope()
         return self.async_show_form(
             step_id="user",
@@ -206,6 +210,7 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
                     _KEY: _PASSWORD,
                     probatio.Required("title", default=self._title): selector.TextSelector(),
                     probatio.Required("mode", default=self._mode): _MODE,
+                    probatio.Required(UNIT_SYSTEM, default=self._units): _UNITS,
                 }
             ),
             errors={"base": error} if error else {},
@@ -215,14 +220,16 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
         """Validate and store the selected feeds and coverage."""
         error = None
         if user_input is not None:
-            options, error = await self.hass.async_add_executor_job(_settings, self._mode, user_input)
+            options, error = await self.hass.async_add_executor_job(
+                _settings, self._mode, user_input, self._units, self._metric
+            )
             if not error:
                 return self.async_create_entry(
                     title=self._title, data={"api_key": self._key}, options=options
                 )
         return self.async_show_form(
             step_id="scope",
-            data_schema=_scope_schema(self.hass, self._mode, user_input or {}),
+            data_schema=_scope_schema(self.hass, self._mode, user_input or {}, self._metric),
             errors={"base": error} if error else {},
         )
 
@@ -294,18 +301,24 @@ class ScopeOptionsFlow(OptionsFlowWithReload):
     """Change coverage without replacing devices, schedules or automation targets."""
 
     _mode = "radius"
+    _units = FOLLOW_HOME_ASSISTANT
+    _metric = False
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Choose which coverage-specific settings to show."""
         self._mode = self.config_entry.options.get("mode", "radius")
+        self._units = unit_preference(self.config_entry.options)
         if user_input and user_input.get("mode") in _MODES:
             self._mode = user_input["mode"]
+            self._units = user_input.get(UNIT_SYSTEM, self._units)
+            self._metric = uses_metric(self.hass, {UNIT_SYSTEM: self._units})
             return await self.async_step_scope()
         return self.async_show_form(
             step_id="init",
             data_schema=probatio.Schema(
                 {
                     probatio.Required("mode", default=self._mode): _MODE,
+                    probatio.Required(UNIT_SYSTEM, default=self._units): _UNITS,
                 }
             ),
         )
@@ -316,7 +329,7 @@ class ScopeOptionsFlow(OptionsFlowWithReload):
         error = None
         if user_input is not None:
             options, error = await self.hass.async_add_executor_job(
-                _settings, self._mode, user_input, previous
+                _settings, self._mode, user_input, self._units, self._metric, previous
             )
             if not error:
                 return self.async_create_entry(title="", data=options)
@@ -326,6 +339,7 @@ class ScopeOptionsFlow(OptionsFlowWithReload):
                 self.hass,
                 self._mode,
                 user_input or previous,
+                self._metric,
                 is_existing_mode=self._mode == previous.get("mode", "radius"),
             ),
             errors={"base": error} if error else {},

@@ -7,7 +7,8 @@
         "data": {
           "api_key": "UDOT Traffic Developer API Key",
           "title": "Scope name",
-          "mode": "Geographic coverage"
+          "mode": "Geographic coverage",
+          "unit_system": "Unit system"
         }
       },
       "scope": {
@@ -16,8 +17,10 @@
         "data": {
           "location": "Location",
           "radius_mi": "Radius (mi)",
+          "radius_km": "Radius (km)",
           "corridor": "Corridor GeoJSON",
           "buffer_mi": "Corridor buffer (mi)",
+          "buffer_km": "Corridor buffer (km)",
           "roads": "Road filter",
           "direction": "Direction filter",
           "is_unlocated_included": "Include records without location",
@@ -69,9 +72,10 @@
   "options": {
     "step": {
       "init": {
-        "title": "Choose geographic coverage",
+        "title": "Coverage and units",
         "data": {
-          "mode": "Geographic coverage"
+          "mode": "Geographic coverage",
+          "unit_system": "Unit system"
         }
       },
       "scope": {
@@ -80,8 +84,10 @@
         "data": {
           "location": "Location",
           "radius_mi": "Radius (mi)",
+          "radius_km": "Radius (km)",
           "corridor": "Corridor GeoJSON",
           "buffer_mi": "Corridor buffer (mi)",
+          "buffer_km": "Corridor buffer (km)",
           "roads": "Road filter",
           "direction": "Direction filter",
           "is_unlocated_included": "Include records without location",
@@ -108,6 +114,13 @@
     }
   },
   "selector": {
+    "unit_system": {
+      "options": {
+        "home_assistant": "Follow Home Assistant",
+        "imperial": "US customary",
+        "metric": "Metric"
+      }
+    },
     "mode": {
       "options": {
         "radius": "Radius around a location",

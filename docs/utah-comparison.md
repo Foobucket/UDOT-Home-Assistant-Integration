@@ -6,15 +6,13 @@
 
 Both integrations use a UDOT Traffic developer key for Utah. **UDOT Utah** covers all ten of UDOT’s documented feeds and lets you follow separate routes or areas. **The 511** covers four Utah feeds and offers providers for other U.S. states and Canadian provinces.
 
-![Four shared Utah feeds and six additional feeds in UDOT Utah](assets/utah-feeds.svg)
-
 [Compare route and report tools](#compare-the-utah-experience) · [See every Utah feed](#udot-feed-coverage)
 
 ## Compare the Utah experience
 
 | Capability | UDOT Utah | The 511 in Utah |
 | --- | --- | --- |
-| **Areas and routes** | Radius and corridor buffers in miles, or statewide scopes. Filter by road and published travel direction. | One Utah entry. Incident radius around your Home Assistant home. Closest located incidents and cameras come first. |
+| **Areas and routes** | Radius or corridor buffers in the scope’s chosen units, or statewide coverage. Filter by road and published travel direction. | One Utah entry. Incident radius around your Home Assistant home. Closest located incidents and cameras come first. |
 | **Closures and roadwork** | Published closure flags, a calendar of dated work, and briefing counts across all matching reports. | Incident binary sensors and map markers for selected records. Planned roadwork is off by default. |
 | **Cameras** | Native still-image cameras for available views. | Native still-image cameras for selected locations. |
 | **Map details** | Scoped GeoJSON. Snowplow fixes appear as points, with optional published trails and event detours. | Map markers for selected incidents. |

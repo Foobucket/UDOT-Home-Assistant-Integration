@@ -81,8 +81,6 @@ async def async_setup_entry(
 class _TrafficMarker(SelectedRecordEntity, GeolocationEvent):
     """Track a currently selected position without tying entity identity to coordinates."""
 
-    _attr_unit_of_measurement = UnitOfLength.MILES
-
     def __init__(self, entry: UdotConfigEntry, record: TrafficRecord) -> None:
         """Use the established marker identity and a bounded report label."""
         super().__init__(entry, record, "map", record.title[:STATE_TEXT_LIMIT])
@@ -91,13 +89,13 @@ class _TrafficMarker(SelectedRecordEntity, GeolocationEvent):
         self._cached_position: tuple[float, float] | None = None
 
     async def async_added_to_hass(self) -> None:
-        """Refresh the marker's distance when Home Assistant's home position changes."""
+        """Refresh distance when Home Assistant's home position or units change."""
         await super().async_added_to_hass()
         self.async_on_remove(self.hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, self._async_config_changed))
 
     @callback
     def _async_config_changed(self, _event: Event) -> None:
-        """Publish distance from the new home coordinates in miles."""
+        """Publish distance from home in the scope's current unit."""
         self.async_write_ha_state()
 
     @property
@@ -130,13 +128,18 @@ class _TrafficMarker(SelectedRecordEntity, GeolocationEvent):
         return position[1] if (position := self._position) is not None else None
 
     @property
+    def unit_of_measurement(self) -> str:
+        """Use the same distance unit for the number and its label."""
+        return UnitOfLength.KILOMETERS if self.coordinator.uses_metric else UnitOfLength.MILES
+
+    @property
     def distance(self) -> float | None:
-        """Report miles from Home Assistant's configured home."""
+        """Convert Home Assistant's geodesic distance from meters to the scope's units."""
         if (position := self._position) is None:
             return None
         result = distance(self.hass.config.latitude, self.hass.config.longitude, *position)
         return (
-            DistanceConverter.convert(result, UnitOfLength.METERS, UnitOfLength.MILES)
+            DistanceConverter.convert(result, UnitOfLength.METERS, self.unit_of_measurement)
             if result is not None
             else None
         )

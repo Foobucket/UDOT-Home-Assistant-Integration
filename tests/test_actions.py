@@ -56,15 +56,113 @@ def test_action_details_describe_normalized_us_measurements():
         "visibility": "mi",
         "max_elevation": "ft",
         "wind_gust": "mph",
+        "wind_speed": "mph",
         "surface_temp": "°F",
     }
     assert detail["attributes"]["visibility"] == pytest.approx(1)
     assert detail["attributes"]["max_elevation"] == pytest.approx(3280.839895)
     assert detail["attributes"]["wind_gust"] == pytest.approx(20)
     assert detail["attributes"]["surface_temp"] == pytest.approx(32)
-    assert detail["attributes"]["wind_speed"] == "14"
+    assert detail["attributes"]["wind_speed"] == pytest.approx(14)
+    metric = actions.get_report(data, source="mountainpasses", record_id=5, metric=True)["record"]
+    assert metric["measurement_units"] == {
+        "visibility": "km",
+        "max_elevation": "m",
+        "wind_gust": "km/h",
+        "wind_speed": "km/h",
+        "surface_temp": "°C",
+    }
+    assert metric["attributes"]["visibility"] == pytest.approx(1.609344)
+    assert metric["attributes"]["max_elevation"] == pytest.approx(1000)
+    assert metric["attributes"]["wind_gust"] == pytest.approx(32.18688)
+    assert metric["attributes"]["surface_temp"] == pytest.approx(0)
+    assert metric["attributes"]["wind_speed"] == pytest.approx(22.530816)
+    assert detail == actions.get_report(data, source="mountainpasses", record_id=5)["record"]
     feature = actions.get_geojson(data, limit=1)["features"][0]
     assert feature["geometry"]["coordinates"] == [-111.9, 40.75]
+
+
+@pytest.mark.parametrize("as_list", [False, True])
+def test_event_restrictions_convert_in_place_in_public_copy(as_list):
+    """Convert only positive structured limits and retain road references and advisory text."""
+    limits = {"Width": "12 ft 6 in", "Height": 16, "Weight": "20", "Speed": "45", "Length": "posted on route"}
+    raw = {
+        "Id": 7,
+        "Description": "Watch for the 12 ft clearance sign.",
+        "MPStart": 45,
+        "Restrictions": [
+            limits,
+            {"Length": "6 m", "Width": "N/A", "Weight": 0, "Height": -1, "Speed": "Varies"},
+        ]
+        if as_list
+        else limits,
+    }
+    (record,) = normalize_records("events", [raw])
+    feeds = {"events": _feed((record,))}
+    for metric in (True, False, True):
+        details = actions.get_report(feeds, source="events", record_id=7, metric=metric)["record"]
+        attrs, units = details["attributes"], details["measurement_units"]
+        prefix = "restrictions.0" if as_list else "restrictions"
+        first = attrs["restrictions"][0] if as_list else attrs["restrictions"]
+        assert first["width"] == pytest.approx(3.81 if metric else 12.5)
+        assert first["height"] == pytest.approx(4.8768 if metric else 16)
+        assert first["weight"] == pytest.approx(18.1436948 if metric else 20)
+        assert first["speed"] == pytest.approx(72.42048 if metric else 45)
+        assert units[f"{prefix}.width"] == ("m" if metric else "ft")
+        assert units[f"{prefix}.weight"] == ("t" if metric else "short ton")
+        assert units[f"{prefix}.speed"] == ("km/h" if metric else "mph")
+        assert f"{prefix}.length" not in units and first["length"] == "posted on route"
+        assert attrs["mp_start"] == 45 and attrs["description"] == raw["Description"]
+        if as_list:
+            second = attrs["restrictions"][1]
+            assert second == {
+                "length": pytest.approx(6 if metric else 6 / 0.3048),
+                "width": "N/A",
+                "weight": 0,
+                "height": -1,
+                "speed": "Varies",
+            }
+            assert {key for key in units if key.startswith("restrictions.1.")} == {"restrictions.1.length"}
+
+
+def test_map_labeled_mountain_measurements_and_unusable_weather_values():
+    """Use UDOT's published map units for bare measurements and preserve unusable values."""
+    (station,) = normalize_records(
+        "weatherstations",
+        [
+            {
+                "Id": 1,
+                "SubSurfaceTemp": "50",
+                "DewpointTemp": "-9999",
+                "WindSpeedAvg": -1,
+                "RelativeHumidity": 999,
+                "SurfaceTemp": "Ice",
+            }
+        ],
+    )
+    metric, units = reports.public_readings(station, metric=True)
+    assert units == {"sub_surface_temp": "°C"} and metric["sub_surface_temp"] == pytest.approx(10)
+    assert metric["dewpoint_temp"] == "-9999" and metric["surface_temp"] == "Ice"
+    assert metric["relative_humidity"] == 999 and metric["wind_speed_avg"] == -1
+    (mountain,) = normalize_records(
+        "mountainpasses",
+        [
+            {
+                "Id": 2,
+                "MaxElevation": 5000,
+                "Visibility": 10,
+                "AirTemperature": 32,
+                "SurfaceTemp": "N/A",
+                "WindGust": "Calm",
+            }
+        ],
+    )
+    metric, units = reports.public_readings(mountain, metric=True)
+    assert units == {"air_temperature": "°C", "max_elevation": "m", "visibility": "km"}
+    assert metric["air_temperature"] == pytest.approx(0)
+    assert metric["max_elevation"] == pytest.approx(1524)
+    assert metric["visibility"] == pytest.approx(16.09344)
+    assert metric["surface_temp"] == "N/A" and metric["wind_gust"] == "Calm"
 
 
 async def test_response_actions_require_admin_for_user_calls(hass, udot_api):

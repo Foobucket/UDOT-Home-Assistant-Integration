@@ -8,6 +8,7 @@ from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_RECONFIGURE, Conf
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 from test_home_assistant import _add_scope
 from test_home_assistant import hass as hass
 from test_home_assistant import udot_api as udot_api
@@ -120,7 +121,8 @@ async def test_scope_defaults_invalid_corridor_and_clearing_existing_filters(has
     assert entry.options["sources"] == default_sources
     assert entry.options["roads"] == "I-15"
     assert entry.options["direction"] == "eastbound"
-    assert entry.options["buffer_mi"] == 1
+    assert entry.options["unit_system"] == "home_assistant"
+    assert entry.options["buffer_km"] == 2
     assert loads(entry.options["corridor"]) == {"type": "MultiLineString", "coordinates": [line]}
 
     form = await hass.config_entries.options.async_init(entry.entry_id)
@@ -153,7 +155,7 @@ async def test_legacy_scope_keeps_exact_coverage_until_edited(
     """An unchanged options save preserves the old boundary and accepts new mile inputs."""
     entry = await _add_scope(hass, "Legacy roads", ["events"], record_limit=2)
     legacy = dict(entry.options)
-    del legacy["radius_mi"]
+    del legacy["radius_mi"], legacy["unit_system"]
     legacy.update(mode=mode)
     legacy[legacy_key] = kilometers
     if mode == "corridor":
@@ -186,6 +188,84 @@ async def test_legacy_scope_keeps_exact_coverage_until_edited(
     assert entry.options[miles_key] == 12.5
     assert legacy_key not in entry.options
     assert getattr(entry.runtime_data.scope, legacy_key) == 12.5 * 1.609344
+
+
+@pytest.mark.parametrize("mode", ["radius", "corridor"])
+async def test_unit_switches_keep_exact_scope_coverage(hass, udot_api, mode):
+    """Repeated display conversions keep the original distance until the owner edits it."""
+    entry = await _add_scope(hass, "Historic scope", ["events"], record_limit=2)
+    original = dict(entry.options)
+    original.pop("unit_system")  # Entries from 1.2 have a mile setting with no preference.
+    original.pop("radius_mi")
+    field = "radius" if mode == "radius" else "buffer"
+    original.update(mode=mode)
+    miles = 1.23456789012345
+    original[f"{field}_mi"] = miles
+    if mode == "corridor":
+        original.pop("latitude")
+        original.pop("longitude")
+        original["corridor"] = dumps({"type": "LineString", "coordinates": [[-112, 40], [-111, 40]]})
+    hass.config_entries.async_update_entry(entry, options=original)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+
+    async def open_options(units):
+        form = await hass.config_entries.options.async_init(entry.entry_id)
+        assert form["data_schema"]({})["unit_system"] == entry.options.get("unit_system", "imperial")
+        return await hass.config_entries.options.async_configure(
+            form["flow_id"], {"mode": mode, "unit_system": units}
+        )
+
+    for units, key, expected in (
+        ("metric", f"{field}_km", round(miles * 1.609344, 6)),
+        ("imperial", f"{field}_mi", miles),
+        ("home_assistant", f"{field}_km", round(miles * 1.609344, 6)),
+    ):
+        form = await open_options(units)
+        assert form["data_schema"]({})[key] == expected
+        result = await hass.config_entries.options.async_configure(form["flow_id"], {})
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert entry.options["unit_system"] == units
+        assert entry.options[f"{field}_mi"] == miles
+        assert f"{field}_km" not in entry.options
+        assert getattr(entry.runtime_data.scope, f"{field}_km") == miles * 1.609344
+
+    form = await open_options("home_assistant")
+    # A global settings change while this form is open must not reinterpret the submitted kilometers.
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    edited = await hass.config_entries.options.async_configure(form["flow_id"], {f"{field}_km": 3.25})
+    assert edited["type"] == FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.options[f"{field}_km"] == 3.25
+    assert getattr(entry.runtime_data.scope, f"{field}_km") == 3.25
+    settings = (await async_get_config_entry_diagnostics(hass, entry))["settings"]
+    assert settings["effective_unit_system"] == "imperial"
+    assert settings[f"{field}_mi"] == round(3.25 / 1.609344, 6)
+    assert f"{field}_km" not in settings
+
+
+@pytest.mark.parametrize(
+    ("system", "preference", "field", "default"),
+    [
+        (US_CUSTOMARY_SYSTEM, "home_assistant", "radius_mi", 30),
+        (METRIC_SYSTEM, "home_assistant", "radius_km", 50),
+        (None, "home_assistant", "radius_mi", 30),
+        (METRIC_SYSTEM, "imperial", "radius_mi", 30),
+        (US_CUSTOMARY_SYSTEM, "metric", "radius_km", 50),
+    ],
+)
+async def test_setup_uses_the_selected_distance_unit(hass, udot_api, system, preference, field, default):
+    """The first setup screen follows HA by default and accepts an explicit override."""
+    hass.config.units = system
+    form = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    first = form["data_schema"]({"api_key": "synthetic-unit-check"})
+    assert first["unit_system"] == "home_assistant"
+    first["unit_system"] = preference
+    scope = await hass.config_entries.flow.async_configure(form["flow_id"], first)
+    assert scope["step_id"] == "scope"
+    fields = scope["data_schema"]({})
+    assert fields[field] == default
+    assert ("radius_km" in fields) != ("radius_mi" in fields)
 
 
 async def test_unloaded_scope_diagnostics_return_only_public_configuration(hass, udot_api):

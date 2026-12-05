@@ -184,21 +184,23 @@ def udot_api(monkeypatch):
 
 
 async def _add_scope(
-    hass: HomeAssistant, title: str, sources: list[str], *, record_limit: int
+    hass: HomeAssistant, title: str, sources: list[str], *, record_limit: int, unit_system: str = "imperial"
 ) -> ConfigEntry:
     """Configure an entry through its actual Home Assistant user flow."""
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     assert result["step_id"] == "user"
     flow_id = result["flow_id"]
     result = await hass.config_entries.flow.async_configure(
-        flow_id, {"title": title, "api_key": _TEST_KEY, "mode": "radius"}
+        flow_id, {"title": title, "api_key": _TEST_KEY, "mode": "radius", "unit_system": unit_system}
     )
     assert result["step_id"] == "scope"
+    # Keep the fixture's physical radius fixed so different unit choices select the same reports.
+    radius = {"radius_km": 15 * 1.609344} if "radius_km" in result["data_schema"]({}) else {"radius_mi": 15}
     result = await hass.config_entries.flow.async_configure(
         flow_id,
         {
             "location": {"latitude": 40.75, "longitude": -111.9},
-            "radius_mi": 15,
+            **radius,
             "sources": sources,
             "record_limit": record_limit,
             "is_unlocated_included": True,

@@ -4,6 +4,12 @@
 
 [Overview](README.md) · [Installation](docs/installation.md) · [All releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
 
+## 1.3.0
+
+- Choose **Follow Home Assistant**, **US customary**, or **Metric** during setup or in an existing scope’s options. New scopes follow the home’s unit setting. Existing scopes retain their units and geographic coverage.
+- Use the selected units for the radius, corridor buffer, map distances, road weather, and event restriction measurements in traffic briefings and report lookups. An individual sensor’s display override still applies.
+- See Utah’s State Route 12 on the Hogback in the README and a measured Salt Lake Valley route in the user guide.
+
 ## 1.2.0
 
 **Upgrading** preserves each saved scope’s coverage and the entities that dashboards and automations use.

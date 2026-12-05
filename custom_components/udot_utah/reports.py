@@ -9,11 +9,37 @@ from datetime import UTC, datetime
 from itertools import islice
 from typing import Any
 
-from .records import TrafficRecord, read_flag, read_number
+from homeassistant.const import UnitOfLength, UnitOfSpeed, UnitOfTemperature
+from homeassistant.util.unit_conversion import (
+    BaseUnitConverter,
+    DistanceConverter,
+    SpeedConverter,
+    TemperatureConverter,
+)
+
+from .records import (
+    METRIC_TONNE,
+    SHORT_TON,
+    RoadWeightConverter,
+    TrafficRecord,
+    read_flag,
+    read_number,
+    read_restriction,
+)
 
 DETAIL_NESTING_LIMIT = 8
 DETAIL_ITEM_LIMIT = 100
 DETAIL_TEXT_LIMIT = 2048
+
+# The feed cache stores documented UDOT measurements in U.S. units. Only the
+# presentation changes between scopes using the same API key and feed snapshot.
+_METRIC_UNITS: dict[str, tuple[str, type[BaseUnitConverter]]] = {
+    UnitOfTemperature.FAHRENHEIT: (UnitOfTemperature.CELSIUS, TemperatureConverter),
+    UnitOfSpeed.MILES_PER_HOUR: (UnitOfSpeed.KILOMETERS_PER_HOUR, SpeedConverter),
+    UnitOfLength.FEET: (UnitOfLength.METERS, DistanceConverter),
+    UnitOfLength.MILES: (UnitOfLength.KILOMETERS, DistanceConverter),
+    SHORT_TON: (METRIC_TONNE, RoadWeightConverter),
+}
 
 _PRIVATE_FIELDS = frozenset({"authorization", "cookie", "credentials", "key", "password", "secret", "token"})
 _PRIVATE_SUFFIXES = ("_key", "_password", "_secret", "_token")
@@ -164,3 +190,40 @@ def get_public_value(value: Any, *, depth: int = 0) -> Any:
     if isinstance(value, str):
         return _QUERY_CREDENTIAL.sub(r"\1[redacted]", value[:DETAIL_TEXT_LIMIT])[:DETAIL_TEXT_LIMIT]
     return value
+
+
+def display_unit(unit: str, *, metric: bool) -> str:
+    """Get the scope's unit for a known measurement, including unchanged percentages."""
+    if metric and (conversion := _METRIC_UNITS.get(unit)):
+        return conversion[0]
+    return unit
+
+
+def display_measurement(value: float, unit: str, *, metric: bool) -> tuple[float | None, str]:
+    """Convert a confirmed reading, guarding JSON and HA states against overflow."""
+    if metric and (conversion := _METRIC_UNITS.get(unit)):
+        target, converter = conversion
+        return read_number(converter.convert(value, unit, target)), target
+    return value, unit
+
+
+def public_readings(record: TrafficRecord, *, metric: bool) -> tuple[dict[str, Any], dict[str, str]]:
+    """Convert only published, unit-bearing fields in a fresh, bounded copy of a report."""
+    attributes: dict[str, Any] = get_public_value(record.attributes)
+    units = {}
+    for field, unit in record.measurement_units.items():
+        if field in attributes:
+            attributes[field], units[field] = display_measurement(attributes[field], unit, metric=metric)
+    if record.source == "events":
+        restrictions = attributes.get("restrictions")
+        rows = enumerate(restrictions) if isinstance(restrictions, list) else ((None, restrictions),)
+        for index, row in rows:
+            if not isinstance(row, dict):
+                continue
+            prefix = "restrictions" if index is None else f"restrictions.{index}"
+            # Only alter the already redacted, bounded public copy. Posted
+            # instructions and unrecognized restrictions remain as issued.
+            for field, raw in row.items():
+                if (reading := read_restriction(field, raw)) is not None:
+                    row[field], units[f"{prefix}.{field}"] = display_measurement(*reading, metric=metric)
+    return attributes, units

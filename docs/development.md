@@ -14,6 +14,7 @@ Core 2026.12.0 or newer. The integration uses packages supplied by Home Assistan
 | Feed endpoints, freshness, and request pacing | [Feed definitions](../custom_components/udot_utah/definitions.py), [gateway](../custom_components/udot_utah/gateway.py) |
 | Provider fields, coordinates, and record IDs | [Record normalization](../custom_components/udot_utah/records.py) |
 | Radius, route, and statewide coverage | [Scope selection](../custom_components/udot_utah/scope.py), [coordinator](../custom_components/udot_utah/coordinator.py) |
+| Scope and Home Assistant unit preferences | [Unit resolution](../custom_components/udot_utah/units.py), [station sensors](../custom_components/udot_utah/sensor.py), [map markers](../custom_components/udot_utah/geo_location.py) |
 | Report flags and published schedules | [Report interpretation](../custom_components/udot_utah/reports.py), [calendar](../custom_components/udot_utah/calendar.py), [binary sensors](../custom_components/udot_utah/binary_sensor.py) |
 | Setup, key changes, and entity lifecycle | [Config flow](../custom_components/udot_utah/config_flow.py), [integration setup](../custom_components/udot_utah/__init__.py), [shared runtime](../custom_components/udot_utah/runtime.py), [entities](../custom_components/udot_utah/entities.py) |
 | Action responses and diagnostics | [Actions](../custom_components/udot_utah/actions.py), [diagnostics](../custom_components/udot_utah/diagnostics.py) |
@@ -28,7 +29,9 @@ Core 2026.12.0 or newer. The integration uses packages supplied by Home Assistan
   bounds where they affect callers, and check the published source contract when
   changing a feed, its timing, or its units. [UDOT Traffic API documentation](https://www.udottraffic.utah.gov/developers/doc)
 - Use miles, feet, °F, and mph in public examples where the quantity calls for
-  them. Keep GeoJSON positions in longitude and latitude in decimal degrees.
+  them. Convert known readings for each scope after reading the shared cache so two
+  scopes can use different units with the same developer key. Keep GeoJSON positions
+  in longitude and latitude in decimal degrees.
 - Share one metadata cache per developer key and one paced request queue per Home
   Assistant instance. Keep source timestamps separate from fetch times and preserve
   the distinction between a failed request and a healthy feed with zero matches.
@@ -53,7 +56,7 @@ python3.14 -m venv .venv
 | Check | Coverage |
 | --- | --- |
 | Ruff | Lint the integration and tests. |
-| mypy | Strict checking of the feed definitions, transport, record normalization, report windows, and scope selection. |
+| mypy | Strict checking of feed definitions, transport, record normalization, report conversions and windows, scope selection, and unit preferences. |
 | pytest | Home Assistant 2026.12.0 with synthetic UDOT responses, including config flows, registries, service permissions, entity platforms, and failure behavior. The suite requires 90% coverage. |
 
 The automated suite uses synthetic data and runs without a developer key. For a

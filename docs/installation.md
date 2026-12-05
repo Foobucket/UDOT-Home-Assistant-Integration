@@ -6,8 +6,6 @@
 
 Use Home Assistant **2026.12.0 or newer** and a personal UDOT Traffic developer key. The Marketplace installer adds UDOT Utah from GitHub. You can also [install it manually](#manual-installation).
 
-![From a UDOT account and developer key to a configured Home Assistant scope](assets/setup-route.svg)
-
 [Get a key](#get-a-udot-traffic-developer-key) · [Marketplace](#install-through-marketplace) · [Manual install](#manual-installation) · [Set up a scope](#add-your-first-scope) · [Check first results](#check-your-first-results)
 
 ## Get a UDOT Traffic developer key
@@ -52,7 +50,8 @@ A scope is the area or route you follow. For a first check on I-15, try a **6-mi
 
 1. In **Settings → Devices & services → Add integration**, select **UDOT Utah**. [Open the setup form in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=udot_utah)
 2. Enter the **UDOT Traffic Developer API Key** and a **Scope name** such as `I-15 near home`. Set **Geographic coverage** to **Radius around a location**.
-3. Place the **Location** pin and enter **Radius (mi)**. **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras** are selected initially. Save the scope with the feeds you want.
+3. Under **Unit system**, keep **Follow Home Assistant** to use your home’s settings. For an I-15 scope that always uses miles, choose **US customary**. Choose **Metric** for kilometers. Continue to the coverage form.
+4. Place the **Location** pin and enter the radius in the units shown. For the 6-mile example, enter `6` in **Radius (mi)**. In a metric scope, enter about `9.7` in **Radius (km)**. **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras** are selected initially. Save the scope with the feeds you want.
 
 To keep a canyon road on a separate dashboard, add UDOT Utah again and choose **Route corridor** with the same key. [Scope choices and route examples](user-guide.md#choose-what-to-monitor)
 

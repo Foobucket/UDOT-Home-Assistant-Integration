@@ -11,6 +11,7 @@ from homeassistant.loader import async_get_integration
 
 from .definitions import DOMAIN, FEEDS
 from .scope import SCOPE_DISTANCES
+from .units import IMPERIAL, METRIC, UNIT_SYSTEM, unit_preference, uses_metric
 
 if TYPE_CHECKING:
     from . import UdotConfigEntry
@@ -22,13 +23,18 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: UdotCon
     options = entry.options
     raw_sources = options.get("sources", tuple(FEEDS))
     enabled = [key for key in FEEDS if isinstance(raw_sources, (tuple, list)) and key in raw_sources]
-    configured: dict[str, Any] = {"sources": enabled}
+    metric = uses_metric(hass, options)
+    configured: dict[str, Any] = {
+        "sources": enabled,
+        UNIT_SYSTEM: unit_preference(options),
+        "effective_unit_system": METRIC if metric else IMPERIAL,
+    }
     mode = options.get("mode", "radius")
     if mode in ("radius", "corridor", "statewide"):
         configured["mode"] = mode
         if (distance := SCOPE_DISTANCES.get(mode)) is not None:
             try:
-                configured[distance.miles_key] = distance.miles(options)
+                configured[distance.key(metric)] = distance.display(options, metric)
             except ValueError:
                 pass  # Leave invalid distance values out of the public settings.
     if type(options.get("record_limit")) in (int, float):

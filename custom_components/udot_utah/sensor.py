@@ -12,11 +12,11 @@ from math import isfinite
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, Platform
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback, async_get_current_platform
 
 from .definitions import DOMAIN
 from .entities import (
@@ -28,7 +28,8 @@ from .entities import (
     async_discover_entities,
 )
 from .records import STATION_MEASUREMENT_UNITS, TrafficRecord
-from .reports import get_public_value, get_report_phase, get_report_windows
+from .reports import display_measurement, display_unit, get_report_phase, get_report_windows, public_readings
+from .units import FOLLOW_HOME_ASSISTANT, unit_preference
 
 if TYPE_CHECKING:
     from . import UdotConfigEntry
@@ -82,7 +83,38 @@ async def async_setup_entry(
     )
 
     registry = er.async_get(hass)
-    _async_update_station_unit_defaults(entry, registry)
+    metric = entry.runtime_data.uses_metric
+    _async_update_station_unit_defaults(entry, registry, metric)
+    if unit_preference(entry.options) == FOLLOW_HOME_ASSISTANT and not {
+        "weatherstations",
+        "mountainpasses",
+        "events",
+    }.isdisjoint(entry.runtime_data.sources):
+        platform = async_get_current_platform()
+
+        @callback
+        def update_units(_event: Event) -> None:
+            """Update loaded unit-bearing sensors from cache when HA switches systems."""
+            nonlocal metric
+            if metric == (current := entry.runtime_data.uses_metric):
+                return
+            metric = current
+            _async_update_station_unit_defaults(entry, registry, metric)
+            # Registry updates republish numeric station sensors. Report attributes
+            # and optional text readings must also be rewritten in the new units.
+            for entity in platform.entities.values():
+                if (
+                    isinstance(entity, (_Report, _PublishedText))
+                    and entity.coordinator is entry.runtime_data
+                    and (record := entity.record) is not None
+                    and (
+                        record.measurement_units
+                        or (record.source == "events" and record.attributes.get("restrictions"))
+                    )
+                ):
+                    entity.async_write_ha_state()
+
+        entry.async_on_unload(hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, update_units))
 
     def is_registered(record: TrafficRecord, field: str) -> bool:
         """Keep a previously discovered reading when the source no longer supplies it."""
@@ -108,8 +140,10 @@ async def async_setup_entry(
     async_discover_entities(entry, create_sensors)
 
 
-def _async_update_station_unit_defaults(entry: UdotConfigEntry, registry: er.EntityRegistry) -> None:
-    """Apply the integration's default units to existing station sensors on upgrade."""
+def _async_update_station_unit_defaults(
+    entry: UdotConfigEntry, registry: er.EntityRegistry, metric: bool
+) -> None:
+    """Keep the scope's station defaults in sync while preserving per-entity overrides."""
     prefix = f"{entry.entry_id}:weatherstations:"
     default_options = f"{Platform.SENSOR}.private"
     unit_key = "suggested_unit_of_measurement"
@@ -118,6 +152,7 @@ def _async_update_station_unit_defaults(entry: UdotConfigEntry, registry: er.Ent
             continue
         if (unit := STATION_MEASUREMENT_UNITS.get(item.unique_id.rsplit(":", 1)[-1])) is None:
             continue
+        unit = display_unit(unit, metric=metric)
         current = item.options.get(default_options, {})
         if current.get(unit_key) != unit:
             # HA stores its initial suggestion separately from any explicit per-entity unit.
@@ -214,6 +249,7 @@ class _Report(SelectedRecordEntity, SensorEntity):
         """Expose relevant provider details without large recorder attributes."""
         if (record := self.record) is None:
             return {}
+        readings, units = public_readings(record, metric=self.coordinator.uses_metric)
         attributes = {
             "source": record.source,
             "record_id": record.identifier,
@@ -221,10 +257,10 @@ class _Report(SelectedRecordEntity, SensorEntity):
             "direction": record.direction,
             "report_title": record.title[:STATE_TEXT_LIMIT],
             "data_status": "complete" if self.feed and self.feed.is_available else "incomplete",
-            "report": get_public_value(record.attributes),
+            "report": readings,
         }
-        if record.measurement_units:
-            attributes["measurement_units"] = dict(record.measurement_units)
+        if units:
+            attributes["measurement_units"] = units
         if record.source in {"events", "alerts"}:
             attributes["published_window_phase"] = get_report_phase(record, datetime.now(UTC))
         return attributes
@@ -255,7 +291,13 @@ class _MeasuredValue(SelectedRecordEntity, SensorEntity):
         self._field = measurement.field
         self._attr_device_class = measurement.device_class
         self._attr_native_unit_of_measurement = STATION_MEASUREMENT_UNITS.get(measurement.field)
-        self._attr_suggested_unit_of_measurement = self._attr_native_unit_of_measurement
+
+    @property
+    def suggested_unit_of_measurement(self) -> str | None:
+        """Let HA convert its stable native readings and honor an explicit user override."""
+        if (unit := self.native_unit_of_measurement) is None:
+            return None
+        return display_unit(unit, metric=self.coordinator.uses_metric)
 
     @property
     def native_value(self) -> int | float | None:
@@ -265,6 +307,8 @@ class _MeasuredValue(SelectedRecordEntity, SensorEntity):
 
 def _measurement_value(record: TrafficRecord, field: str) -> int | float | None:
     """Validate a normalized reading while preserving explicit numerical zeroes."""
+    if record.source == "weatherstations" and field not in record.measurement_units:
+        return None
     value = record.attributes.get(field)
     if type(value) is not int and (not isinstance(value, float) or not isfinite(value)):
         return None
@@ -305,10 +349,11 @@ class _PublishedText(SelectedRecordEntity, SensorEntity):
 
     @property
     def native_value(self) -> str | None:
-        """Display converted units for explicitly labeled measurements."""
+        """Display optional readings in the scope’s units when UDOT identifies the measurement."""
         if (record := self.record) is None:
             return None
         value = record.attributes.get(self._field)
         if (unit := record.measurement_units.get(self._field)) and isinstance(value, int | float):
-            return f"{value:g} {unit}"
+            reading, unit = display_measurement(value, unit, metric=self.coordinator.uses_metric)
+            return f"{reading:g} {unit}" if reading is not None else None
         return _as_text(value)

@@ -39,6 +39,10 @@ _FIELD_SEPARATOR = re.compile(r"[^a-z0-9]+")
 _SIGN_BREAK = re.compile(r"<br\s*/?\s*>", re.IGNORECASE)
 _SIGN_TAG = re.compile(r"</?msg\s*>", re.IGNORECASE)
 _UNIT_READING = re.compile(r"([+-]?(?:[\d,]+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*([^\d\s].*)", re.IGNORECASE)
+_FEET_AND_INCHES = re.compile(
+    r"""(\d+)\s*(?:ft\.?|feet|foot|['′])\s*(?:[-–]\s*)?(\d{1,2}(?:\.\d+)?)\s*(?:in\.?|inch(?:es)?|["″])""",
+    re.IGNORECASE,
+)
 _GROUPED_READING = re.compile(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?")
 _FLAG_FIELDS = frozenset({"is_full_closure", "high_importance", "send_notification"})
 _TIME_FIELDS = frozenset(
@@ -97,9 +101,64 @@ _LENGTH_UNITS = {
     "ft": UnitOfLength.FEET,
     "foot": UnitOfLength.FEET,
     "feet": UnitOfLength.FEET,
+    "in": UnitOfLength.INCHES,
+    "inch": UnitOfLength.INCHES,
+    "inches": UnitOfLength.INCHES,
+    "cm": UnitOfLength.CENTIMETERS,
     "km": UnitOfLength.KILOMETERS,
     "m": UnitOfLength.METERS,
+    "meter": UnitOfLength.METERS,
+    "meters": UnitOfLength.METERS,
+    "metre": UnitOfLength.METERS,
+    "metres": UnitOfLength.METERS,
 }
+SHORT_TON = "short ton"
+METRIC_TONNE = "t"
+
+
+class RoadWeightConverter(BaseUnitConverter):
+    """Convert U.S. road weight limits measured in 2,000-pound short tons."""
+
+    UNIT_CLASS = "road weight"
+    # One short ton is exactly 2,000 pounds or 907.18474 kilograms.
+    _UNIT_CONVERSION: dict[str | None, float] = {
+        SHORT_TON: 1.0,
+        METRIC_TONNE: 0.90718474,
+        "lb": 2000.0,
+        "kg": 907.18474,
+    }
+    VALID_UNITS = set(_UNIT_CONVERSION)
+
+
+_RESTRICTION_LENGTH = _Quantity(UnitOfLength.FEET, _LENGTH_UNITS, DistanceConverter)
+_EVENT_RESTRICTIONS = {
+    "width": _RESTRICTION_LENGTH,
+    "height": _RESTRICTION_LENGTH,
+    "length": _RESTRICTION_LENGTH,
+    "speed": _SPEED,
+    "weight": _Quantity(
+        SHORT_TON,
+        {
+            "ton": SHORT_TON,
+            "tons": SHORT_TON,
+            "shortton": SHORT_TON,
+            "shorttons": SHORT_TON,
+            "uston": SHORT_TON,
+            "ustons": SHORT_TON,
+            "t": METRIC_TONNE,
+            "tonne": METRIC_TONNE,
+            "tonnes": METRIC_TONNE,
+            "metricton": METRIC_TONNE,
+            "metrictons": METRIC_TONNE,
+            "lb": "lb",
+            "lbs": "lb",
+            "kg": "kg",
+        },
+        RoadWeightConverter,
+    ),
+}
+
+
 _HUMIDITY = _Quantity(PERCENTAGE, {"%": PERCENTAGE, "percent": PERCENTAGE})
 _STATION_QUANTITIES = {
     "air_temperature": _TEMPERATURE,
@@ -111,9 +170,14 @@ _STATION_QUANTITIES = {
 STATION_MEASUREMENT_UNITS = MappingProxyType(
     {field: quantity.unit for field, quantity in _STATION_QUANTITIES.items()}
 )
-# UDOT documents the names of these readings without giving a unit for bare values.
-_QUANTITIES_REQUIRING_UNITS = {
-    "weatherstations": {"dewpoint_temp": _TEMPERATURE, "sub_surface_temp": _TEMPERATURE},
+# UDOT's MountainPasses and WeatherStations map popups label the bare readings
+# in its API. Keep those source units here so every scope shares one snapshot.
+_WEATHER_QUANTITIES = {
+    "weatherstations": {
+        **_STATION_QUANTITIES,
+        "dewpoint_temp": _TEMPERATURE,
+        "sub_surface_temp": _TEMPERATURE,
+    },
     "mountainpasses": {
         "air_temperature": _TEMPERATURE,
         "surface_temp": _TEMPERATURE,
@@ -384,7 +448,12 @@ def _read_quantity(value: object, quantity: _Quantity, *, has_default_unit: bool
     """Convert known numeric or explicitly labeled values to the public unit."""
     if has_default_unit and (reading := read_number(value)) is not None:
         return reading
-    if not isinstance(value, str) or (match := _UNIT_READING.fullmatch(value.strip())) is None:
+    if not isinstance(value, str) or len(value) > 128:
+        return None
+    value = value.strip()
+    if has_default_unit and "," in value and _GROUPED_READING.fullmatch(value):
+        return read_number(value.replace(",", ""))
+    if (match := _UNIT_READING.fullmatch(value)) is None:
         return None
     magnitude, suffix = match.groups()
     if "," in magnitude:
@@ -400,13 +469,42 @@ def _read_quantity(value: object, quantity: _Quantity, *, has_default_unit: bool
     return read_number(quantity.converter.convert(reading, unit, quantity.unit))
 
 
+def read_restriction(field: str, value: object) -> tuple[float, str] | None:
+    """Decode positive posted event limits. UDOT does not specify a default length unit."""
+    if (quantity := _EVENT_RESTRICTIONS.get(field)) is None:
+        return None
+    reading = _read_quantity(value, quantity, has_default_unit=field != "length")
+    if reading is None and quantity is _RESTRICTION_LENGTH and isinstance(value, str) and len(value) <= 128:
+        if (match := _FEET_AND_INCHES.fullmatch(value.strip())) and float(match[2]) < 12:
+            reading = read_number(float(match[1]) + float(match[2]) / 12)
+    return (reading, quantity.unit) if reading is not None and reading > 0 else None
+
+
+def _is_valid_weather_reading(unit: str, reading: float) -> bool:
+    """Keep impossible readings and missing-value sentinels out of numeric sensors."""
+    if unit == UnitOfTemperature.FAHRENHEIT:
+        return reading >= -459.67 and isfinite(
+            TemperatureConverter.convert(reading, unit, UnitOfTemperature.CELSIUS)
+        )
+    if unit == PERCENTAGE:
+        return 0 <= reading <= 100
+    if unit == UnitOfSpeed.MILES_PER_HOUR:
+        return reading >= 0 and isfinite(
+            SpeedConverter.convert(reading, unit, UnitOfSpeed.KILOMETERS_PER_HOUR)
+        )
+    # Utah pass elevations and reported visibility cannot be negative.
+    return reading >= 0
+
+
 def _normalize_readings(fields: dict[str, Any], source: str) -> dict[str, str]:
     """Decode quantities with documented units and present rotating sign text."""
     units: dict[str, str] = {}
-    if source == "weatherstations":
-        for name, quantity in _STATION_QUANTITIES.items():
-            if (reading := _read_quantity(fields.get(name), quantity, has_default_unit=True)) is not None:
-                fields[name], units[name] = reading, quantity.unit
+    if quantities := _WEATHER_QUANTITIES.get(source):
+        for name, quantity in quantities.items():
+            reading = _read_quantity(fields.get(name), quantity, has_default_unit=True)
+            if reading is None or not _is_valid_weather_reading(quantity.unit, reading):
+                continue
+            fields[name], units[name] = reading, quantity.unit
     elif source == "restareas":
         for name in ("car_stalls", "truck_stalls"):
             if name in fields:
@@ -420,9 +518,6 @@ def _normalize_readings(fields: dict[str, Any], source: str) -> dict[str, str]:
         fields["message_text"] = tuple(
             unescape(_SIGN_TAG.sub("", _SIGN_BREAK.sub("\n", message))).strip() for message in messages
         )
-    for name, quantity in _QUANTITIES_REQUIRING_UNITS.get(source, {}).items():
-        if (reading := _read_quantity(fields.get(name), quantity, has_default_unit=False)) is not None:
-            fields[name], units[name] = reading, quantity.unit
     return units
 
 

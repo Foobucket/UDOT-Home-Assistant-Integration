@@ -18,7 +18,14 @@ from homeassistant.helpers.service import async_register_admin_service
 from .coordinator import ScopeFeed
 from .definitions import DOMAIN, FEEDS
 from .records import MAX_IDENTIFIER_LENGTH, Geometry, TrafficRecord
-from .reports import ReportWindow, get_aggregate_flag, get_public_value, get_report_phase, get_report_windows
+from .reports import (
+    ReportWindow,
+    get_aggregate_flag,
+    get_public_value,
+    get_report_phase,
+    get_report_windows,
+    public_readings,
+)
 
 _MAX_RESPONSE_BYTES = 1024 * 1024
 _RESPONSE_BYTES = _MAX_RESPONSE_BYTES - 16 * 1024
@@ -32,17 +39,20 @@ type MapCandidate = tuple[TrafficRecord, Geometry, str | None]
 type Schedule = tuple[str, tuple[ReportWindow, ...]]
 
 
-def _detail(record: TrafficRecord, now: datetime, *, schedule: Schedule | None = None) -> dict[str, Any]:
+def _detail(
+    record: TrafficRecord, now: datetime, *, metric: bool, schedule: Schedule | None = None
+) -> dict[str, Any]:
     """Keep public report fields and reuse any schedule parsed for the aggregate counts."""
+    attributes, units = public_readings(record, metric=metric)
     result = {
         "id": record.identifier,
         "title": get_public_value(record.title),
         "roadway": get_public_value(record.roadway),
         "direction": get_public_value(record.direction),
-        "attributes": get_public_value(record.attributes),
+        "attributes": attributes,
     }
-    if record.measurement_units:
-        result["measurement_units"] = dict(record.measurement_units)
+    if units:
+        result["measurement_units"] = units
     if record.source in ("events", "alerts"):
         if schedule is None:
             windows = get_report_windows(record)
@@ -76,7 +86,7 @@ def _round_robin[T](groups: Iterable[Iterable[T]]) -> Iterator[T]:
         yield from (value for value in turn if value is not None)
 
 
-def get_briefing(data: PublishedFeeds, *, limit: int) -> ServiceResponse:
+def get_briefing(data: PublishedFeeds, *, limit: int, metric: bool = False) -> ServiceResponse:
     """Keep full aggregate counts even if a caller's record or byte budget runs out."""
     now = datetime.now(UTC)
     sources = {}
@@ -110,7 +120,7 @@ def get_briefing(data: PublishedFeeds, *, limit: int) -> ServiceResponse:
         if budget < _MIN_ITEM_BYTES:
             break
         schedule = schedules.get(record.identifier) if record.source == "events" else None
-        item = _detail(record, now, schedule=schedule)
+        item = _detail(record, now, metric=metric, schedule=schedule)
         size = _size(item)
         if size <= budget:
             summary = sources[record.source]
@@ -208,7 +218,9 @@ def get_geojson(
     return response
 
 
-def get_report(data: PublishedFeeds, *, source: str, record_id: str | int) -> ServiceResponse:
+def get_report(
+    data: PublishedFeeds, *, source: str, record_id: str | int, metric: bool = False
+) -> ServiceResponse:
     """Find a report by its change-event ID, including matches outside the entity cap."""
     record_id = _record_id(record_id)
     feed = data[source]
@@ -221,7 +233,7 @@ def get_report(data: PublishedFeeds, *, source: str, record_id: str | int) -> Se
         "record": None,
     }
     if record:
-        item = _detail(record, datetime.now(UTC))
+        item = _detail(record, datetime.now(UTC), metric=metric)
         if _size(item) > _payload_budget(result):
             # Keep the identity useful even when a single provider record exhausts the budget.
             item = {"id": record.identifier, "title": item["title"], "details_omitted": True}
@@ -268,7 +280,13 @@ def async_register_actions(hass: HomeAssistant) -> None:
             raise _error("source_disabled")
         data = {s: coordinator.data[s] for s in sources}
         if lookup:
-            fn = partial(get_report, data, source=call.data["source"], record_id=call.data["record_id"])
+            fn = partial(
+                get_report,
+                data,
+                source=call.data["source"],
+                record_id=call.data["record_id"],
+                metric=coordinator.uses_metric,
+            )
         elif call.service == "get_geojson":
             fn = partial(
                 get_geojson,
@@ -278,7 +296,7 @@ def async_register_actions(hass: HomeAssistant) -> None:
                 include_detours=call.data["include_detours"],
             )
         else:
-            fn = partial(get_briefing, data, limit=call.data["limit"])
+            fn = partial(get_briefing, data, limit=call.data["limit"], metric=coordinator.uses_metric)
         return await hass.async_add_executor_job(fn)
 
     for name, maximum, default in (

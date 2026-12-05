@@ -33,7 +33,7 @@ Assistant using the option for your situation.
 ## Share diagnostics safely
 
 Integration diagnostics show feed names, the configured radius or corridor buffer
-in miles, record and entity counts, fetch times, and retry timing. They omit the
+in the scope’s units, record and entity counts, fetch times, and retry timing. They omit the
 developer key, route, center coordinates, and raw feed payloads. Review diagnostics
 and screenshots before attaching them to an issue. Dashboards and automation traces
 can contain local travel details.
