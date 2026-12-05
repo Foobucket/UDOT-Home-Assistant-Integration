@@ -116,13 +116,16 @@ class FeedEntity(CoordinatorEntity[TrafficCoordinator]):
             self._attr_translation_key = identity
         else:
             self._attr_name = name
+        parent = dr.async_get(self.coordinator.hass).async_get_device_by_identifier(
+            (DOMAIN, entry.entry_id), entry.entry_id
+        )
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{entry.entry_id}:{source}")},
             name=f"{entry.title} {FEEDS[source].name}",
             manufacturer="Utah Department of Transportation",
             entry_type=DeviceEntryType.SERVICE,
             configuration_url=API_ORIGIN,
-            via_device=(DOMAIN, entry.entry_id),
+            via_device_id=parent.id if parent is not None else None,
         )
         self._last_written: tuple[bool, ScopeFeed | None] | None = None
         self._cancel_transition: Callable[[], None] | None = None

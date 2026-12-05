@@ -21,6 +21,8 @@ type Lines = tuple[Line, ...]
 type Box = tuple[float, float, float, float]
 
 EARTH_RADIUS_KM = 6371.0088
+KILOMETERS_PER_MILE = 1.609344
+MIN_SCOPE_DISTANCE_MI = 0.05
 MAX_CORRIDOR_POINTS = 5000
 MAX_CORRIDOR_LINES = 50
 MAX_CORRIDOR_TEXT = 200_000
@@ -68,6 +70,62 @@ def _bounded(value: object, name: str, minimum: float, maximum: float) -> float:
     if not isfinite(number) or not minimum <= number <= maximum:
         raise ValueError(f"{name} must be between {minimum} and {maximum}")
     return number
+
+
+@dataclass(frozen=True, slots=True)
+class ScopeDistance:
+    """Describe a miles setting and the bounds used by older kilometer entries."""
+
+    name: str
+    default_mi: float
+    maximum_mi: float
+    legacy_default_km: float
+    legacy_maximum_km: float
+
+    @property
+    def miles_key(self) -> str:
+        """Give the editable and public settings key."""
+        return f"{self.name}_mi"
+
+    @property
+    def legacy_key(self) -> str:
+        """Give the key used before scope settings were shown in miles."""
+        return f"{self.name}_km"
+
+    def kilometers(self, settings: Mapping[str, Any]) -> float:
+        """Use the original kilometer value directly for exact existing coverage."""
+        if self.miles_key in settings:
+            return self.miles(settings) * KILOMETERS_PER_MILE
+        return _bounded(
+            settings.get(self.legacy_key, self.legacy_default_km), self.name, 0.1, self.legacy_maximum_km
+        )
+
+    def miles(self, settings: Mapping[str, Any]) -> float:
+        """Validate new values or show a legacy distance to six decimal places."""
+        if self.miles_key in settings:
+            return _bounded(settings[self.miles_key], self.name, MIN_SCOPE_DISTANCE_MI, self.maximum_mi)
+        return round(self.kilometers(settings) / KILOMETERS_PER_MILE, 6)
+
+    def unchanged_legacy_kilometers(self, settings: Mapping[str, Any], miles: float) -> float | None:
+        """Recover the precise old boundary if the displayed miles were left unchanged."""
+        if self.miles_key in settings:
+            return None
+        try:
+            if self.miles(settings) == miles:
+                return self.kilometers(settings)
+        except ValueError:
+            pass  # Let a valid new value repair an invalid stored value.
+        return None
+
+
+SCOPE_DISTANCES = {
+    "radius": ScopeDistance(
+        "radius", default_mi=30, maximum_mi=625, legacy_default_km=50, legacy_maximum_km=1000
+    ),
+    "corridor": ScopeDistance(
+        "buffer", default_mi=1, maximum_mi=65, legacy_default_km=2, legacy_maximum_km=100
+    ),
+}
 
 
 def _line_sources(document: object) -> Sequence[Any]:
@@ -411,8 +469,8 @@ class Scope:
         if mode == "radius" or latitude is not None or longitude is not None:
             latitude = _bounded(latitude, "latitude", -90, 90)
             longitude = _bounded(longitude, "longitude", -180, 180)
-        radius = _bounded(settings.get("radius_km", 50), "radius", 0.1, 1000)
-        buffer = _bounded(settings.get("buffer_km", 2), "buffer", 0.1, 100)
+        radius = SCOPE_DISTANCES["radius"].kilometers(settings)
+        buffer = SCOPE_DISTANCES["corridor"].kilometers(settings)
         corridor: Lines = ()
         if mode == "corridor":
             try:

@@ -4,7 +4,7 @@
 
 Bring ten Utah Department of Transportation feeds into Home Assistant. Follow closures on I-15, snowplow positions in the canyons, and camera views along your own route.
 
-![A highway winds between Utah’s red-rock mesas beside a map of I-15, I-70 and I-80](docs/assets/utah-road-atlas.svg)
+![Utah road map showing major Interstate corridors and reference cities](docs/assets/utah-road-atlas.svg)
 
 **Home Assistant 2026.12.0 or newer** · **Personal UDOT Traffic developer key**
 
@@ -20,7 +20,7 @@ Bring ten Utah Department of Transportation feeds into Home Assistant. Follow cl
 
 1. **Get a key.** Sign in to UDOT Traffic and request a personal developer key. The guide includes sample wording for the request. [Get a developer key](docs/installation.md#get-a-udot-traffic-developer-key)
 2. **Install UDOT Utah.** Open the repository in Marketplace, select **Install**, then add **UDOT Utah** under **Settings → Devices & services**. [Marketplace and manual installation](docs/installation.md#install-through-marketplace)
-3. **Choose a familiar road.** Try a 10 km radius around your usual I-15 exit. Open the Traffic events device and check **Feed available** and **Matching records**. Add a canyon corridor later using the same key. [Set up your first scope](docs/installation.md#add-your-first-scope)
+3. **Choose a familiar road.** Try a 6-mile radius around your usual I-15 exit. Open the Traffic events device and check **Feed available** and **Matching records**. Add a canyon corridor later using the same key. [Set up your first scope](docs/installation.md#add-your-first-scope)
 
 ## What you can do
 
@@ -30,7 +30,7 @@ Bring ten Utah Department of Transportation feeds into Home Assistant. Follow cl
 | **A canyon drive** | A route corridor with current and forecast road conditions, mountain-pass reports, and the latest reported plow positions. |
 | **A trip across Utah** | A statewide view of public alerts, overhead signs, and rest areas. Choose a location to put nearby individual records first. |
 
-Each monitored area is a **scope**. You can give home, work, and a weekend route different feeds and filters. New scopes start with four feeds and show up to five individual records per feed. Counts and calendars include every matching record. [Choose a radius, corridor, or statewide scope](docs/user-guide.md#choose-what-to-monitor)
+Each monitored area is a **scope**. Give home, work, and a weekend route their own feeds and filters, and enter distances in miles. New scopes start with four feeds and show up to five individual records per feed. Counts and calendars include every matching record. [Choose a radius, corridor, or statewide scope](docs/user-guide.md#choose-what-to-monitor)
 
 When **Feed available** is on, a count of **zero** means UDOT returned a complete feed with no reports matching your scope. When the feed is unavailable, treat the closure status and count as unknown. [Read the states](docs/user-guide.md#read-the-states)
 
@@ -55,3 +55,5 @@ If a feed disappears or a camera stops updating, start with the source device’
 UDOT Utah is a community integration. The Utah Department of Transportation supplies the traveler information. [UDOT Traffic map](https://www.udottraffic.utah.gov/map)
 
 [Changelog](CHANGELOG.md) · [Security and privacy](SECURITY.md) · [Development](docs/development.md) · [Release guide](docs/releasing.md) · [MIT license](LICENSE)
+
+Statewide map data from the [U.S. Census Bureau, 2024 TIGER/Line roads](https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html) and [Natural Earth lakes](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-lakes/).

@@ -14,7 +14,7 @@ from homeassistant.helpers import selector
 from .definitions import DOMAIN, FEEDS
 from .gateway import AuthError, FeedError
 from .runtime import acquire_gateway
-from .scope import Scope, ScopeInputError
+from .scope import MIN_SCOPE_DISTANCE_MI, SCOPE_DISTANCES, Scope, ScopeInputError
 
 _MODES = ("radius", "corridor", "statewide")
 _TITLE = "UDOT Utah"
@@ -31,7 +31,9 @@ def _number(low: float, high: float, step: float | str = "any") -> selector.Numb
     return selector.NumberSelector(selector.NumberSelectorConfig(min=low, max=high, step=step, mode="box"))
 
 
-def _scope_schema(hass: HomeAssistant, mode: str, values: Mapping[str, Any]) -> probatio.Schema:
+def _scope_schema(
+    hass: HomeAssistant, mode: str, values: Mapping[str, Any], *, is_existing_mode: bool = False
+) -> probatio.Schema:
     """Show only settings used by the chosen coverage. Use HA's native map picker."""
     fields: dict[Any, Any] = {}
     if mode in {"radius", "statewide"}:
@@ -40,8 +42,6 @@ def _scope_schema(hass: HomeAssistant, mode: str, values: Mapping[str, Any]) -> 
             "longitude": values.get("longitude", hass.config.longitude),
         }
         fields[probatio.Required("location", default=center)] = selector.LocationSelector()
-        if mode == "radius":
-            fields[probatio.Required("radius_km", default=values.get("radius_km", 50))] = _number(0.1, 1000)
     elif mode == "corridor":
         corridor = values.get("corridor", "")
         if isinstance(corridor, Mapping):
@@ -49,7 +49,16 @@ def _scope_schema(hass: HomeAssistant, mode: str, values: Mapping[str, Any]) -> 
         fields[probatio.Required("corridor", default=corridor)] = selector.TextSelector(
             selector.TextSelectorConfig(multiline=True)
         )
-        fields[probatio.Required("buffer_km", default=values.get("buffer_km", 2))] = _number(0.1, 100)
+    if (distance := SCOPE_DISTANCES.get(mode)) is not None:
+        miles = distance.default_mi
+        if is_existing_mode or distance.miles_key in values:
+            try:
+                miles = distance.miles(values)
+            except ValueError:
+                pass  # Provide an editable default if the stored distance was invalid.
+        fields[probatio.Required(distance.miles_key, default=miles)] = _number(
+            MIN_SCOPE_DISTANCE_MI, distance.maximum_mi
+        )
     fields.update(
         {
             probatio.Required(
@@ -86,7 +95,9 @@ def _direction_option(value: object) -> str:
     )
 
 
-def _settings(mode: str, submitted: Mapping[str, Any]) -> tuple[dict[str, Any], str | None]:
+def _settings(
+    mode: str, submitted: Mapping[str, Any], previous: Mapping[str, Any] | None = None
+) -> tuple[dict[str, Any], str | None]:
     """Build plain config-entry JSON. Do not persist coordinates from unused modes."""
     values = dict(submitted)
     values["mode"] = mode
@@ -104,6 +115,20 @@ def _settings(mode: str, submitted: Mapping[str, Any]) -> tuple[dict[str, Any], 
         return values, "missing_feeds"
     values["sources"] = list(dict.fromkeys(sources))
     try:
+        if (distance := SCOPE_DISTANCES.get(mode)) is not None:
+            values.setdefault(distance.miles_key, distance.default_mi)
+            miles = distance.miles(values)
+            original_km = (
+                distance.unchanged_legacy_kilometers(previous, miles)
+                if previous is not None and previous.get("mode", "radius") == mode
+                else None
+            )
+            # Preserve the existing boundary if the user only edited other options.
+            if original_km is not None:
+                values[distance.legacy_key] = original_km
+                del values[distance.miles_key]
+            else:
+                values[distance.miles_key] = miles
         scope = Scope.create(values)
     except ScopeInputError as err:
         return values, err.translation_key
@@ -287,13 +312,21 @@ class ScopeOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_scope(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Replace options so cleared filters and unused geometry are discarded."""
+        previous = self.config_entry.options
         error = None
         if user_input is not None:
-            options, error = await self.hass.async_add_executor_job(_settings, self._mode, user_input)
+            options, error = await self.hass.async_add_executor_job(
+                _settings, self._mode, user_input, previous
+            )
             if not error:
                 return self.async_create_entry(title="", data=options)
         return self.async_show_form(
             step_id="scope",
-            data_schema=_scope_schema(self.hass, self._mode, user_input or self.config_entry.options),
+            data_schema=_scope_schema(
+                self.hass,
+                self._mode,
+                user_input or previous,
+                is_existing_mode=self._mode == previous.get("mode", "radius"),
+            ),
             errors={"base": error} if error else {},
         )

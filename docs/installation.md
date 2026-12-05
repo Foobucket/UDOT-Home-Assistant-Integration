@@ -48,11 +48,11 @@ Continue to [add your first scope](#add-your-first-scope).
 
 ## Add your first scope
 
-A scope is the area or route you follow. For a first check on I-15, put a **10 km** radius around a familiar stretch.
+A scope is the area or route you follow. For a first check on I-15, try a **6-mile** radius around a familiar stretch.
 
 1. In **Settings → Devices & services → Add integration**, select **UDOT Utah**. [Open the setup form in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=udot_utah)
 2. Enter the **UDOT Traffic Developer API Key** and a **Scope name** such as `I-15 near home`. Set **Geographic coverage** to **Radius around a location**.
-3. Place the **Location** pin and enter **Radius (km)**. **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras** are selected initially. Save the scope with the feeds you want.
+3. Place the **Location** pin and enter **Radius (mi)**. **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras** are selected initially. Save the scope with the feeds you want.
 
 To keep a canyon road on a separate dashboard, add UDOT Utah again and choose **Route corridor** with the same key. [Scope choices and route examples](user-guide.md#choose-what-to-monitor)
 

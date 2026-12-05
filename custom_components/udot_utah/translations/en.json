@@ -15,9 +15,9 @@
         "description": "Choose your feeds and where to look for reports. The record limit applies to individual entities. Counts and actions include all matches.",
         "data": {
           "location": "Location",
-          "radius_km": "Radius (km)",
+          "radius_mi": "Radius (mi)",
           "corridor": "Corridor GeoJSON",
-          "buffer_km": "Corridor buffer (km)",
+          "buffer_mi": "Corridor buffer (mi)",
           "roads": "Road filter",
           "direction": "Direction filter",
           "is_unlocated_included": "Include records without location",
@@ -79,9 +79,9 @@
         "description": "Choose your feeds and where to look for reports. The record limit applies to individual entities. Counts and actions include all matches.",
         "data": {
           "location": "Location",
-          "radius_km": "Radius (km)",
+          "radius_mi": "Radius (mi)",
           "corridor": "Corridor GeoJSON",
-          "buffer_km": "Corridor buffer (km)",
+          "buffer_mi": "Corridor buffer (mi)",
           "roads": "Road filter",
           "direction": "Direction filter",
           "is_unlocated_included": "Include records without location",

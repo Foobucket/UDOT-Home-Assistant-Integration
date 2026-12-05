@@ -4,6 +4,15 @@
 
 [Overview](README.md) · [Installation](docs/installation.md) · [All releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
 
+## 1.2.0
+
+**Upgrading** preserves each saved scope’s coverage and the entities that dashboards and automations use.
+
+- Set up a radius or corridor buffer in miles. New scopes start at 30 miles for a radius or 1 mile on each side of a corridor.
+- Read map-marker distances in miles from your Home Assistant home. Road weather temperature and wind sensors default to °F and mph, with support for individual sensor unit choices.
+- Briefings and report lookups include measurement units when known. Mountain-pass elevation and visibility use feet and miles when UDOT specifies units for those readings.
+- Follow Utah route maps and mile-based examples in the README, installation guide, and user guide.
+
 ## 1.1.1
 
 This documentation release adds an illustrated Utah road atlas to the README and guides.

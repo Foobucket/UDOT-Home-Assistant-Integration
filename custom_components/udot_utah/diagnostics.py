@@ -10,6 +10,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 
 from .definitions import DOMAIN, FEEDS
+from .scope import SCOPE_DISTANCES
 
 if TYPE_CHECKING:
     from . import UdotConfigEntry
@@ -22,11 +23,16 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: UdotCon
     raw_sources = options.get("sources", tuple(FEEDS))
     enabled = [key for key in FEEDS if isinstance(raw_sources, (tuple, list)) and key in raw_sources]
     configured: dict[str, Any] = {"sources": enabled}
-    if options.get("mode") in ("radius", "corridor", "statewide"):
-        configured["mode"] = options["mode"]
-    for field in ("radius_km", "buffer_km", "record_limit"):
-        if type(options.get(field)) in (int, float):
-            configured[field] = options[field]
+    mode = options.get("mode", "radius")
+    if mode in ("radius", "corridor", "statewide"):
+        configured["mode"] = mode
+        if (distance := SCOPE_DISTANCES.get(mode)) is not None:
+            try:
+                configured[distance.miles_key] = distance.miles(options)
+            except ValueError:
+                pass  # Leave invalid distance values out of the public settings.
+    if type(options.get("record_limit")) in (int, float):
+        configured["record_limit"] = options["record_limit"]
     roads = options.get("roads", "")
     configured["road_filter_count"] = (
         sum(bool(name.strip()) for name in roads.split(",")) if isinstance(roads, str) else None

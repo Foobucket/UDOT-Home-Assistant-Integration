@@ -12,7 +12,7 @@ from math import isfinite
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.const import PERCENTAGE, Platform, UnitOfSpeed, UnitOfTemperature
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
@@ -27,7 +27,7 @@ from .entities import (
     SelectedRecordEntity,
     async_discover_entities,
 )
-from .records import TrafficRecord
+from .records import STATION_MEASUREMENT_UNITS, TrafficRecord
 from .reports import get_public_value, get_report_phase, get_report_windows
 
 if TYPE_CHECKING:
@@ -54,19 +54,14 @@ class _Measurement:
     field: str
     name: str
     device_class: SensorDeviceClass | None = None
-    unit: str | None = None
 
 
 _STATION_MEASUREMENTS = (
-    _Measurement(
-        "air_temperature", "Air temperature", SensorDeviceClass.TEMPERATURE, UnitOfTemperature.FAHRENHEIT
-    ),
-    _Measurement(
-        "surface_temp", "Road temperature", SensorDeviceClass.TEMPERATURE, UnitOfTemperature.FAHRENHEIT
-    ),
-    _Measurement("relative_humidity", "Humidity", SensorDeviceClass.HUMIDITY, PERCENTAGE),
-    _Measurement("wind_speed_avg", "Wind speed", SensorDeviceClass.WIND_SPEED, UnitOfSpeed.MILES_PER_HOUR),
-    _Measurement("wind_speed_gust", "Wind gust", SensorDeviceClass.WIND_SPEED, UnitOfSpeed.MILES_PER_HOUR),
+    _Measurement("air_temperature", "Air temperature", SensorDeviceClass.TEMPERATURE),
+    _Measurement("surface_temp", "Road temperature", SensorDeviceClass.TEMPERATURE),
+    _Measurement("relative_humidity", "Humidity", SensorDeviceClass.HUMIDITY),
+    _Measurement("wind_speed_avg", "Wind speed", SensorDeviceClass.WIND_SPEED),
+    _Measurement("wind_speed_gust", "Wind gust", SensorDeviceClass.WIND_SPEED),
 )
 _PARKING_CAPACITY = (
     _Measurement("car_stalls", "Car parking capacity"),
@@ -87,6 +82,7 @@ async def async_setup_entry(
     )
 
     registry = er.async_get(hass)
+    _async_update_station_unit_defaults(entry, registry)
 
     def is_registered(record: TrafficRecord, field: str) -> bool:
         """Keep a previously discovered reading when the source no longer supplies it."""
@@ -110,6 +106,22 @@ async def async_setup_entry(
                 yield EntitySpec(field, partial(_PublishedText, entry, record, field, name))
 
     async_discover_entities(entry, create_sensors)
+
+
+def _async_update_station_unit_defaults(entry: UdotConfigEntry, registry: er.EntityRegistry) -> None:
+    """Apply the integration's default units to existing station sensors on upgrade."""
+    prefix = f"{entry.entry_id}:weatherstations:"
+    default_options = f"{Platform.SENSOR}.private"
+    unit_key = "suggested_unit_of_measurement"
+    for item in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if item.domain != Platform.SENSOR or item.platform != DOMAIN or not item.unique_id.startswith(prefix):
+            continue
+        if (unit := STATION_MEASUREMENT_UNITS.get(item.unique_id.rsplit(":", 1)[-1])) is None:
+            continue
+        current = item.options.get(default_options, {})
+        if current.get(unit_key) != unit:
+            # HA stores its initial suggestion separately from any explicit per-entity unit.
+            registry.async_update_entity_options(item.entity_id, default_options, {**current, unit_key: unit})
 
 
 class _MatchingRecords(FeedEntity, SensorEntity):
@@ -211,6 +223,8 @@ class _Report(SelectedRecordEntity, SensorEntity):
             "data_status": "complete" if self.feed and self.feed.is_available else "incomplete",
             "report": get_public_value(record.attributes),
         }
+        if record.measurement_units:
+            attributes["measurement_units"] = dict(record.measurement_units)
         if record.source in {"events", "alerts"}:
             attributes["published_window_phase"] = get_report_phase(record, datetime.now(UTC))
         return attributes
@@ -240,7 +254,8 @@ class _MeasuredValue(SelectedRecordEntity, SensorEntity):
         super().__init__(entry, record, measurement.field, f"{record.title} {measurement.name}")
         self._field = measurement.field
         self._attr_device_class = measurement.device_class
-        self._attr_native_unit_of_measurement = measurement.unit
+        self._attr_native_unit_of_measurement = STATION_MEASUREMENT_UNITS.get(measurement.field)
+        self._attr_suggested_unit_of_measurement = self._attr_native_unit_of_measurement
 
     @property
     def native_value(self) -> int | float | None:
@@ -279,7 +294,7 @@ def _forecast_text(value: object) -> str | None:
 
 
 class _PublishedText(SelectedRecordEntity, SensorEntity):
-    """Preserve source observations that lack a documented numeric unit."""
+    """Keep optional observations in a text sensor with a unit when known."""
 
     _attr_entity_registry_enabled_default = False
 
@@ -290,5 +305,10 @@ class _PublishedText(SelectedRecordEntity, SensorEntity):
 
     @property
     def native_value(self) -> str | None:
-        """Expose the reading without suggesting a standard measurement unit."""
-        return _as_text(record.attributes.get(self._field)) if (record := self.record) is not None else None
+        """Display converted units for explicitly labeled measurements."""
+        if (record := self.record) is None:
+            return None
+        value = record.attributes.get(self._field)
+        if (unit := record.measurement_units.get(self._field)) and isinstance(value, int | float):
+            return f"{value:g} {unit}"
+        return _as_text(value)

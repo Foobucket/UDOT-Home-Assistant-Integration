@@ -11,6 +11,14 @@ from math import isfinite
 from types import MappingProxyType
 from typing import Any
 
+from homeassistant.const import PERCENTAGE, UnitOfLength, UnitOfSpeed, UnitOfTemperature
+from homeassistant.util.unit_conversion import (
+    BaseUnitConverter,
+    DistanceConverter,
+    SpeedConverter,
+    TemperatureConverter,
+)
+
 from .definitions import FEEDS
 
 type Coordinate = tuple[float, float]
@@ -30,17 +38,12 @@ _FIELD_CASE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _FIELD_SEPARATOR = re.compile(r"[^a-z0-9]+")
 _SIGN_BREAK = re.compile(r"<br\s*/?\s*>", re.IGNORECASE)
 _SIGN_TAG = re.compile(r"</?msg\s*>", re.IGNORECASE)
+_UNIT_READING = re.compile(r"([+-]?(?:[\d,]+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*([^\d\s].*)", re.IGNORECASE)
+_GROUPED_READING = re.compile(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?")
 _FLAG_FIELDS = frozenset({"is_full_closure", "high_importance", "send_notification"})
 _TIME_FIELDS = frozenset(
     {"last_updated", "reported", "start_date", "planned_end_date", "end_date", "start_time", "end_time"}
 )
-_STATION_UNITS = {
-    "air_temperature": ("°f", "f"),
-    "surface_temp": ("°f", "f"),
-    "relative_humidity": ("%",),
-    "wind_speed_avg": ("mph",),
-    "wind_speed_gust": ("mph",),
-}
 _LABEL_FIELDS = {
     "alerts": ("message",),
     "cameras": ("location", "roadway"),
@@ -52,6 +55,73 @@ _LABEL_FIELDS = {
     "roadconditions": ("roadway_name",),
     "snowplows": ("name",),
     "weatherstations": ("station_name",),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _Quantity:
+    """Describe the published unit and recognized source units for one dimension."""
+
+    unit: str
+    source_units: Mapping[str, str]
+    converter: type[BaseUnitConverter] | None = None
+
+
+_TEMPERATURE = _Quantity(
+    UnitOfTemperature.FAHRENHEIT,
+    {
+        "°f": UnitOfTemperature.FAHRENHEIT,
+        "f": UnitOfTemperature.FAHRENHEIT,
+        "fahrenheit": UnitOfTemperature.FAHRENHEIT,
+        "°c": UnitOfTemperature.CELSIUS,
+        "c": UnitOfTemperature.CELSIUS,
+        "celsius": UnitOfTemperature.CELSIUS,
+    },
+    TemperatureConverter,
+)
+_SPEED = _Quantity(
+    UnitOfSpeed.MILES_PER_HOUR,
+    {
+        "mph": UnitOfSpeed.MILES_PER_HOUR,
+        "mi/h": UnitOfSpeed.MILES_PER_HOUR,
+        "km/h": UnitOfSpeed.KILOMETERS_PER_HOUR,
+        "kph": UnitOfSpeed.KILOMETERS_PER_HOUR,
+        "m/s": UnitOfSpeed.METERS_PER_SECOND,
+    },
+    SpeedConverter,
+)
+_LENGTH_UNITS = {
+    "mi": UnitOfLength.MILES,
+    "mile": UnitOfLength.MILES,
+    "miles": UnitOfLength.MILES,
+    "ft": UnitOfLength.FEET,
+    "foot": UnitOfLength.FEET,
+    "feet": UnitOfLength.FEET,
+    "km": UnitOfLength.KILOMETERS,
+    "m": UnitOfLength.METERS,
+}
+_HUMIDITY = _Quantity(PERCENTAGE, {"%": PERCENTAGE, "percent": PERCENTAGE})
+_STATION_QUANTITIES = {
+    "air_temperature": _TEMPERATURE,
+    "surface_temp": _TEMPERATURE,
+    "relative_humidity": _HUMIDITY,
+    "wind_speed_avg": _SPEED,
+    "wind_speed_gust": _SPEED,
+}
+STATION_MEASUREMENT_UNITS = MappingProxyType(
+    {field: quantity.unit for field, quantity in _STATION_QUANTITIES.items()}
+)
+# UDOT documents the names of these readings without giving a unit for bare values.
+_QUANTITIES_REQUIRING_UNITS = {
+    "weatherstations": {"dewpoint_temp": _TEMPERATURE, "sub_surface_temp": _TEMPERATURE},
+    "mountainpasses": {
+        "air_temperature": _TEMPERATURE,
+        "surface_temp": _TEMPERATURE,
+        "wind_speed": _SPEED,
+        "wind_gust": _SPEED,
+        "visibility": _Quantity(UnitOfLength.MILES, _LENGTH_UNITS, DistanceConverter),
+        "max_elevation": _Quantity(UnitOfLength.FEET, _LENGTH_UNITS, DistanceConverter),
+    },
 }
 
 
@@ -104,10 +174,12 @@ class TrafficRecord:
     geometry: Geometry
     # Source details participate in equality, but immutable mappings aren't hashable.
     attributes: Mapping[str, Any] = field(hash=False)
+    measurement_units: Mapping[str, str] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
-        """Ensure shared report attributes cannot be changed by a consumer."""
+        """Protect shared source attributes and measurement units from mutation."""
         object.__setattr__(self, "attributes", _immutable(self.attributes))
+        object.__setattr__(self, "measurement_units", MappingProxyType(dict(self.measurement_units)))
 
 
 def read_number(value: object) -> float | None:
@@ -308,19 +380,33 @@ def _normalize_views(value: object) -> tuple[Mapping[str, Any], ...]:
     return tuple(views)
 
 
-def _normalize_readings(fields: dict[str, Any], source: str) -> None:
+def _read_quantity(value: object, quantity: _Quantity, *, has_default_unit: bool) -> float | None:
+    """Convert known numeric or explicitly labeled values to the public unit."""
+    if has_default_unit and (reading := read_number(value)) is not None:
+        return reading
+    if not isinstance(value, str) or (match := _UNIT_READING.fullmatch(value.strip())) is None:
+        return None
+    magnitude, suffix = match.groups()
+    if "," in magnitude:
+        if _GROUPED_READING.fullmatch(magnitude) is None:
+            return None
+        magnitude = magnitude.replace(",", "")
+    unit = quantity.source_units.get(suffix.casefold().replace(" ", ""))
+    reading = read_number(magnitude)
+    if reading is None or unit is None:
+        return None
+    if quantity.converter is None or unit == quantity.unit:
+        return reading
+    return read_number(quantity.converter.convert(reading, unit, quantity.unit))
+
+
+def _normalize_readings(fields: dict[str, Any], source: str) -> dict[str, str]:
     """Decode quantities with documented units and present rotating sign text."""
+    units: dict[str, str] = {}
     if source == "weatherstations":
-        for name, suffixes in _STATION_UNITS.items():
-            raw = fields.get(name)
-            if isinstance(raw, str):
-                reading = raw.strip().casefold()
-                for suffix in suffixes:
-                    if reading.endswith(suffix):
-                        reading = reading.removesuffix(suffix).strip()
-                        break
-                if (number := read_number(reading)) is not None:
-                    fields[name] = number
+        for name, quantity in _STATION_QUANTITIES.items():
+            if (reading := _read_quantity(fields.get(name), quantity, has_default_unit=True)) is not None:
+                fields[name], units[name] = reading, quantity.unit
     elif source == "restareas":
         for name in ("car_stalls", "truck_stalls"):
             if name in fields:
@@ -334,6 +420,10 @@ def _normalize_readings(fields: dict[str, Any], source: str) -> None:
         fields["message_text"] = tuple(
             unescape(_SIGN_TAG.sub("", _SIGN_BREAK.sub("\n", message))).strip() for message in messages
         )
+    for name, quantity in _QUANTITIES_REQUIRING_UNITS.get(source, {}).items():
+        if (reading := _read_quantity(fields.get(name), quantity, has_default_unit=False)) is not None:
+            fields[name], units[name] = reading, quantity.unit
+    return units
 
 
 def _read_record(source: str, raw: dict[str, Any]) -> TrafficRecord:
@@ -361,7 +451,7 @@ def _read_record(source: str, raw: dict[str, Any]) -> TrafficRecord:
     ):
         raise MalformedFeed("UDOT supplied an invalid list of forecast periods")
 
-    _normalize_readings(fields, source)
+    measurement_units = _normalize_readings(fields, source)
     if place is None and not lines and source != "snowplows":
         place = anchor
     longitude, latitude = place or (None, None)
@@ -379,6 +469,7 @@ def _read_record(source: str, raw: dict[str, Any]) -> TrafficRecord:
         _label(fields, "direction_of_travel", "direction", "bearing"),
         lines,
         MappingProxyType(fields),
+        measurement_units,
     )
 
 

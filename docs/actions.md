@@ -22,11 +22,13 @@ All three actions read a loaded scope’s cached reports, including matches beyo
 | `matching_records` | The total number of reports that match your scope. |
 | `selected_records` | The number selected for individual entities by your scope’s setting. |
 | `omitted_records` | Matches whose details did not fit the request’s record or response size limits. |
-| `records` | The included report details, with `id`, `title`, `roadway`, `direction`, and `attributes`. |
+| `records` | The included details, with `id`, `title`, `roadway`, `direction`, `attributes`, and `measurement_units` when applicable. |
 
 For a healthy feed, `matching_records: 0` means no reports match. An unavailable feed returns null counts and an empty `records` list. Healthy Events also includes `event_phases`, the counts by published schedule phase, and `is_full_closure_reported`, which may be null when the closure flag is unknown.
 
 Individual Events and Alerts have `phase` and `published_windows`. Each window contains `title`, `start` and `end`. The phase can be `within_published_window`, `scheduled`, `past_published_window`, or `unknown`. Use the phase to read the reported timing and the flag or lane details to read the reported impact.
+
+On report details, `measurement_units` maps names in `attributes` to `°F`, `mph`, `%`, `mi`, or `ft`. For example, a Mountain passes report can pair `attributes.max_elevation: 8200` with `measurement_units.max_elevation: ft`. A road weather station can pair `attributes.air_temperature: 32` with `measurement_units.air_temperature: °F`. The map appears when at least one measurement has a known unit. Readings whose units are unspecified stay as reported.
 
 ## Export road report geometry
 
@@ -44,7 +46,7 @@ data:
 response_variable: road_map
 ```
 
-The response is a GeoJSON `FeatureCollection`. Each feature is a complete `Point`, `LineString`, or `MultiLineString` with coordinates in `[longitude, latitude]` order. Features carry `source`, `title`, `roadway`, and `direction` in `properties`. A plow’s latest published fix is a point with `geometry_role: reported_position`. Optional lines carry `reported_trail` or `reported_detour`.
+The response is a GeoJSON `FeatureCollection`. Each feature is a complete `Point`, `LineString`, or `MultiLineString` with decimal-degree coordinates in `[longitude, latitude]` order. Features carry `source`, `title`, `roadway`, and `direction` in `properties`. A plow’s latest published fix is a point with `geometry_role: reported_position`. Optional lines carry `reported_trail` or `reported_detour`.
 
 The export takes one candidate per feed in turn, giving primary features priority over extra trail or detour lines. `omitted` counts otherwise eligible features skipped by the limits. `unavailable_feeds` lists sources without a complete usable result. Reports with no exportable geometry contribute no candidate. Each action response is bounded to 1 MiB. The geometry export has a further limit of 30,000 positions and skips a feature if the whole feature cannot fit.
 
@@ -52,7 +54,7 @@ The export takes one candidate per feed in turn, giving primary features priorit
 
 **Get traffic report** is `udot_utah.get_report` in YAML. Supply `source` and the report’s `record_id` as a string or integer of up to 256 characters. Use the ID from a briefing or change event.
 
-The response includes `source`, `record_id`, `is_available`, `found`, and `record`. Check both `is_available` and `found` before reading `record`. A report may have left your scope since the last change event. A missing or unavailable record has `record: null`. If one report exceeds the response size limit, the result preserves its ID and title and sets `details_omitted: true`.
+The response includes `source`, `record_id`, `is_available`, `found`, and `record`. Check both `is_available` and `found` before reading `record`. The record uses the same detail fields and measurement units as a briefing. A report may have left your scope since the last change event. A missing or unavailable record has `record: null`. If one report exceeds the response size limit, the result preserves its ID and title and sets `details_omitted: true`.
 
 ## Record change events
 

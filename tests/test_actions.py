@@ -30,6 +30,43 @@ def _feed(records):
     return ScopeFeed(FeedSnapshot(records, True), records, (), {})
 
 
+def test_action_details_describe_normalized_us_measurements():
+    """Publish structured unit metadata with compatible attribute keys and unchanged coordinates."""
+    records = normalize_records(
+        "mountainpasses",
+        [
+            {
+                "Id": 5,
+                "Latitude": 40.75,
+                "Longitude": -111.9,
+                "Visibility": "1.609344 km",
+                "MaxElevation": "1,000 m",
+                "WindGust": "32.18688 km/h",
+                "SurfaceTemp": "0 °C",
+                "WindSpeed": "14",
+            }
+        ],
+    )
+    data = {"mountainpasses": _feed(records)}
+    detail = actions.get_report(data, source="mountainpasses", record_id=5)["record"]
+    brief = actions.get_briefing(data, limit=1)["sources"]["mountainpasses"]["records"][0]
+
+    assert brief == detail
+    assert detail["measurement_units"] == {
+        "visibility": "mi",
+        "max_elevation": "ft",
+        "wind_gust": "mph",
+        "surface_temp": "°F",
+    }
+    assert detail["attributes"]["visibility"] == pytest.approx(1)
+    assert detail["attributes"]["max_elevation"] == pytest.approx(3280.839895)
+    assert detail["attributes"]["wind_gust"] == pytest.approx(20)
+    assert detail["attributes"]["surface_temp"] == pytest.approx(32)
+    assert detail["attributes"]["wind_speed"] == "14"
+    feature = actions.get_geojson(data, limit=1)["features"][0]
+    assert feature["geometry"]["coordinates"] == [-111.9, 40.75]
+
+
 async def test_response_actions_require_admin_for_user_calls(hass, udot_api):
     """An account that can see the summary still cannot read its uncapped details."""
     entry = await _add_scope(hass, "Traffic desk", ["events", "weatherstations"], record_limit=1)

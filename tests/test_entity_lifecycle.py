@@ -9,7 +9,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity, async_should_expose
-from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    EVENT_CORE_CONFIG_UPDATE,
+    STATE_OFF,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfSpeed,
+    UnitOfTemperature,
+)
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import EntityPlatform
@@ -95,12 +102,61 @@ async def test_optional_measurement_keeps_registry_entry_when_reading_disappears
     await _refresh(hass, entry)
     reading = _entity(hass, entry, "sensor", "weatherstations:505:surface_temp")
     state = hass.states.get(reading.entity_id)
-    assert state.attributes["unit_of_measurement"] == "°C"
-    assert float(state.state) == pytest.approx(-17.7777777778)
+    assert state.attributes["unit_of_measurement"] == UnitOfTemperature.FAHRENHEIT
+    assert float(state.state) == 0
     reports["weatherstations"][0]["SurfaceTemp"] = None
     await _refresh(hass, entry)
     assert hass.states.get(reading.entity_id).state == STATE_UNKNOWN
     assert registry.async_get(reading.entity_id).id == reading.id
+
+
+async def test_station_unit_upgrade_preserves_user_preference_and_entity_identity(hass, udot_api) -> None:
+    """Update old automatically selected units while honoring an explicit Home Assistant option."""
+    entry = await _add_scope(hass, "US road weather", ["weatherstations"], record_limit=1)
+    temperature = _entity(hass, entry, "sensor", "weatherstations:505:air_temperature")
+    wind = _entity(hass, entry, "sensor", "weatherstations:505:wind_speed_avg")
+    report = _entity(hass, entry, "sensor", "weatherstations:505:report")
+    registry = er.async_get(hass)
+    assert (
+        hass.states.get(temperature.entity_id).attributes["unit_of_measurement"]
+        == UnitOfTemperature.FAHRENHEIT
+    )
+    assert hass.states.get(wind.entity_id).attributes["unit_of_measurement"] == UnitOfSpeed.MILES_PER_HOUR
+    registry.async_update_entity_options(
+        temperature.entity_id, "sensor.private", {"suggested_unit_of_measurement": UnitOfTemperature.CELSIUS}
+    )
+    registry.async_update_entity_options(
+        wind.entity_id, "sensor.private", {"suggested_unit_of_measurement": UnitOfSpeed.KILOMETERS_PER_HOUR}
+    )
+    registry.async_update_entity_options(
+        wind.entity_id, "sensor", {"unit_of_measurement": UnitOfSpeed.KILOMETERS_PER_HOUR}
+    )
+    registry.async_update_entity_options(temperature.entity_id, "conversation", {"should_expose": False})
+    await hass.async_block_till_done()
+    assert (
+        hass.states.get(temperature.entity_id).attributes["unit_of_measurement"] == UnitOfTemperature.CELSIUS
+    )
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    migrated = registry.async_get(temperature.entity_id)
+    assert migrated.id == temperature.id
+    assert migrated.options["conversation"] == {"should_expose": False}
+    assert (
+        hass.states.get(temperature.entity_id).attributes["unit_of_measurement"]
+        == UnitOfTemperature.FAHRENHEIT
+    )
+    assert registry.async_get(wind.entity_id).options["sensor.private"]["suggested_unit_of_measurement"] == (
+        UnitOfSpeed.MILES_PER_HOUR
+    )
+    assert (
+        hass.states.get(wind.entity_id).attributes["unit_of_measurement"] == UnitOfSpeed.KILOMETERS_PER_HOUR
+    )
+    assert hass.states.get(report.entity_id).attributes["measurement_units"] == {
+        "air_temperature": UnitOfTemperature.FAHRENHEIT,
+        "wind_speed_avg": UnitOfSpeed.MILES_PER_HOUR,
+    }
 
 
 async def test_unchanged_reports_are_not_written_again(hass, udot_api) -> None:
@@ -227,18 +283,23 @@ async def test_phase_and_calendar_advance_without_feed_poll(hass, udot_api, monk
     assert len(requests) == request_count
 
 
-async def test_map_distance_follows_home_assistant_units(hass, udot_api) -> None:
-    """Recompute native distance and its unit if the HA settings change."""
+async def test_map_distance_uses_miles_and_follows_home_location(hass, udot_api) -> None:
+    """Keep miles across unit settings and recalculate when the home position moves."""
     entry = await _add_scope(hass, "Map units", ["events"], record_limit=2)
     marker = _entity(hass, entry, "geo_location", "events:102:map")
     metric = hass.states.get(marker.entity_id)
-    assert metric.attributes["unit_of_measurement"] == "km"
+    assert metric.attributes["unit_of_measurement"] == "mi"
+    assert float(metric.state) == pytest.approx(1.4)
     hass.config.units = US_CUSTOMARY_SYSTEM
     hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE)
     await hass.async_block_till_done()
     customary = hass.states.get(marker.entity_id)
     assert customary.attributes["unit_of_measurement"] == "mi"
-    assert float(customary.state) == pytest.approx(float(metric.state) / 1.609344, abs=0.1)
+    assert customary.state == metric.state
+    hass.config.latitude = 40.77
+    hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE)
+    await hass.async_block_till_done()
+    assert float(hass.states.get(marker.entity_id).state) == 0
 
 
 def test_line_only_marker_uses_distance_midpoint() -> None:

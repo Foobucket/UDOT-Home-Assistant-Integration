@@ -120,6 +120,7 @@ async def test_scope_defaults_invalid_corridor_and_clearing_existing_filters(has
     assert entry.options["sources"] == default_sources
     assert entry.options["roads"] == "I-15"
     assert entry.options["direction"] == "eastbound"
+    assert entry.options["buffer_mi"] == 1
     assert loads(entry.options["corridor"]) == {"type": "MultiLineString", "coordinates": [line]}
 
     form = await hass.config_entries.options.async_init(entry.entry_id)
@@ -136,7 +137,55 @@ async def test_scope_defaults_invalid_corridor_and_clearing_existing_filters(has
     assert entry.options["sources"] == default_sources
     assert entry.options["latitude"] == 40.6
     assert entry.options["longitude"] == -112.1
-    assert set(entry.options).isdisjoint({"corridor", "buffer_km", "roads", "direction"})
+    assert set(entry.options).isdisjoint({"corridor", "buffer_mi", "buffer_km", "roads", "direction"})
+
+
+@pytest.mark.parametrize(
+    ("mode", "legacy_key", "miles_key", "kilometers", "displayed_miles"),
+    [
+        ("radius", "radius_km", "radius_mi", 0.1, 0.062137),
+        ("corridor", "buffer_km", "buffer_mi", 100, 62.137119),
+    ],
+)
+async def test_legacy_scope_keeps_exact_coverage_until_edited(
+    hass, udot_api, mode, legacy_key, miles_key, kilometers, displayed_miles
+):
+    """An unchanged options save preserves the old boundary and accepts new mile inputs."""
+    entry = await _add_scope(hass, "Legacy roads", ["events"], record_limit=2)
+    legacy = dict(entry.options)
+    del legacy["radius_mi"]
+    legacy.update(mode=mode)
+    legacy[legacy_key] = kilometers
+    if mode == "corridor":
+        del legacy["latitude"], legacy["longitude"]
+        legacy["corridor"] = dumps({"type": "LineString", "coordinates": [[-112, 40], [-111, 40]]})
+    hass.config_entries.async_update_entry(entry, options=legacy)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert getattr(entry.runtime_data.scope, legacy_key) == kilometers
+    diagnostic_settings = (await async_get_config_entry_diagnostics(hass, entry))["settings"]
+    assert diagnostic_settings[miles_key] == displayed_miles
+    assert legacy_key not in diagnostic_settings
+
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    flow_id = form["flow_id"]
+    form = await hass.config_entries.options.async_configure(flow_id, {"mode": mode})
+    assert form["data_schema"]({})[miles_key] == displayed_miles
+    result = await hass.config_entries.options.async_configure(flow_id, {"record_limit": 3})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.options[legacy_key] == kilometers
+    assert miles_key not in entry.options
+    assert getattr(entry.runtime_data.scope, legacy_key) == kilometers
+
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    flow_id = form["flow_id"]
+    await hass.config_entries.options.async_configure(flow_id, {"mode": mode})
+    result = await hass.config_entries.options.async_configure(flow_id, {miles_key: 12.5})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.options[miles_key] == 12.5
+    assert legacy_key not in entry.options
+    assert getattr(entry.runtime_data.scope, legacy_key) == 12.5 * 1.609344
 
 
 async def test_unloaded_scope_diagnostics_return_only_public_configuration(hass, udot_api):
@@ -155,6 +204,7 @@ async def test_unloaded_scope_diagnostics_return_only_public_configuration(hass,
     assert "gateway" not in result
     assert result["settings"]["sources"] == ["events"]
     assert result["settings"]["mode"] == "radius"
+    assert result["settings"]["radius_mi"] == 15
     assert {"location", "latitude", "longitude", "roads", "corridor", "direction"}.isdisjoint(
         result["settings"]
     )

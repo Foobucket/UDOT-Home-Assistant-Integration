@@ -1,46 +1,24 @@
 <!-- Copyright 2026 - Foobucket -->
-<svg xmlns="http://www.w3.org/2000/svg" width="870" height="238" viewBox="0 0 870 238" role="img" aria-labelledby="title desc">
-  <title id="title">Three ways to choose a Utah scope</title>
-  <desc id="desc">A radius includes an area around a point. A corridor follows the route along its entire length. Statewide covers Utah and uses a point to rank individual records.</desc>
-  <defs>
-    <g id="streets"><path fill="#d8e4d6" d="M0 0h246v130H0z"/>
-      <path d="M0 25q30-7 58-3t52-17l18-10H0z" fill="#a7c9c0"/>
-      <path d="M179-4q18 31 4 49t0 33q19 14 5 34l-17 24h89V0z" fill="#bed0b4"/>
-      <g fill="none" stroke="#96b299" stroke-width="1.3">
-        <path d="M195-4q20 27 7 50t3 34q13 11-2 36l-17 22m23-140q17 28 5 48t3 34q15 13-1 39l-16 24m24-145q16 27 6 45t2 38q18 17 5 36l-19 28"/>
-      </g>
-      <g stroke="#fff8db" stroke-width="3.2" fill="none">
-        <path d="M-8 91q56-4 91-26t70-22l99-8M69-7q17 33 39 53l31 30 41 62M4 22l37 39 28 75"/>
-      </g>
-      <path d="M-8 112q48-15 67-33t47-20q36-1 60-22t80-26" fill="none" stroke="#758c7f" stroke-width="7" stroke-linecap="round"/>
-      <path d="M-8 112q48-15 67-33t47-20q36-1 60-22t80-26" fill="none" stroke="#f6e5b6" stroke-width="3.4" stroke-linecap="round"/></g>
-    <clipPath id="panel"><rect width="246" height="130" rx="7"/></clipPath>
-    <g id="pin"><circle r="7" fill="#914829" stroke="#fff6db" stroke-width="3"/><circle r="2" fill="#fff6db"/></g>
-    <g id="report"><path d="m0-4.8 4.8 4.8L0 4.8-4.8 0z" fill="#203f40" stroke="#fff8db" stroke-width="1.1"/></g>
-  </defs>
-  <rect width="870" height="238" rx="12" fill="#f7efdf"/>
-  <g font-family="Arial, sans-serif" font-size="22" font-weight="700" fill="#204644"><text x="27" y="40">Radius</text>
-    <text x="309" y="40">Corridor</text>
-    <text x="591" y="40">Statewide</text></g>
-  <g transform="translate(27 54)" clip-path="url(#panel)">
-    <use href="#streets"/>
-    <circle cx="112" cy="64" r="43" fill="#e9ac68" fill-opacity=".53" stroke="#9a4a2f" stroke-width="2.5" stroke-dasharray="6 3"/>
-    <use href="#report" x="90" y="52"/><use href="#report" x="140" y="65"/><use href="#pin" x="112" y="64"/>
-  </g>
-  <g transform="translate(309 54)" clip-path="url(#panel)">
-    <use href="#streets"/>
-    <path d="M38 96q13-7 21-17 20-20 47-20 34 0 60-22 12-10 27-15" stroke="#ad582f" stroke-width="29" opacity=".36" fill="none" stroke-linecap="round"/>
-    <path d="M38 96q13-7 21-17 20-20 47-20 34 0 60-22 12-10 27-15" stroke="#97492e" stroke-width="3" fill="none" stroke-linecap="round"/>
-    <use href="#pin" x="38" y="96"/><use href="#pin" x="193" y="22"/><use href="#report" x="124" y="50"/>
-  </g>
-  <g transform="translate(591 54)" clip-path="url(#panel)">
-    <rect width="246" height="130" fill="#dce6d8"/>
-    <g stroke="#c5d3c6" stroke-width="1" fill="none"><path d="M0 28h246M0 63h246M0 100h246M49 0v130m50-130v130m50-130v130m50-130v130"/></g>
-    <path d="M77 8h54v22h35v91H77z" fill="#e6bd89" stroke="#955033" stroke-width="2.3" stroke-linejoin="round"/>
-    <path d="m102 11 7 13 3 19 8 11-5 10-1 11-13 14-4 13-12 14m12-14 15-11 5-8 21 1 18-6 9 3M78 36l21 .5 13 1 10-4 9-4" fill="none" stroke="#f9ead2" stroke-width="2.8"/>
-    <use href="#pin" x="113" y="40"/><use href="#report" x="86" y="114"/><use href="#report" x="144" y="90"/>
-  </g>
-  <g fill="#354f49" font-family="Arial, sans-serif" font-size="17.5">
-    <text x="27" y="215">Around a place</text><text x="309" y="215">Along a route</text><text x="591" y="215">Across Utah</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="216" viewBox="0 0 780 216" role="img" aria-labelledby="title desc">
+  <title id="title">Three ways to follow Utah roads</title>
+  <desc id="desc">A six-mile circle around a place, a one-mile buffer on each side of a route, and a map of the whole state. The scope diagrams are schematic.</desc>
+  <rect width="780" height="216" fill="#f7f2e5"/>
+  <path d="M260 20L260 196" fill="none" stroke="#c9c8b8" stroke-width="1" /><path d="M520 20L520 196" fill="none" stroke="#c9c8b8" stroke-width="1" />
+  <svg x="12" y="6" width="236" height="143" viewBox="0 0 236 143">
+    <circle cx="119" cy="78" r="57" fill="#dfebe1" stroke="#527b6a" stroke-dasharray="4 3" stroke-width="1.5"/>
+    <path d="M-12 133L43 119 73 99 103 101 113 92 126 92 152 71 180 68 223 42 253 37" fill="none" stroke="#a59e8d" stroke-width="2"/>
+    <path d="M119 78L175 78" fill="none" stroke="#a54127" stroke-width="1.5" /><text x="148" y="71" fill="#a54127" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="bold" text-anchor="middle">6 mi</text>
+    <circle cx="76" cy="99" r="4.5" stroke="#183e3e" stroke-width="1.7" fill="#183e3e"/><circle cx="45" cy="119" r="4.5" stroke="#183e3e" stroke-width="1.7" fill="#f7f2e5"/><circle cx="208" cy="51" r="4.5" stroke="#183e3e" stroke-width="1.7" fill="#f7f2e5"/>
+    <circle cx="119" cy="78" r="5" fill="#a54127" stroke="#f7f2e5" stroke-width="1.6"/>
+  </svg>
+  <svg x="273" y="6" width="234" height="143" viewBox="0 0 234 143">
+    <path d="M29 118L63 112 90 90 111 91 136 68 160 68 196 43" fill="none" stroke="#c4dacc" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M29 118L63 112 90 90 111 91 136 68 160 68 196 43" fill="none" stroke="#a54127" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="73" cy="103" r="4.5" stroke="#183e3e" stroke-width="1.7" fill="#183e3e"/><circle cx="152" cy="63" r="4.5" stroke="#183e3e" stroke-width="1.7" fill="#183e3e"/><circle cx="108" cy="119" r="4.5" stroke="#183e3e" stroke-width="1.7" fill="#f7f2e5"/><circle cx="182" cy="23" r="4.5" stroke="#183e3e" stroke-width="1.7" fill="#f7f2e5"/>
+  </svg>
+  <path d="M617.9,131.7 618,35.1 672,35 672,57 707.9,57 708,145 617.9,145 617.9,131.7Z" fill="#d4e1d2" stroke="#648070" stroke-width="1.5"/>
+  <path d="M654.2,49.6 653.3,43.6 651.3,41.4 651.2,35M654.2,49.6 653.5,44.1 652.4,42.1 649.6,39.5 639.8,35M656.2,57 654.3,53.6M657.4,54 657.2,54M667.4,105.6 688.1,101.6M667.4,105.6 664.8,106.4 662.8,103.7 657.3,102.5 653.2,105.7 649.7,110.2 648,111 645.7,109.9M625.6,145 626.8,142.5 631.3,138.7 632.8,134.4M656.3,54 657.3,54M656.3,54 656.6,54M655.6,53.9 656.3,54M655.2,53.6 655.6,53.9M655.7,53.9 656.3,54M688.1,101.6 691.8,102.7 695.8,101.8 701.2,102.4 706.7,96.9 707.9,96.7M632.8,134.4 635.6,129.3 640,126 643.8,119.7M664.9,57.6 663.3,55.8M654.2,49.6 655.2,53.6M654.2,49.6 654.9,52.5 654.3,53.6M656.9,54 657.2,54M650.8,63.1 652.1,62 656.3,62.2 656.5,63.2 658.4,63.4 661.6,62.4M665,57.6 663.3,55.8M618,62.8 634.3,63 638.7,60.9 648.4,64.4 650.8,63.1M650.8,63.1 648.4,64.4 638.7,60.9 634.3,63 618,62.8M656.6,54 656.9,54M643.7,119.7 642.9,114.8 643.9,110.4M643.9,110.4 642.9,114.8 643.8,119.7M632.8,134.4 635.6,129.3 640,126 643.7,119.7M653.3,93.7 658.1,85.4 658.2,80.3M653.3,93.7 648.4,102.3 644.2,106.9 643.9,110.4M661.6,62.4 658.5,63.4 656.6,63.2 656.3,62.2 652.1,62 650.8,63.1M658.2,80.3 661.1,76.1 661.2,74.8 659.7,71.9 656.4,69M655.2,53.6 655.6,53.9M667.4,105.6 688.1,101.6M707.9,96.7 706.8,96.9 701.2,102.5 695.8,101.8 691.7,102.7 688.1,101.6M643.9,110.4 644.2,106.9 648.4,102.3 653.3,93.7M644,110.2 645.7,109.9M656.3,60.9 656.4,69M661.6,62.4 664.3,62.6 665.8,60.5 664.9,57.6 669.9,54.2 672,51.6M657.2,54 657.2,54M639.8,35 649.6,39.5 652.4,42.1 653.5,44.1 654.2,49.6M657.4,53.9 657.3,54M654.2,49.6 654.9,52.5 654.3,53.6M654.2,49.6 655.2,53.6M654.3,53.6 656.8,57.7 656.3,60.9M656.3,60.9 656.2,57M653.3,93.7 658.1,85.4 658.2,80.3M663.3,55.8 660.9,56.1 658.6,54 657.4,54M663.3,55.8 660.9,56.1 658.7,54 657.4,53.9M656.3,60.9 656.4,69M658.2,80.3 661.1,76.2 661.2,74.8 659.7,71.9 656.4,69M651.2,35 651.3,41.6 653.3,43.6 654.2,49.6M644,110.2 645.7,109.9M667.4,105.6 664.8,106.4 662.8,103.7 657.3,102.5 653.2,105.7 649.7,110.2 648,111 645.7,109.9M672,51.5 669.9,54.1 664.9,57.6 665.8,60.5 664.2,62.7 661.6,62.4M625.6,145 626.8,142.5 631.3,138.7 632.8,134.4M655.6,53.9 655.6,53.9M655.6,53.9 655.7,53.9M656.6,54 656.6,54" fill="none" stroke="#a54127" stroke-width="1.5" stroke-linejoin="round"/>
+  <text x="130" y="171" fill="#183e3e" font-family="Georgia, 'Times New Roman', serif" font-size="27" text-anchor="middle">Radius</text><text x="130" y="194" fill="#536864" font-family="Arial, Helvetica, sans-serif" font-size="16" text-anchor="middle">Around one place</text>
+  <text x="390" y="171" fill="#183e3e" font-family="Georgia, 'Times New Roman', serif" font-size="27" text-anchor="middle">Corridor</text><text x="390" y="194" fill="#536864" font-family="Arial, Helvetica, sans-serif" font-size="16" text-anchor="middle">1 mi on either side</text>
+  <text x="650" y="171" fill="#183e3e" font-family="Georgia, 'Times New Roman', serif" font-size="27" text-anchor="middle">Statewide</text><text x="650" y="194" fill="#536864" font-family="Arial, Helvetica, sans-serif" font-size="16" text-anchor="middle">Across Utah</text>
 </svg>

@@ -41,6 +41,8 @@ def _detail(record: TrafficRecord, now: datetime, *, schedule: Schedule | None =
         "direction": get_public_value(record.direction),
         "attributes": get_public_value(record.attributes),
     }
+    if record.measurement_units:
+        result["measurement_units"] = dict(record.measurement_units)
     if record.source in ("events", "alerts"):
         if schedule is None:
             windows = get_report_windows(record)

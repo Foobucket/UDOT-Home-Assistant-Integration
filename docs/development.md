@@ -27,6 +27,8 @@ Core 2026.12.0 or newer. The integration uses packages supplied by Home Assistan
 - Give project types and operations practical docstrings. Include units and
   bounds where they affect callers, and check the published source contract when
   changing a feed, its timing, or its units. [UDOT Traffic API documentation](https://www.udottraffic.utah.gov/developers/doc)
+- Use miles, feet, °F, and mph in public examples where the quantity calls for
+  them. Keep GeoJSON positions in longitude and latitude in decimal degrees.
 - Share one metadata cache per developer key and one paced request queue per Home
   Assistant instance. Keep source timestamps separate from fetch times and preserve
   the distinction between a failed request and a healthy feed with zero matches.

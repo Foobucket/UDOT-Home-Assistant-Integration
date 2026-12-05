@@ -68,7 +68,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: UdotConfigEntry) -> bool
     coordinator = TrafficCoordinator(hass, entry, lease, scope, sources)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
-    dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, **scope_device(entry))
+    dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=scope_device(entry)
+    )
     async_cleanup_disabled_sources(hass, entry, sources)
     coordinator.async_publish_report_changes()
     entry.async_on_unload(coordinator.async_add_listener(coordinator.async_publish_report_changes))

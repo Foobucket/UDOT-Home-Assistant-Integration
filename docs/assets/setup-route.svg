@@ -1,19 +1,13 @@
 <!-- Copyright 2026 - Foobucket -->
-<svg xmlns="http://www.w3.org/2000/svg" width="780" height="160" viewBox="0 0 780 160" role="img" aria-labelledby="title desc">
-  <title id="title">Set up UDOT Utah</title>
-  <desc id="desc">Sign in to your UDOT Traffic account, request a developer key, then enter the key in Home Assistant to configure a scope.</desc>
-  <rect width="780" height="160" rx="12" fill="#f5efdf"/>
-  <path d="M125 59h530" stroke="#d3b47f" stroke-width="9" fill="none"/>
-  <path d="M125 59h530" stroke="#fff6e4" stroke-width="1.9" stroke-dasharray="9 7"/>
-  <g fill="#f5efdf" stroke="#a98a57" stroke-width="1.5"><circle cx="255" cy="59" r="9"/><circle cx="525" cy="59" r="9"/></g>
-  <g fill="none" stroke="#816548" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m253 55 4 4-4 4m268-8 4 4-4 4"/></g>
-  <g fill="#245351"><circle cx="125" cy="59" r="34"/><circle cx="390" cy="59" r="34"/><circle cx="655" cy="59" r="34"/></g>
-  <g fill="none" stroke="#fbefd6" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
-    <circle cx="125" cy="53" r="7"/><path d="M110 75v-3c0-14 30-14 30 0v3"/>
-    <circle cx="384" cy="55" r="8"/><path d="m390 61 13 13 4-4-3-3 2-2-4-4-2 2-5-5"/>
-    <rect x="639" y="46" width="32" height="25" rx="3"/><path d="M647 77h16m-8-6v6m-10-16 7-6 5 3 8-7"/>
-  </g>
-  <g font-family="Arial, sans-serif" text-anchor="middle"><g fill="#204744" font-size="22" font-weight="700">
-    <text x="125" y="122">UDOT account</text><text x="390" y="122">Developer key</text><text x="655" y="122">Home Assistant</text>
-  </g><g fill="#405c50" font-size="15"><text x="125" y="144">Sign in to My Traffic</text><text x="390" y="144">Request your key</text><text x="655" y="144">Add a scope</text></g></g>
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="140" viewBox="0 0 780 140" role="img" aria-labelledby="title desc">
+  <title id="title">From UDOT Traffic to Home Assistant</title>
+  <desc id="desc">Sign in to My Traffic, request a developer API key, and add UDOT Utah in Home Assistant.</desc>
+  <rect width="780" height="140" fill="#183e3e"/>
+  <path d="M32 43L748 43" fill="none" stroke="#7d9b8d" stroke-width="1" />
+  <rect x="32" y="28" width="32" height="30" rx="4" fill="#f8efd9"/><text x="48" y="50" fill="#183e3e" font-family="Georgia, 'Times New Roman', serif" font-size="19" font-weight="bold" text-anchor="middle">1</text>
+  <rect x="283" y="28" width="32" height="30" rx="4" fill="#f8efd9"/><text x="299" y="50" fill="#183e3e" font-family="Georgia, 'Times New Roman', serif" font-size="19" font-weight="bold" text-anchor="middle">2</text>
+  <rect x="534" y="28" width="32" height="30" rx="4" fill="#f8efd9"/><text x="550" y="50" fill="#183e3e" font-family="Georgia, 'Times New Roman', serif" font-size="19" font-weight="bold" text-anchor="middle">3</text>
+  <text x="32" y="89" fill="#f8efd9" font-family="Georgia, 'Times New Roman', serif" font-size="26">My Traffic</text><text x="32" y="116" fill="#c4d8ca" font-family="Arial, Helvetica, sans-serif" font-size="16">Sign in to UDOT Traffic</text>
+  <text x="283" y="89" fill="#f8efd9" font-family="Georgia, 'Times New Roman', serif" font-size="26">Developer portal</text><text x="283" y="116" fill="#c4d8ca" font-family="Arial, Helvetica, sans-serif" font-size="16">Request your API key</text>
+  <text x="534" y="89" fill="#f8efd9" font-family="Georgia, 'Times New Roman', serif" font-size="26">Home Assistant</text><text x="534" y="116" fill="#c4d8ca" font-family="Arial, Helvetica, sans-serif" font-size="16">Add UDOT Utah</text>
 </svg>

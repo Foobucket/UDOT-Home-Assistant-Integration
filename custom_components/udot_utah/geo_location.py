@@ -16,6 +16,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util.location import distance
+from homeassistant.util.unit_conversion import DistanceConverter
 
 from .definitions import DOMAIN
 from .entities import STATE_TEXT_LIMIT, EntitySpec, SelectedRecordEntity, async_discover_entities
@@ -80,6 +81,8 @@ async def async_setup_entry(
 class _TrafficMarker(SelectedRecordEntity, GeolocationEvent):
     """Track a currently selected position without tying entity identity to coordinates."""
 
+    _attr_unit_of_measurement = UnitOfLength.MILES
+
     def __init__(self, entry: UdotConfigEntry, record: TrafficRecord) -> None:
         """Use the established marker identity and a bounded report label."""
         super().__init__(entry, record, "map", record.title[:STATE_TEXT_LIMIT])
@@ -88,13 +91,13 @@ class _TrafficMarker(SelectedRecordEntity, GeolocationEvent):
         self._cached_position: tuple[float, float] | None = None
 
     async def async_added_to_hass(self) -> None:
-        """Refresh native distance if Home Assistant's home or units change."""
+        """Refresh the marker's distance when Home Assistant's home position changes."""
         await super().async_added_to_hass()
         self.async_on_remove(self.hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, self._async_config_changed))
 
     @callback
     def _async_config_changed(self, _event: Event) -> None:
-        """Publish distance from the new home coordinates in the configured unit."""
+        """Publish distance from the new home coordinates in miles."""
         self.async_write_ha_state()
 
     @property
@@ -128,16 +131,15 @@ class _TrafficMarker(SelectedRecordEntity, GeolocationEvent):
 
     @property
     def distance(self) -> float | None:
-        """Report distance from Home Assistant's configured home in its chosen unit."""
+        """Report miles from Home Assistant's configured home."""
         if (position := self._position) is None:
             return None
         result = distance(self.hass.config.latitude, self.hass.config.longitude, *position)
-        return self.hass.config.units.length(result, UnitOfLength.METERS) if result is not None else None
-
-    @property
-    def unit_of_measurement(self) -> UnitOfLength:
-        """Use Home Assistant's metric or customary distance unit."""
-        return self.hass.config.units.length_unit
+        return (
+            DistanceConverter.convert(result, UnitOfLength.METERS, UnitOfLength.MILES)
+            if result is not None
+            else None
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

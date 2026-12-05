@@ -14,11 +14,11 @@ A scope is a place or route you follow in Home Assistant. Use one scope for road
 
 | Geographic coverage | What to set |
 | --- | --- |
-| **Radius around a location** | Place the **Location** pin near home, work, or a destination. Set **Radius (km)**. The default is 50 km. |
-| **Route corridor** | Paste a line along your commute or canyon road into **Corridor GeoJSON**. Set **Corridor buffer (km)** to the distance on either side. The default is 2 km. |
+| **Radius around a location** | Place the **Location** pin near home, work, or a destination. Set **Radius (mi)**. The default is 30 miles. |
+| **Route corridor** | Paste a line along your commute or canyon road into **Corridor GeoJSON**. Set **Corridor buffer (mi)** to the distance on either side. The default is 1 mile. |
 | **Statewide** | Keep all of Utah in scope. Set **Location** to rank reports by distance. It defaults to your Home Assistant home location. |
 
-For a first scope, name it `Local roads` and place a 10 km radius over a familiar stretch of I‑15. New scopes start with **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras**. Change **Enabled feeds** or add filters in scope options after reviewing the results.
+For a first scope, name it `Local roads` and place a 6-mile radius around a familiar stretch of I‑15. New scopes start with **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras**. Change **Enabled feeds** or add filters in scope options after reviewing the results.
 
 - **Road filter** accepts comma-separated route numbers and road names such as `I-15, Legacy Parkway`. **Direction filter** applies to traffic events and overhead message signs. A record with missing road or applicable direction information can still match the other filters. Clear the road filter and choose **All directions** to remove both filters.
 - **Include records without location** lets reports with no usable point or line, such as some public alerts, pass the geographic filter. Turn it off if you want geographically located reports only.
@@ -37,6 +37,8 @@ Paste a GeoJSON `LineString`, `MultiLineString`, or a `Feature` or `FeatureColle
 
 To follow a second route, go to **Settings → Devices & services → Add integration** and add **UDOT Utah** again. To edit a scope, open its entry’s options, choose the coverage type, and select **Next**. Each scope uses its own filters and publishes its own states. Scopes that use the same key share downloads on the same Home Assistant instance.
 
+Saved scopes keep their coverage when you upgrade to 1.2.0, including when you open and save their options without editing the distance. Radius settings accept 0.05–625 miles. Corridor buffers accept 0.05–65 miles on each side.
+
 ## Read the states
 
 Start with **Feed available** and **Last successful fetch** on the device for your chosen feed and scope. Then check counts, flags, and the individual reports for details.
@@ -51,6 +53,8 @@ Start with **Feed available** and **Last successful fetch** on the device for yo
 | A listed camera | UDOT published a camera record. Each view’s still image depends on UDOT making that view available. |
 
 **Last successful fetch** is when Home Assistant last received a complete feed. Use a report’s own observation or update timestamp to tell when UDOT recorded it. Weather readings come from individual stations. Forecasts describe expected conditions and may include a reason. A plow marker shows its latest reported position. Rest-area stall counts describe capacity.
+
+Map markers report distance in miles from your Home Assistant home. Road weather sensors default to **°F** for temperature and **mph** for wind speed and gusts. A unit you choose for an individual sensor in Home Assistant still applies. Relative humidity uses percent. When UDOT identifies the units for mountain-pass elevation or visibility, those readings use feet or miles, respectively. [Units in action responses](actions.md#get-a-traffic-briefing)
 
 > [!NOTE]
 > A partially readable feed can leave a previously selected text report visible with `data_status: incomplete`. Current counts, closure flags, calendars, and report-change notifications require a complete feed. A transport outage makes current reports unavailable. Compare trip-critical reports with the provider’s current information. [UDOT Traffic map](https://www.udottraffic.utah.gov/map)

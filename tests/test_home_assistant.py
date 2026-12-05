@@ -198,7 +198,7 @@ async def _add_scope(
         flow_id,
         {
             "location": {"latitude": 40.75, "longitude": -111.9},
-            "radius_km": 25,
+            "radius_mi": 15,
             "sources": sources,
             "record_limit": record_limit,
             "is_unlocated_included": True,
