@@ -76,7 +76,7 @@ Map markers measure distance from your Home Assistant home. Station sensors and 
 ### Show your commute on a dashboard
 
 1. Add an **Entities** card and select **Matching records**, **Feed available**, and **Full closure reported** from your scope’s Traffic events device.
-2. Add a **Picture entity** card and select a camera view along the route. The camera fetches a still image on demand.
+2. Add a **Picture entity** card and select a camera view along the route. The card fetches a still image on demand. Open the camera for a larger view that checks for a new snapshot about every 30 seconds while it is open. These are periodic photos, not live video.
 3. Add a **Calendar** card and select **Roadwork and restrictions** or **Public alert windows** for dated reports. Enable any additional map markers or narrative sensors from the relevant feed device’s entity list.
 
 To put reported locations on a map, add the configuration below. This map includes marker entities from every UDOT Utah scope. Traffic event markers are enabled by default. To focus on one trip, add individual entities from its scope to your other cards. [Home Assistant Map card](https://www.home-assistant.io/dashboards/map/)

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from base64 import b64decode
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,8 @@ from typing import Self
 
 import aiohttp
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
 from homeassistant import loader
 from homeassistant.auth import auth_manager_from_config
 from homeassistant.bootstrap import async_load_base_functionality
@@ -27,6 +30,7 @@ from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import METRIC_SYSTEM
+from yarl import URL
 
 from custom_components.udot_utah import camera, gateway
 from custom_components.udot_utah.definitions import DOMAIN, FEEDS
@@ -288,6 +292,459 @@ async def test_setup_platforms_actions_and_shared_gateway(hass, udot_api) -> Non
     assert requests.count("events") == 2
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert second_entry.state == ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize("query", [{}, {"interval": "0.5"}])
+async def test_camera_dialog_refreshes_snapshots(hass, udot_api, monkeypatch, query) -> None:
+    """The real camera pop-up route sends a first frame and a subsequent provider image."""
+    _, _, session = udot_api
+    gif = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+    get = session.get
+
+    class UpdatedResponse(_CameraResponse):
+        content_type = "image/gif"
+        content_length = len(gif)
+
+        async def iter_chunked(self, _size: int) -> AsyncIterator[bytes]:
+            yield gif
+
+    def next_snapshot(url, **options):
+        response = get(url, **options)
+        if len(session.requests) == 2:
+            response.status = HTTPStatus.SERVICE_UNAVAILABLE
+        elif len(session.requests) > 2:
+            return UpdatedResponse()
+        return response
+
+    monkeypatch.setattr(session, "get", next_snapshot)
+    monkeypatch.setattr(camera, "IMAGE_LIFETIME_SECONDS", 0.01)
+    monkeypatch.setattr(camera, "IMAGE_FAILURE_RETRY_SECONDS", 0.01)
+    entry = await _add_scope(hass, "Camera dialog", ["cameras"], record_limit=1)
+    item = _entity(hass, entry, "camera", "cameras:303:view:404")
+    state = hass.states.get(item.entity_id)
+    snapshot_url = URL(state.attributes["entity_picture"])
+    stream_url = snapshot_url.with_path(
+        f"/api/camera_proxy_stream/{item.entity_id}", keep_query=True
+    ).update_query(query)
+
+    assert state.attributes["supported_features"] == 0
+    async with asyncio.timeout(5), TestClient(TestServer(hass.http.app, handler_cancellation=True)) as client:
+        async with client.get(stream_url) as response:
+            assert response.status == HTTPStatus.OK
+            assert response.content_type == "multipart/x-mixed-replace"
+            reader = aiohttp.MultipartReader.from_response(response)
+            for kind, body in [("image/png", _PNG)] * 2 + [("image/gif", gif)] * 2:
+                part = await reader.next()
+                assert isinstance(part, aiohttp.BodyPartReader)
+                assert part.headers["Content-Type"] == kind
+                assert await part.read() == body
+
+    assert session.requests == [_CAMERA_URL] * 3
+
+
+@pytest.mark.parametrize("status", [HTTPStatus.OK, HTTPStatus.SERVICE_UNAVAILABLE])
+async def test_camera_dialog_keeps_sending_frames_until_provider_changes(hass, udot_api, monkeypatch, status):
+    """Keep one stream active through unchanged or failed polls and a pending recovery."""
+    _, _, session = udot_api
+    gif = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+    recovery_started = asyncio.Event()
+    release_recovery = asyncio.Event()
+    get = session.get
+
+    class RecoveryResponse(_CameraResponse):
+        content_type = "image/gif"
+        content_length = len(gif)
+
+        async def __aenter__(self) -> Self:
+            recovery_started.set()
+            await release_recovery.wait()
+            return self
+
+        async def iter_chunked(self, _size: int) -> AsyncIterator[bytes]:
+            yield gif
+
+    def next_snapshot(url, **options):
+        response = get(url, **options)
+        if len(session.requests) == 2:
+            response.status = status
+        elif len(session.requests) >= 3:
+            return RecoveryResponse()
+        return response
+
+    monkeypatch.setattr(session, "get", next_snapshot)
+    monkeypatch.setattr(camera, "IMAGE_LIFETIME_SECONDS", 0.15)
+    monkeypatch.setattr(camera, "IMAGE_FAILURE_RETRY_SECONDS", 0.15)
+    monkeypatch.setattr(camera, "STILL_STREAM_KEEPALIVE_SECONDS", 0.04, raising=False)
+    entry = await _add_scope(hass, "Camera keepalive", ["cameras"], record_limit=1)
+    item = _entity(hass, entry, "camera", "cameras:303:view:404")
+    picture = URL(hass.states.get(item.entity_id).attributes["entity_picture"])
+    stream_url = picture.with_path(f"/api/camera_proxy_stream/{item.entity_id}", keep_query=True)
+
+    async with asyncio.timeout(5), TestClient(TestServer(hass.http.app, handler_cancellation=True)) as client:
+        async with client.get(stream_url) as response:
+            assert response.status == HTTPStatus.OK
+            reader = aiohttp.MultipartReader.from_response(response)
+
+            async def next_part() -> tuple[str, bytes]:
+                part = await reader.next()
+                assert isinstance(part, aiohttp.BodyPartReader)
+                return part.headers["Content-Type"], await part.read()
+
+            for _ in range(2):
+                assert await next_part() == ("image/png", _PNG)
+            async with asyncio.timeout(0.12):
+                assert await next_part() == ("image/png", _PNG)
+            assert session.requests == [_CAMERA_URL]
+
+            await recovery_started.wait()
+            # Demand bytes beyond those already buffered while recovery is still blocked.
+            received = response.content.total_bytes
+            async with asyncio.timeout(0.12):
+                while response.content.total_bytes == received:
+                    assert await next_part() == ("image/png", _PNG)
+            assert session.requests == [_CAMERA_URL] * 3
+
+            release_recovery.set()
+            while (part := await next_part()) == ("image/png", _PNG):
+                pass
+            assert part == ("image/gif", gif)
+            assert await next_part() == ("image/gif", gif)
+
+
+async def test_camera_endpoints_work_after_entity_id_rename(hass, udot_api) -> None:
+    """Keep both HTTP endpoints working after rename and stop streaming on disable."""
+    entry = await _add_scope(hass, "Renamed camera", ["cameras"], record_limit=1)
+    item = _entity(hass, entry, "camera", "cameras:303:view:404")
+    registry = er.async_get(hass)
+    renamed = registry.async_update_entity(item.entity_id, new_entity_id="camera.commute_view")
+    await hass.async_block_till_done()
+
+    picture = URL(hass.states.get(renamed.entity_id).attributes["entity_picture"])
+    assert picture.path == "/api/camera_proxy/camera.commute_view"
+    stream_url = picture.with_path(f"/api/camera_proxy_stream/{renamed.entity_id}", keep_query=True)
+    async with asyncio.timeout(5), TestClient(TestServer(hass.http.app, handler_cancellation=True)) as client:
+        async with client.get(picture) as response:
+            assert response.status == HTTPStatus.OK
+            assert response.content_type == "image/png"
+            assert await response.read() == _PNG
+        async with client.get(stream_url) as response:
+            assert response.status == HTTPStatus.OK
+            reader = aiohttp.MultipartReader.from_response(response)
+            for _ in range(2):
+                part = await reader.next()
+                assert isinstance(part, aiohttp.BodyPartReader)
+                assert await part.read() == _PNG
+            registry.async_update_entity(renamed.entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+            await hass.async_block_till_done()
+            assert await reader.next() is None
+
+
+@pytest.mark.parametrize("unload", [False, True])
+@pytest.mark.parametrize("in_flight", [False, True])
+async def test_camera_dialog_closes_when_entity_is_removed(hass, udot_api, monkeypatch, unload, in_flight) -> None:
+    """Stop an already-open HTTP stream on registry disable and config-entry unload."""
+    _, _, session = udot_api
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    if in_flight:
+        get = session.get
+
+        class PausedResponse(_CameraResponse):
+            async def __aenter__(self):
+                entered.set()
+                await release.wait()
+                return self
+
+        def pause_refresh(url, **options):
+            response = get(url, **options)
+            return PausedResponse() if len(session.requests) > 1 else response
+
+        monkeypatch.setattr(session, "get", pause_refresh)
+        monkeypatch.setattr(camera, "IMAGE_LIFETIME_SECONDS", 0.01)
+
+    entry = await _add_scope(hass, "Removed camera", ["cameras"], record_limit=1)
+    item = _entity(hass, entry, "camera", "cameras:303:view:404")
+    picture = URL(hass.states.get(item.entity_id).attributes["entity_picture"])
+    stream_url = picture.with_path(f"/api/camera_proxy_stream/{item.entity_id}", keep_query=True)
+    async with asyncio.timeout(5), TestClient(TestServer(hass.http.app, handler_cancellation=True)) as client:
+        async with client.get(stream_url) as response:
+            assert response.status == HTTPStatus.OK
+            reader = aiohttp.MultipartReader.from_response(response)
+            for _ in range(2):
+                part = await reader.next()
+                assert isinstance(part, aiohttp.BodyPartReader)
+                assert await part.read() == _PNG
+
+            if in_flight:
+                await entered.wait()
+            try:
+                if unload:
+                    assert await hass.config_entries.async_unload(entry.entry_id)
+                else:
+                    registry = er.async_get(hass)
+                    registry.async_update_entity(item.entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+                    await hass.async_block_till_done()
+                assert await reader.next() is None
+            finally:
+                release.set()
+    assert session.requests == [_CAMERA_URL] * (2 if in_flight else 1)
+
+
+async def test_camera_discards_snapshot_if_url_changes_before_publication(hass, udot_api, monkeypatch) -> None:
+    """Do not publish a poll result whose validated URL changed before consumption."""
+    _, _, session = udot_api
+    gif = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+    validated = asyncio.Event()
+    release = asyncio.Event()
+    snapshot = camera.TrafficCamera._async_snapshot
+    address = camera.TrafficCamera._image_address
+    changed = False
+    calls = 0
+    get = session.get
+    write = web.StreamResponse.write
+    writes = asyncio.Queue()
+
+    async def capture_write(response, data):
+        await write(response, data)
+        writes.put_nowait(data)
+
+    monkeypatch.setattr(web.StreamResponse, "write", capture_write)
+
+    class UpdatedResponse(_CameraResponse):
+        content_type = "image/gif"
+        content_length = len(gif)
+
+        async def iter_chunked(self, _size: int) -> AsyncIterator[bytes]:
+            yield gif
+
+    def next_snapshot(url, **options):
+        response = get(url, **options)
+        return UpdatedResponse() if len(session.requests) > 1 else response
+
+    async def gated_snapshot(self):
+        nonlocal calls
+        result = await snapshot(self)
+        calls += 1
+        if calls == 2:
+            validated.set()
+            await release.wait()
+        elif calls > 2:
+            await asyncio.Future()
+        return result
+
+    def current_address(self):
+        return URL("https://www.udottraffic.utah.gov/new.png") if changed else address(self)
+
+    monkeypatch.setattr(session, "get", next_snapshot)
+    monkeypatch.setattr(camera.TrafficCamera, "_async_snapshot", gated_snapshot)
+    monkeypatch.setattr(camera.TrafficCamera, "_image_address", current_address)
+    monkeypatch.setattr(camera, "IMAGE_LIFETIME_SECONDS", 0.01)
+    monkeypatch.setattr(camera, "STILL_STREAM_KEEPALIVE_SECONDS", 0.1)
+    entry = await _add_scope(hass, "Changing camera", ["cameras"], record_limit=1)
+    item = _entity(hass, entry, "camera", "cameras:303:view:404")
+    picture = URL(hass.states.get(item.entity_id).attributes["entity_picture"])
+    stream_url = picture.with_path(f"/api/camera_proxy_stream/{item.entity_id}", keep_query=True)
+    async with asyncio.timeout(5), TestClient(TestServer(hass.http.app, handler_cancellation=True)) as client:
+        async with client.get(stream_url):
+            await validated.wait()
+            while not writes.empty():
+                writes.get_nowait()
+            changed = True
+            release.set()
+            assert _PNG in await writes.get()
+
+
+@pytest.mark.parametrize("unload", [False, True])
+@pytest.mark.parametrize("changed", [False, True])
+async def test_camera_removal_cancels_blocked_keepalive(hass, udot_api, monkeypatch, unload, changed) -> None:
+    """A stalled downstream write must not keep a removed camera handler alive."""
+    entered = asyncio.Event()
+    cancelled = asyncio.Event()
+    finished = asyncio.Event()
+    write = web.StreamResponse.write
+    handler = camera.TrafficCamera.handle_async_still_stream
+    calls = 0
+    if changed:
+        _, _, session = udot_api
+        get = session.get
+        gif = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+
+        class UpdatedResponse(_CameraResponse):
+            content_type = "image/gif"
+            content_length = len(gif)
+
+            async def iter_chunked(self, _size: int) -> AsyncIterator[bytes]:
+                yield gif
+
+        def next_snapshot(url, **options):
+            response = get(url, **options)
+            return UpdatedResponse() if len(session.requests) > 1 else response
+
+        monkeypatch.setattr(session, "get", next_snapshot)
+        monkeypatch.setattr(camera, "IMAGE_LIFETIME_SECONDS", 0.01)
+
+    async def blocked_write(response, data):
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            entered.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+        await write(response, data)
+
+    async def tracked_handler(self, request, interval):
+        try:
+            return await handler(self, request, interval)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(web.StreamResponse, "write", blocked_write)
+    monkeypatch.setattr(camera.TrafficCamera, "handle_async_still_stream", tracked_handler)
+    monkeypatch.setattr(camera, "STILL_STREAM_KEEPALIVE_SECONDS", 2 if changed else 0.01)
+    entry = await _add_scope(hass, "Blocked camera", ["cameras"], record_limit=1)
+    item = _entity(hass, entry, "camera", "cameras:303:view:404")
+    picture = URL(hass.states.get(item.entity_id).attributes["entity_picture"])
+    stream_url = picture.with_path(f"/api/camera_proxy_stream/{item.entity_id}", keep_query=True)
+    async with asyncio.timeout(5), TestClient(TestServer(hass.http.app, handler_cancellation=False)) as client:
+        async with client.get(stream_url):
+            await entered.wait()
+            if unload:
+                assert await hass.config_entries.async_unload(entry.entry_id)
+            else:
+                er.async_get(hass).async_update_entity(item.entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+                await hass.async_block_till_done()
+            async with asyncio.timeout(0.5):
+                await finished.wait()
+            assert cancelled.is_set()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+async def test_camera_removal_before_queued_write_closes_multipart(hass, udot_api, monkeypatch, changed) -> None:
+    """Do not publish a queued frame after removal, and close the writable response cleanly."""
+    handler = camera.TrafficCamera.handle_async_still_stream
+    snapshot = camera.TrafficCamera._async_snapshot
+    create_task = asyncio.create_task
+    active = None
+    queued = asyncio.Event()
+    first = True
+
+    async def track_camera(self, request, interval):
+        nonlocal active
+        active = self
+        return await handler(self, request, interval)
+
+    async def next_snapshot(self):
+        nonlocal first
+        if first:
+            first = False
+            return await snapshot(self)
+        return camera._Image(b"updated frame", "image/png")
+
+    def remove_before_write(coro, **kwargs):
+        if coro.cr_code.co_name == "write_current":
+            assert active is not None
+            active._removed.set()
+            queued.set()
+        return create_task(coro, **kwargs)
+
+    monkeypatch.setattr(camera.TrafficCamera, "handle_async_still_stream", track_camera)
+    monkeypatch.setattr(camera.TrafficCamera, "_async_snapshot", next_snapshot)
+    monkeypatch.setattr(asyncio, "create_task", remove_before_write)
+    monkeypatch.setattr(camera, "IMAGE_LIFETIME_SECONDS", 0.01 if changed else 30)
+    monkeypatch.setattr(camera, "STILL_STREAM_KEEPALIVE_SECONDS", 2 if changed else 0.01)
+    entry = await _add_scope(hass, "Removed before write", ["cameras"], record_limit=1)
+    item = _entity(hass, entry, "camera", "cameras:303:view:404")
+    picture = URL(hass.states.get(item.entity_id).attributes["entity_picture"])
+    stream_url = picture.with_path(f"/api/camera_proxy_stream/{item.entity_id}", keep_query=True)
+    async with asyncio.timeout(5), TestClient(TestServer(hass.http.app, handler_cancellation=True)) as client:
+        async with client.get(stream_url) as response:
+            assert response.status == HTTPStatus.OK
+            reader = aiohttp.MultipartReader.from_response(response)
+            for _ in range(2):
+                part = await reader.next()
+                assert isinstance(part, aiohttp.BodyPartReader)
+                assert await part.read() == _PNG
+            await queued.wait()
+            assert await reader.next() is None
+
+
+@pytest.mark.parametrize("block_eof", [False, True])
+async def test_camera_removal_aborts_blocked_closing_write(hass, udot_api, monkeypatch, block_eof) -> None:
+    """A closing boundary or EOF stalled by backpressure has bounded lifetime."""
+    finished = asyncio.Event()
+    cancelled = asyncio.Event()
+    write = web.StreamResponse.write
+    eof = web.StreamResponse.write_eof
+    handler = camera.TrafficCamera.handle_async_still_stream
+
+    async def block():
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.set()
+
+    async def blocked_write(response, data):
+        if not block_eof and data == b"--udot-snapshot--\r\n":
+            await block()
+        await write(response, data)
+
+    async def blocked_eof(response, data=b""):
+        if block_eof and not cancelled.is_set():
+            await block()
+        await eof(response, data)
+
+    async def tracked_handler(self, request, interval):
+        try:
+            return await handler(self, request, interval)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(web.StreamResponse, "write", blocked_write)
+    monkeypatch.setattr(web.StreamResponse, "write_eof", blocked_eof)
+    monkeypatch.setattr(camera.TrafficCamera, "handle_async_still_stream", tracked_handler)
+    entry = await _add_scope(hass, "Closing camera", ["cameras"], record_limit=1)
+    item = _entity(hass, entry, "camera", "cameras:303:view:404")
+    picture = URL(hass.states.get(item.entity_id).attributes["entity_picture"])
+    stream_url = picture.with_path(f"/api/camera_proxy_stream/{item.entity_id}", keep_query=True)
+    async with asyncio.timeout(5), TestClient(TestServer(hass.http.app, handler_cancellation=True)) as client:
+        async with client.get(stream_url):
+            er.async_get(hass).async_update_entity(item.entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+            await hass.async_block_till_done()
+            async with asyncio.timeout(1):
+                await finished.wait()
+            assert cancelled.is_set()
+
+
+async def test_camera_first_stream_request_ends_on_entry_unload(hass, udot_api, monkeypatch) -> None:
+    """Return an HTTP error if entry unload cancels the first shared snapshot."""
+    _, _, session = udot_api
+    entered = asyncio.Event()
+    get = session.get
+
+    class PausedResponse(_CameraResponse):
+        async def __aenter__(self) -> Self:
+            entered.set()
+            await asyncio.Future()
+            return self  # pragma: no cover - entry unload cancels the pending download
+
+    def pause_snapshot(url, **options):
+        get(url, **options)
+        return PausedResponse()
+
+    monkeypatch.setattr(session, "get", pause_snapshot)
+    entry = await _add_scope(hass, "Unloading camera", ["cameras"], record_limit=1)
+    item = _entity(hass, entry, "camera", "cameras:303:view:404")
+    picture = URL(hass.states.get(item.entity_id).attributes["entity_picture"])
+    stream_url = picture.with_path(f"/api/camera_proxy_stream/{item.entity_id}", keep_query=True)
+    async with asyncio.timeout(5), TestClient(TestServer(hass.http.app, handler_cancellation=True)) as client:
+        async with asyncio.TaskGroup() as tasks:
+            pending = tasks.create_task(client.get(stream_url))
+            await entered.wait()
+            assert await hass.config_entries.async_unload(entry.entry_id)
+        async with pending.result() as response:
+            assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
 
 async def test_failure_and_obsolete_registry_entries(hass, udot_api) -> None:

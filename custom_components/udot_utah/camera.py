@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 import aiohttp
 from aiohttp import web
 from homeassistant.components.camera import Camera
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from yarl import URL
@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
 PARALLEL_UPDATES = 0
 IMAGE_LIFETIME_SECONDS = 30
+MAX_STILL_STREAM_INTERVAL_SECONDS = 300
+STILL_STREAM_KEEPALIVE_SECONDS = 40  # Leave headroom below a 60-second proxy read timeout.
 IMAGE_FAILURE_RETRY_SECONDS = 5
 IMAGE_TIMEOUT_SECONDS = 8
 IMAGE_QUEUE_TIMEOUT_SECONDS = 8
@@ -312,9 +314,18 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         super().__init__(entry, record, f"view:{view_id}", name)
         self._view_id = view_id
         self._transport = transport
+        self._removed = asyncio.Event()
+        self.async_on_remove(self._removed.set)
+
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Opt into in-place renames without triggering camera removal."""
+        super().async_entity_id_changed(old_entity_id)
 
     def _image_address(self) -> URL | None:
         """Read the current view URL from active scope data, without retaining a stale reference."""
+        if self._removed.is_set() or self.coordinator.unloading:
+            return None
         view = self._view(self.record)
         if (
             view is not None
@@ -340,19 +351,133 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         """Report whether this enabled view still has an approved asset."""
         return super().available and self._image_address() is not None
 
-    async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
-        """Serve one current still; Home Assistant can resize the returned image."""
+    async def _async_snapshot(self) -> _Image | None:
+        """Fetch a snapshot only while the same provider view is current."""
         if not super().available or (address := self._image_address()) is None:
             return None
-        image = await self._transport.async_image(address)
-        if image is None or address != self._image_address() or not super().available:
+        try:
+            image = await self._transport.async_image(address)
+        except asyncio.CancelledError:
+            # Entry unload cancels its shared download. End cleanly, but never
+            # swallow cancellation of this caller (e.g. a browser disconnect).
+            caller = asyncio.current_task()
+            if not self._removed.is_set() or (caller is not None and caller.cancelling()):
+                raise
+            return None
+        if address != self._image_address() or not super().available:
+            return None
+        return image
+
+    async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
+        """Serve one current still; Home Assistant can resize the returned image."""
+        if (image := await self._async_snapshot()) is None:
             return None
         self.content_type = image.media_type
         return image.data
 
     async def handle_async_still_stream(self, request: web.Request, interval: float) -> web.StreamResponse:
-        """Decline the generic MJPEG pathway for a snapshot-only traffic view."""
-        raise web.HTTPNotImplemented
+        """Refresh the camera pop-up with snapshots, not live video."""
+        if (image := await self._async_snapshot()) is None:
+            raise web.HTTPServiceUnavailable
+
+        delay = max(IMAGE_LIFETIME_SECONDS, min(interval, MAX_STILL_STREAM_INTERVAL_SECONDS))
+        boundary = "udot-snapshot"
+        response = web.StreamResponse(headers={"Content-Type": f"multipart/x-mixed-replace; boundary={boundary}"})
+        await response.prepare(request)
+
+        async def write_frame(frame: _Image, *, changed: bool) -> None:
+            # Unlike HA's fixed-MIME helper, each part uses the validated type of its own image.
+            part = (
+                f"--{boundary}\r\nContent-Type: {frame.media_type}\r\n"
+                f"Content-Length: {len(frame.data)}\r\n\r\n"
+            ).encode("ascii") + frame.data + b"\r\n"
+            await response.write(part)
+            if changed and self.available:
+                # Chromium paints one part behind. Send each change twice so it appears immediately.
+                await response.write(part)
+
+        async def poll_snapshot() -> tuple[URL | None, _Image | None]:
+            await asyncio.sleep(delay)
+            address = self._image_address()
+            return address, await self._async_snapshot()
+
+        loop = asyncio.get_running_loop()
+        if self.available:
+            await write_frame(image, changed=True)
+            deadline = loop.time() + STILL_STREAM_KEEPALIVE_SECONDS
+            removed = asyncio.create_task(self._removed.wait())
+            poll = asyncio.create_task(poll_snapshot())
+            abort = False
+
+            async def write_until_removed(
+                frame: _Image, *, changed: bool, address: URL | None = None
+            ) -> bool:
+                """Abort a blocked client rather than strand the handler on removal."""
+                write_started = False
+
+                async def write_current() -> bool:
+                    nonlocal write_started
+                    if not self.available or (address is not None and address != self._image_address()):
+                        return False
+                    write_started = True
+                    await write_frame(frame, changed=changed)
+                    return True
+
+                nonlocal abort
+                writing = asyncio.create_task(write_current())
+                try:
+                    done, _ = await asyncio.wait((writing, removed), return_when=asyncio.FIRST_COMPLETED)
+                    if writing in done:
+                        return writing.result()
+                    # A queued write skipped on removal can still close cleanly.
+                    abort = write_started
+                    return False
+                finally:
+                    writing.cancel()
+                    await asyncio.gather(writing, return_exceptions=True)
+
+            try:
+                while self.available:
+                    done, _ = await asyncio.wait(
+                        (removed, poll),
+                        timeout=max(0, deadline - loop.time()),
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if not self.available:
+                        break
+                    if poll in done:
+                        address, snapshot = poll.result()
+                        if snapshot is not None and snapshot != image and address is not None:
+                            if await write_until_removed(snapshot, changed=True, address=address):
+                                image = snapshot
+                                deadline = loop.time() + STILL_STREAM_KEEPALIVE_SECONDS
+                            elif abort:
+                                return response
+                        if not self.available:
+                            break
+                        poll = asyncio.create_task(poll_snapshot())
+                    if loop.time() >= deadline:
+                        # Replay validated bytes even during a pending download, without polling sooner.
+                        if not await write_until_removed(image, changed=False):
+                            if abort:
+                                return response
+                            break
+                        deadline = loop.time() + STILL_STREAM_KEEPALIVE_SECONDS
+            finally:
+                removed.cancel()
+                poll.cancel()
+                await asyncio.gather(removed, poll, return_exceptions=True)
+                if abort and request.transport is not None:
+                    request.transport.abort()
+
+        try:
+            async with asyncio.timeout(0.25):
+                await response.write(f"--{boundary}--\r\n".encode("ascii"))
+                await response.write_eof()
+        except TimeoutError:
+            if request.transport is not None:
+                request.transport.abort()
+        return response
 
 
 async def async_setup_entry(

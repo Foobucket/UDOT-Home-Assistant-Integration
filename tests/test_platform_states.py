@@ -146,6 +146,18 @@ async def test_camera_disabled_while_still_is_downloading(hass, udot_api, monkey
     pending = asyncio.create_task(view.async_camera_image())
     try:
         await asyncio.wait_for(entered.wait(), timeout=5)
+        # Cancel one actual viewer without canceling the shared upstream fetch.
+        started = asyncio.Event()
+
+        async def second_viewer():
+            started.set()
+            return await view.async_camera_image()
+
+        viewer = asyncio.create_task(second_viewer())
+        await started.wait()
+        viewer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await viewer
         reports["cameras"][0]["Views"][0]["Status"] = "Disabled"
         await _refresh(hass, entry, is_waiting_for_entities=False)
     finally:
@@ -154,7 +166,7 @@ async def test_camera_disabled_while_still_is_downloading(hass, udot_api, monkey
     assert not view.available
     assert await view.async_camera_image() is None
     assert len(client.requests) == 1
-    with pytest.raises(web.HTTPNotImplemented):
+    with pytest.raises(web.HTTPServiceUnavailable):
         await view.handle_async_still_stream(make_mocked_request("GET", "/snapshot"), 1)
     reports["cameras"][0]["Views"].clear()
     await _refresh(hass, entry)
