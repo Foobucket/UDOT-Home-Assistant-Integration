@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 PARALLEL_UPDATES = 0
 IMAGE_LIFETIME_SECONDS = 30
+MAX_STILL_STREAM_INTERVAL_SECONDS = 300
 IMAGE_FAILURE_RETRY_SECONDS = 5
 IMAGE_TIMEOUT_SECONDS = 8
 IMAGE_QUEUE_TIMEOUT_SECONDS = 8
@@ -312,9 +313,13 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         super().__init__(entry, record, f"view:{view_id}", name)
         self._view_id = view_id
         self._transport = transport
+        self._removed = asyncio.Event()
+        self.async_on_remove(self._removed.set)
 
     def _image_address(self) -> URL | None:
         """Read the current view URL from active scope data, without retaining a stale reference."""
+        if self._removed.is_set() or self.coordinator.unloading:
+            return None
         view = self._view(self.record)
         if (
             view is not None
@@ -340,19 +345,64 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         """Report whether this enabled view still has an approved asset."""
         return super().available and self._image_address() is not None
 
-    async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
-        """Serve one current still; Home Assistant can resize the returned image."""
+    async def _async_snapshot(self) -> _Image | None:
+        """Fetch a snapshot only while the same provider view is current."""
         if not super().available or (address := self._image_address()) is None:
             return None
-        image = await self._transport.async_image(address)
-        if image is None or address != self._image_address() or not super().available:
+        try:
+            image = await self._transport.async_image(address)
+        except asyncio.CancelledError:
+            # Entry unload cancels its shared download. End cleanly, but never
+            # swallow cancellation of this caller (e.g. a browser disconnect).
+            caller = asyncio.current_task()
+            if not self._removed.is_set() or (caller is not None and caller.cancelling()):
+                raise
+            return None
+        if address != self._image_address() or not super().available:
+            return None
+        return image
+
+    async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
+        """Serve one current still; Home Assistant can resize the returned image."""
+        if (image := await self._async_snapshot()) is None:
             return None
         self.content_type = image.media_type
         return image.data
 
     async def handle_async_still_stream(self, request: web.Request, interval: float) -> web.StreamResponse:
-        """Decline the generic MJPEG pathway for a snapshot-only traffic view."""
-        raise web.HTTPNotImplemented
+        """Refresh the camera pop-up with snapshots, not live video."""
+        if (image := await self._async_snapshot()) is None:
+            raise web.HTTPServiceUnavailable
+
+        delay = max(IMAGE_LIFETIME_SECONDS, min(interval, MAX_STILL_STREAM_INTERVAL_SECONDS))
+        boundary = "udot-snapshot"
+        response = web.StreamResponse(headers={"Content-Type": f"multipart/x-mixed-replace; boundary={boundary}"})
+        await response.prepare(request)
+
+        previous = None
+        while self.available:
+            if image is not None and image != previous:
+                # Unlike HA's fixed-MIME helper, each part uses the validated type of its own image.
+                part = (
+                    f"--{boundary}\r\nContent-Type: {image.media_type}\r\n"
+                    f"Content-Length: {len(image.data)}\r\n\r\n"
+                ).encode("ascii") + image.data + b"\r\n"
+                # Chromium paints one part behind. Duplicate each change so it appears
+                # immediately even when UDOT returns identical images on later polls.
+                await response.write(part)
+                await response.write(part)
+                previous = image
+            try:
+                async with asyncio.timeout(delay):
+                    await self._removed.wait()
+            except TimeoutError:
+                # Keep the last frame visible across temporary download failures.
+                image = await self._async_snapshot()
+            else:
+                break
+
+        await response.write(f"--{boundary}--\r\n".encode("ascii"))
+        return response
 
 
 async def async_setup_entry(
