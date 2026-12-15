@@ -67,6 +67,7 @@ If you enabled cameras, open a still image near your route. Compare a familiar r
 ## Update or remove
 
 - **Update.** Use **Settings → Updates** for Marketplace installations and follow the restart prompt. For manual installations, back up your configuration, replace the `udot_utah` folder with the one from the new release, and restart Home Assistant.
+- **After updating to 1.4.0.** Keep your existing scopes. The Traffic events count now appears as **Matching events** unless you renamed it. Automations that use entity IDs continue to work. [Check templates that use display names](entities.md#after-an-update) and [refresh any copied dashboards or blueprints](user-guide.md#use-the-included-examples).
 - **Remove.** Remove each UDOT Utah entry in **Settings → Devices & services** and update any automations or cards that used its entities. Uninstall a Marketplace copy from its repository page. For a manual copy, remove `custom_components/udot_utah` and restart Home Assistant.
 
 [Use UDOT Utah](user-guide.md) · [Compare The 511’s Utah provider](utah-comparison.md) · [Return to the overview](../README.md)

@@ -4,14 +4,23 @@
 
 [Overview](README.md) · [Installation](docs/installation.md) · [All releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
 
-## Unreleased
+## 1.4.0
 
-- Give each feed a specific count such as **Matching events** or **Matching cameras**. Distinguish reports, map locations, individual closures, and weather readings by name and icon. Existing entity IDs and user names stay in place. Check templates that compare display names. [Entity reference](docs/entities.md)
-- Refresh camera snapshots in the More Info dialog about every 30 seconds. Keep a stream open through unchanged images and temporary delays, and close stalled writes when a camera is disabled or unloaded. Thanks to [HeedfulCrayon](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/pull/2) for the camera refresh.
-- Show unavailable feeds on the example dashboard. Clarify setup, filters, action limits, and blueprint selections. **Get road reports as GeoJSON** keeps the action ID `udot_utah.get_geojson`. [Update copied examples](docs/user-guide.md#use-the-included-examples)
-- Preserve custom sensor options when retiring feeds. Show an unknown plow heading if UDOT omits the bearing. Keep credentials in URL parameters out of display text and handle long numeric identifiers in responses.
-- Validate stored route size during setup, ignore malformed detour geometry, and respect UDOT retry instructions even when the HTTP response says the request succeeded.
-- Run strict type checks on every integration module. Test the example dashboard and both automation blueprints with Home Assistant.
+**Upgrading from 1.3.x** keeps your scopes, entity IDs, and custom names. If a template looks for a specific display name, [check the new labels](docs/entities.md#after-an-update). If you copied the dashboard or a blueprint, back up your edits and [update your copy](docs/user-guide.md#use-the-included-examples) to get the changes.
+
+### Cameras and dashboards
+
+- Open a camera’s **More Info** dialog to refresh its snapshot about every 30 seconds. The view stays open through repeated images and temporary delays. Disabling or unloading a camera closes stalled connections. Thanks to [HeedfulCrayon](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/pull/2) for the camera refresh.
+- Find **Matching events**, **Matching cameras**, and a specific count for each of the other eight feeds. Names and icons distinguish individual reports, map locations, closures, and weather readings. [Browse all ten feeds](docs/entities.md#all-ten-feeds)
+- See **Unavailable** on the example dashboard when a feed fails. The row stays visible without showing an old count.
+- Choose the whole route’s **Full closure reported** sensor in the closure blueprint. Setup, filters, and actions have clearer descriptions. **Get road reports as GeoJSON** keeps the action ID `udot_utah.get_geojson`.
+
+### Reliability and privacy
+
+- Preserve custom sensor options when retiring feeds. Show an unknown plow heading when UDOT omits the bearing.
+- Keep credentials in URL parameters out of display text and handle long numeric identifiers in responses.
+- Check the size of a saved route during setup, skip malformed detour geometry, and honor UDOT’s retry instructions even when the HTTP request succeeds.
+- Run strict type checks on every integration module and test the example dashboard and both automation blueprints with Home Assistant.
 
 ## 1.3.1
 

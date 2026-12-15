@@ -2,7 +2,7 @@
 
 # Release and Marketplace checklist
 
-UDOT Utah is in the [shared Marketplace and HACS catalog](https://github.com/hacs/default/blob/01c42f0df68f6a3660e3fea8cdeec6ad5079ef8a/integration#L2019).
+UDOT Utah joined the shared Marketplace and HACS catalog in [hacs/default#15646](https://github.com/hacs/default/pull/15646).
 Publish a GitHub release to deliver an update. A push to `main` or a tag by
 itself leaves Marketplace users on the previous release.
 
@@ -44,10 +44,13 @@ changes and their assets in the same tag. [Marketplace repository details](https
    (both **hassfest** and **HACS**), and **Release archive smoke test**. The HACS
    job runs for the `integration` category with all checks enabled.
    [Tests workflow](../.github/workflows/tests.yml) · [Marketplace workflow](../.github/workflows/marketplace.yml) · [Marketplace validation checks](https://contributors.home-assistant.io/marketplace/reference/validation/)
-3. Publish the GitHub release at the version tag. Use the corresponding changelog
-   entry as the release notes and put any required user steps first. For a stable
+3. Create an annotated version tag on the verified commit and push it. Check the
+   **Tests** and **Marketplace validation** runs for the tag.
+4. Publish the GitHub release at the version tag. Use the corresponding changelog
+   entry as the release notes and put any required user steps first. Link to
+   guides at the release tag so the links work outside the repository. For a stable
    release, leave **Set as a pre-release** unchecked. [Home Assistant release guidance](https://contributors.home-assistant.io/marketplace/guides/releases/)
-4. Confirm the tag resolves to the verified commit. Check the **Release archive
+5. Confirm the tag resolves to the verified commit. Check the **Release archive
    smoke test** run triggered by the published release. It tests the tagged
    archive and checks that the version matches the tag.
 

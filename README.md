@@ -19,7 +19,7 @@ Bring ten Utah Department of Transportation feeds into Home Assistant. Follow cl
 [Installation guide](docs/installation.md) · [User guide](docs/user-guide.md) · [Entity reference](docs/entities.md) · [Compare with The 511](docs/utah-comparison.md) · [Action reference](docs/actions.md)
 
 > [!NOTE]
-> These guides describe the code in this checkout. If you installed version 1.3.1, the counts are labeled **Matching records** and the camera pop-up refresh is in the next update. [Changes since 1.3.1](CHANGELOG.md) · [Version 1.3.1 guide](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/blob/v1.3.1/docs/user-guide.md)
+> **New in 1.4.0** · Open a camera to see its snapshot refresh about every 30 seconds. Each feed now has its own count, such as **Matching events** or **Matching cameras**. Existing entity IDs and custom names stay the same. [Upgrade guide](docs/installation.md#update-or-remove) · [Release notes](CHANGELOG.md#140)
 
 ## Start with one route
 
