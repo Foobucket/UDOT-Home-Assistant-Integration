@@ -391,6 +391,27 @@ def test_retry_after_caps_provider_values_and_handles_invalid_dates():
     )
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"error":{"message":"Too many requests"}}',
+        b"<Error><Message>Rate limit exceeded</Message></Error>",
+    ],
+    ids=["json", "xml"],
+)
+async def test_throttle_in_success_body_honors_retry_after(body):
+    """A throttle in an HTTP 200 response uses the same shared pause as HTTP 429."""
+    session = _Session(_Response(body=body, headers={"Retry-After": "300"}))
+    budget = gateway_module.RequestBudget()
+    gateway = gateway_module.TrafficGateway(session, "synthetic-key", budget)
+    started = asyncio.get_running_loop().time()
+    snapshot = (await gateway.async_refresh(("events",)))["events"]
+    assert snapshot.error == gateway_module.RATE_PAUSED
+    assert started + 300 <= budget.pause_until <= asyncio.get_running_loop().time() + 300
+    assert (await gateway.async_refresh(("alerts",)))["alerts"].error == gateway_module.RATE_PAUSED
+    assert len(session.calls) == 1
+
+
 def test_instance_budget_shares_throttle_and_validation_uses_cached_success(monkeypatch):
     """Pause different credentials together and avoid recent successful duplicate probes."""
     monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)

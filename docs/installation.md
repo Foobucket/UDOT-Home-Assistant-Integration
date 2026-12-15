@@ -22,15 +22,11 @@ UDOT allows **10 metadata requests per 60 seconds**. Scopes using the same key i
 
 ## Install through Marketplace
 
-The repository link opens UDOT Utah in your Home Assistant Marketplace. Follow the prompt to connect GitHub if needed. [Open UDOT Utah in Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Foobucket&repository=UDOT-Home-Assistant-Integration&category=integration)
+1. Sign in as a Home Assistant administrator and open **Settings → Marketplace**.
+2. Search for **UDOT Utah** or [open the Marketplace listing](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Foobucket&repository=UDOT-Home-Assistant-Integration&category=integration).
+3. Select **Install**, review the version and any prompts, and confirm. Restart if prompted. If the setup form opens automatically, [enter your key and scope name](#add-your-first-scope).
 
-You can also enter the repository directly.
-
-1. In Home Assistant, open **Settings → Marketplace** and select **Add from link**.
-2. Paste `Foobucket/UDOT-Home-Assistant-Integration` into **GitHub link** and select **Add**. Choose **Integration** if Marketplace asks for the type.
-3. Open **UDOT Utah**, select **Install**, and restart if prompted. [Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
-
-Continue to [add your first scope](#add-your-first-scope).
+If the listing is missing, use **Add from link** in Marketplace. Connect GitHub if prompted, enter `Foobucket/UDOT-Home-Assistant-Integration` in **GitHub link**, and choose **Integration** if asked. [Home Assistant Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
 
 ## Manual installation
 
@@ -60,13 +56,13 @@ To keep a canyon road on a separate dashboard, add UDOT Utah again and choose **
 > [!NOTE]
 > Your scope appears when its first enabled feed loads. Give the rest a minute or two to fill in. A feed may show **Waiting for the first UDOT update** in its state attributes while it loads.
 
-Open your scope under **Settings → Devices & services → UDOT Utah**. Select an enabled feed device such as **Traffic events** and check these three states.
+Open your scope under **Settings → Devices & services → UDOT Utah**. Open **I-15 near home · Traffic events** or the equivalent device for your scope. Check these three entities.
 
 - **Feed available** tells you whether Home Assistant has a usable feed. When it’s off, open the entity’s attributes for the latest error.
-- **Last successful fetch** tells you when Home Assistant last received a complete result.
-- **Matching records** counts all reports for the feed within your scope. Zero is a valid result for a healthy feed. **Records per feed** sets how many matching records can appear individually.
+- **Last successful update** tells you when Home Assistant last received a complete result.
+- **Matching events** counts every event that matches your scope and filters. Other feeds use names such as **Matching cameras** and **Matching stations**. Zero is a valid result for a healthy feed. **Records per feed** sets how many matching records can appear individually.
 
-If you enabled cameras, open a still image near your route. Compare a familiar road segment with the provider’s map, accounting for differences in update time and scope. [UDOT Traffic map](https://www.udottraffic.utah.gov/map) · [Troubleshooting](user-guide.md#troubleshooting)
+If you enabled cameras, open a still image near your route. Compare a familiar road segment with the provider’s map, accounting for differences in update time and scope. [Find the right entity](entities.md) · [UDOT Traffic map](https://www.udottraffic.utah.gov/map) · [Troubleshooting](user-guide.md#troubleshooting)
 
 ## Update or remove
 

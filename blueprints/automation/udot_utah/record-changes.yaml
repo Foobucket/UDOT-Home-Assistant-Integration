@@ -1,8 +1,8 @@
 # Copyright 2026 - Foobucket
 
 blueprint:
-  name: UDOT Utah record changes
-  description: React to a published Events or Alerts record change in one UDOT Utah scope.
+  name: UDOT Utah traffic event and alert changes
+  description: Run your actions when a traffic event or public alert changes in one scope.
   domain: automation
   homeassistant:
     min_version: 2026.12.0
@@ -19,9 +19,9 @@ blueprint:
         select:
           options:
             - value: events
-              label: Events
+              label: Traffic events
             - value: alerts
-              label: Alerts
+              label: Public alerts
     change:
       name: Change
       description: A report can leave your scope while UDOT still lists it. A removal means UDOT stopped listing it while it was in your scope.
@@ -29,10 +29,14 @@ blueprint:
       selector:
         select:
           options:
-            - added
-            - updated
-            - left_scope
-            - removed
+            - value: added
+              label: Entered the scope
+            - value: updated
+              label: Report changed
+            - value: left_scope
+              label: Left the scope
+            - value: removed
+              label: Removed by UDOT
     user_actions:
       name: Actions
       selector:

@@ -2,15 +2,15 @@
 
 # Release and Marketplace checklist
 
-Publish a verified GitHub release so users can install it through Marketplace or
-manually. Submission to the shared Marketplace and HACS catalog follows the
-release.
+UDOT Utah is in the [shared Marketplace and HACS catalog](https://github.com/hacs/default/blob/01c42f0df68f6a3660e3fea8cdeec6ad5079ef8a/integration#L2019).
+Publish a GitHub release to deliver an update. A push to `main` or a tag by
+itself leaves Marketplace users on the previous release.
 
 Home Assistant reads the Marketplace description and its artwork at the installed
 version or, for a new installation, the latest stable release. Include README
 changes and their assets in the same tag. [Marketplace repository details](https://github.com/home-assistant/core/blob/2026.12.0/homeassistant/components/marketplace/repositories/base.py#L1911-L1952)
 
-[Qualify the version](#qualify-the-version) · [Publish on GitHub](#publish-on-github) · [Check the release archive](#check-the-release-archive) · [Submit to the shared catalog](#submit-to-the-shared-catalog)
+[Qualify the version](#qualify-the-version) · [Publish on GitHub](#publish-on-github) · [Check the release archive](#check-the-release-archive) · [Verify the Marketplace update](#verify-the-marketplace-update)
 
 ## Qualify the version
 
@@ -21,8 +21,9 @@ changes and their assets in the same tag. [Marketplace repository details](https
 2. Run the development checks and verify the coverage report shows zero missed
    statements for the integration. Record the commit and test environment. In a
    disposable Home Assistant configuration, install the candidate, add a scope,
-   change its options, and exercise any affected entities, actions, camera stills,
-   or availability behavior. [Development checks](development.md#tests-and-release-checks)
+   change its options, and exercise the affected entities and actions. For a
+   camera change, check the dashboard still and leave the larger view open
+   through a refresh. [Development checks](development.md#tests-and-release-checks)
 3. If you have a UDOT key, run the first-results checklist. Record which feeds
    returned data and which camera views opened. Keep the results of synthetic
    tests, live UDOT checks, and Marketplace installation checks separate.
@@ -39,16 +40,16 @@ changes and their assets in the same tag. [Marketplace repository details](https
 1. Confirm the repository is public and Issues are enabled. Check the About
    description and topics such as `home-assistant`, `hacs`, `traffic`, `udot`, and
    `utah`.
-2. Verify **Tests**, **hassfest**, and **HACS** on the intended release commit.
-   The HACS job runs for the `integration` category with all checks enabled.
-   [Tests workflow](../.github/workflows/tests.yml) · [Marketplace validation checks](https://contributors.home-assistant.io/marketplace/reference/validation/)
+2. On the intended `main` commit, verify **Tests**, **Marketplace validation**
+   (both **hassfest** and **HACS**), and **Release archive smoke test**. The HACS
+   job runs for the `integration` category with all checks enabled.
+   [Tests workflow](../.github/workflows/tests.yml) · [Marketplace workflow](../.github/workflows/marketplace.yml) · [Marketplace validation checks](https://contributors.home-assistant.io/marketplace/reference/validation/)
 3. Publish the GitHub release at the version tag. Use the corresponding changelog
    entry as the release notes and put any required user steps first. For a stable
    release, leave **Set as a pre-release** unchecked. [Home Assistant release guidance](https://contributors.home-assistant.io/marketplace/guides/releases/)
-4. Confirm the tag resolves to the verified commit and the smoke test passes for
-   that published release. For a full Marketplace installation check, install
-   from the repository link through **Settings → Marketplace → Add from link**
-   in a disposable Home Assistant configuration. [Custom repositories](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
+4. Confirm the tag resolves to the verified commit. Check the **Release archive
+   smoke test** run triggered by the published release. It tests the tagged
+   archive and checks that the version matches the tag.
 
 ## Check the release archive
 
@@ -70,15 +71,22 @@ configuration and finishes before it needs a UDOT key.
 > and artwork. Keep the ZIP and its total unpacked contents at or below
 > 25,000,000 bytes each, with no more than 500 ZIP entries.
 
-## Submit to the shared catalog
+## Verify the Marketplace update
 
-Once the release and passing checks are visible on GitHub, the repository owner
-or a major contributor can submit a catalog pull request.
+Allow several hours for a stable release to appear. HACS generates catalog data
+every four hours, and Home Assistant refreshes it every six hours. Routine releases
+use the existing catalog entry. [How releases reach users](https://contributors.home-assistant.io/marketplace/guides/releases/#how-a-release-reaches-users) · [Shared catalog](https://contributors.home-assistant.io/marketplace/guides/catalog/)
 
-1. Add `Foobucket/UDOT-Home-Assistant-Integration` in alphabetical order to the
-   `integration` list. [HACS default repositories](https://github.com/hacs/default)
-2. Complete the pull request template with links to the full release and passing
-   HACS and hassfest runs. [Catalog submission and review checklist](https://contributors.home-assistant.io/marketplace/guides/catalog/)
+1. In a disposable Home Assistant configuration, sign in as an administrator.
+   Open **Settings → Marketplace**, search for **UDOT Utah**, and check the
+   version, README, and artwork. [Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/#finding-something-to-install)
+2. Test a [new installation](installation.md#install-through-marketplace) and
+   confirm the setup form opens.
+3. On a test system running the previous release, open **Settings → Updates**.
+   Check the release notes, install the update, and restart Home Assistant.
+   Confirm that existing scopes, custom entity names, dashboards, and automations
+   still work.
 
-Marketplace and HACS use this shared catalog. While the submission is under
-review, users can [install from the public repository link](installation.md#install-through-marketplace).
+To test a pre-release update, open **Settings → Devices & services → Marketplace**
+and select the repository’s device. Enable the **Pre-release** entity, then turn
+on its switch. [Marketplace update settings](https://www.home-assistant.io/integrations/marketplace/#keeping-installations-up-to-date)

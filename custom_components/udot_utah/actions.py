@@ -14,6 +14,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.util.json import JsonArrayType, JsonObjectType
 
 from .coordinator import ScopeFeed
 from .definitions import DOMAIN, FEEDS
@@ -65,17 +66,17 @@ def _detail(
     return result
 
 
-def _serialized_bytes(item: dict) -> int:
+def _serialized_bytes(item: Mapping[str, object]) -> int:
     """Measure ASCII JSON, including the extra spacing used by ordinary encoders."""
     return len(json.dumps(item, ensure_ascii=True, allow_nan=False))
 
 
-def _size(item: dict) -> int:
+def _size(item: Mapping[str, object]) -> int:
     """Reserve the item plus its separator inside the response."""
     return _serialized_bytes(item) + 2
 
 
-def _payload_budget(envelope: dict) -> int:
+def _payload_budget(envelope: Mapping[str, object]) -> int:
     """Reserve the complete response envelope before adding records or features."""
     return min(_RESPONSE_BYTES, max(0, _MAX_RESPONSE_BYTES - _serialized_bytes(envelope)))
 
@@ -89,10 +90,10 @@ def _round_robin[T](groups: Iterable[Iterable[T]]) -> Iterator[T]:
 def get_briefing(data: PublishedFeeds, *, limit: int, metric: bool = False) -> ServiceResponse:
     """Keep full aggregate counts even if a caller's record or byte budget runs out."""
     now = datetime.now(UTC)
-    sources = {}
+    sources: dict[str, Any] = {}
     schedules: dict[str, Schedule] = {}
     for source, feed in data.items():
-        summary = {
+        summary: dict[str, Any] = {
             "is_available": feed.is_available,
             "last_success": feed.snapshot.last_success.isoformat() if feed.snapshot.last_success else None,
             "error": get_public_value(feed.snapshot.error),
@@ -112,7 +113,7 @@ def get_briefing(data: PublishedFeeds, *, limit: int, metric: bool = False) -> S
             summary["event_phases"] = dict(phases)
             summary["is_full_closure_reported"] = get_aggregate_flag(feed.matches, "is_full_closure")
         sources[source] = summary
-    response = {"generated_at": now.isoformat(), "sources": sources}
+    response: JsonObjectType = {"generated_at": now.isoformat(), "sources": sources}
 
     budget = _payload_budget(response)
     candidates = _round_robin(islice(feed.matches, limit) for feed in data.values() if feed.is_available)
@@ -153,8 +154,8 @@ def get_geojson(
     data: PublishedFeeds, *, limit: int, include_plow_trails: bool = False, include_detours: bool = False
 ) -> ServiceResponse:
     """Keep complete GeoJSON features. Never draw a truncated road as a valid line."""
-    features = []
-    unavailable = [source for source, feed in data.items() if not feed.is_available]
+    features: JsonArrayType = []
+    unavailable: JsonArrayType = [source for source, feed in data.items() if not feed.is_available]
     available = {source: feed for source, feed in data.items() if feed.is_available}
     requested_extras = {"snowplows": include_plow_trails, "events": include_detours}
     candidates = chain(
@@ -165,7 +166,7 @@ def get_geojson(
             if requested_extras.get(source)
         ),
     )
-    response = {
+    response: JsonObjectType = {
         "type": "FeatureCollection",
         "features": features,
         # Reserve enough digits even if none of the eligible features fit.
@@ -185,6 +186,7 @@ def get_geojson(
         if positions > points_left:
             omitted += 1
             continue
+        geometry: dict[str, Any]
         if lines:
             # Service responses should contain arrays even before serialization.
             arrays = [[list(point) for point in line] for line in lines]
@@ -206,7 +208,12 @@ def get_geojson(
             properties["geometry_role"] = role
             if role != "reported_position":
                 identifier = f"{role}:{identifier}"
-        feature = {"type": "Feature", "id": identifier, "geometry": geometry, "properties": properties}
+        feature: JsonObjectType = {
+            "type": "Feature",
+            "id": identifier,
+            "geometry": geometry,
+            "properties": properties,
+        }
         size = _size(feature)
         if size > budget:
             omitted += 1
@@ -225,7 +232,7 @@ def get_report(
     record_id = _record_id(record_id)
     feed = data[source]
     record = next((r for r in feed.matches if r.identifier == record_id), None) if feed.is_available else None
-    result = {
+    result: JsonObjectType = {
         "source": source,
         "record_id": record_id,
         "is_available": feed.is_available,
@@ -304,7 +311,7 @@ def async_register_actions(hass: HomeAssistant) -> None:
         ("get_geojson", _MAP_LIMIT, 350),
         ("get_report", 0, 0),
     ):
-        fields = {probatio.Required("config_entry_id"): str}
+        fields: dict[object, object] = {probatio.Required("config_entry_id"): str}
         if name == "get_report":
             fields.update(
                 {

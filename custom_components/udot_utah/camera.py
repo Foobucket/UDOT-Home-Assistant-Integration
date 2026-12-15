@@ -20,7 +20,7 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from yarl import URL
 
-from .entities import STATE_TEXT_LIMIT, EntitySpec, SelectedRecordEntity, async_discover_entities
+from .entities import EntitySpec, SelectedRecordEntity, async_discover_entities
 from .records import TrafficRecord
 
 if TYPE_CHECKING:
@@ -43,6 +43,7 @@ MAX_URL_LENGTH = 4096
 IMAGE_CHUNK_BYTES = 64 * 1024
 
 _IMAGE_HOSTS = frozenset({"www.udottraffic.utah.gov", "udottraffic.utah.gov"})
+_SNAPSHOT_BOUNDARY = "udot-snapshot"
 _IMAGE_ACCEPT = "image/jpeg, image/png, image/gif, image/webp"
 _IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
@@ -288,11 +289,8 @@ def _published_views(record: TrafficRecord | None) -> Iterator[tuple[str, Mappin
         yield str(view["id"]), view
 
 
-def _view_name(record: TrafficRecord, view_id: str, view: Mapping[str, object]) -> str:
-    """Prefer the current description without deriving identity from its text."""
-    description = view.get("description")
-    label = description.strip() if isinstance(description, str) else ""
-    return f"{record.title} {label or f'View {view_id}'}"[:STATE_TEXT_LIMIT]
+class _InterruptedFrame(Exception):
+    """The camera was removed while the client was receiving a multipart frame."""
 
 
 class TrafficCamera(SelectedRecordEntity, Camera):
@@ -306,12 +304,11 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         entry: UdotConfigEntry,
         record: TrafficRecord,
         view_id: str,
-        name: str,
         transport: _ImageTransport,
     ) -> None:
         """Initialize the still-facing API and link it to the selected record."""
         Camera.__init__(self)
-        super().__init__(entry, record, f"view:{view_id}", name)
+        super().__init__(entry, record, f"view:{view_id}", "snapshot", view_id=view_id)
         self._view_id = view_id
         self._transport = transport
         self._removed = asyncio.Event()
@@ -338,13 +335,6 @@ class TrafficCamera(SelectedRecordEntity, Camera):
     def _view(self, record: TrafficRecord | None) -> Mapping[str, object] | None:
         """Look up the current provider view without depending on its position."""
         return next((view for view_id, view in _published_views(record) if view_id == self._view_id), None)
-
-    @property
-    def name(self) -> str | None:
-        """Follow descriptive provider changes without replacing the camera entity."""
-        if (record := self.record) is not None and (view := self._view(record)) is not None:
-            return _view_name(record, self._view_id, view)
-        return super().name
 
     @property
     def available(self) -> bool:
@@ -375,108 +365,110 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         self.content_type = image.media_type
         return image.data
 
-    async def handle_async_still_stream(self, request: web.Request, interval: float) -> web.StreamResponse:
-        """Refresh the camera pop-up with snapshots, not live video."""
-        if (image := await self._async_snapshot()) is None:
-            raise web.HTTPServiceUnavailable
+    async def _async_write_frame(
+        self,
+        response: web.StreamResponse,
+        removed: asyncio.Task[bool],
+        frame: _Image,
+        *,
+        changed: bool,
+        address: URL | None = None,
+    ) -> bool:
+        """Send one current frame, interrupting a stalled client on camera removal."""
+        write_started = False
 
-        delay = max(IMAGE_LIFETIME_SECONDS, min(interval, MAX_STILL_STREAM_INTERVAL_SECONDS))
-        boundary = "udot-snapshot"
-        response = web.StreamResponse(headers={"Content-Type": f"multipart/x-mixed-replace; boundary={boundary}"})
-        await response.prepare(request)
-
-        async def write_frame(frame: _Image, *, changed: bool) -> None:
-            # Unlike HA's fixed-MIME helper, each part uses the validated type of its own image.
-            part = (
-                f"--{boundary}\r\nContent-Type: {frame.media_type}\r\n"
+        async def write_current() -> bool:
+            nonlocal write_started
+            if not self.available or (address is not None and address != self._image_address()):
+                return False
+            # Each image can have a different validated type. Join once to avoid
+            # a second full-size copy of the raster when adding the trailing CRLF.
+            header = (
+                f"--{_SNAPSHOT_BOUNDARY}\r\nContent-Type: {frame.media_type}\r\n"
                 f"Content-Length: {len(frame.data)}\r\n\r\n"
-            ).encode("ascii") + frame.data + b"\r\n"
+            ).encode("ascii")
+            part = b"".join((header, frame.data, b"\r\n"))
+            write_started = True
             await response.write(part)
             if changed and self.available:
                 # Chromium paints one part behind. Send each change twice so it appears immediately.
                 await response.write(part)
+            return True
+
+        writing = asyncio.create_task(write_current())
+        try:
+            done, _ = await asyncio.wait((writing, removed), return_when=asyncio.FIRST_COMPLETED)
+            # A queued frame can be skipped cleanly. A partial frame cannot be
+            # followed by a closing boundary because the client expects more bytes.
+            if writing not in done and write_started:
+                raise _InterruptedFrame
+            return writing in done and writing.result()
+        finally:
+            writing.cancel()
+            await asyncio.gather(writing, return_exceptions=True)
+
+    async def handle_async_still_stream(self, request: web.Request, interval: float) -> web.StreamResponse:
+        """Keep the camera dialog open with periodic snapshots."""
+        address = self._image_address()
+        if (image := await self._async_snapshot()) is None:
+            raise web.HTTPServiceUnavailable
+
+        delay = max(IMAGE_LIFETIME_SECONDS, min(interval, MAX_STILL_STREAM_INTERVAL_SECONDS))
+        response = web.StreamResponse(
+            headers={"Content-Type": f"multipart/x-mixed-replace; boundary={_SNAPSHOT_BOUNDARY}"}
+        )
+        await response.prepare(request)
 
         async def poll_snapshot() -> tuple[URL | None, _Image | None]:
+            """Keep polling independent of the deadline for replaying cached bytes."""
             await asyncio.sleep(delay)
             address = self._image_address()
             return address, await self._async_snapshot()
 
         loop = asyncio.get_running_loop()
-        if self.available:
-            await write_frame(image, changed=True)
-            deadline = loop.time() + STILL_STREAM_KEEPALIVE_SECONDS
-            removed = asyncio.create_task(self._removed.wait())
-            poll = asyncio.create_task(poll_snapshot())
-            abort = False
-
-            async def write_until_removed(
-                frame: _Image, *, changed: bool, address: URL | None = None
-            ) -> bool:
-                """Abort a blocked client rather than strand the handler on removal."""
-                write_started = False
-
-                async def write_current() -> bool:
-                    nonlocal write_started
-                    if not self.available or (address is not None and address != self._image_address()):
-                        return False
-                    write_started = True
-                    await write_frame(frame, changed=changed)
-                    return True
-
-                nonlocal abort
-                writing = asyncio.create_task(write_current())
-                try:
-                    done, _ = await asyncio.wait((writing, removed), return_when=asyncio.FIRST_COMPLETED)
-                    if writing in done:
-                        return writing.result()
-                    # A queued write skipped on removal can still close cleanly.
-                    abort = write_started
-                    return False
-                finally:
-                    writing.cancel()
-                    await asyncio.gather(writing, return_exceptions=True)
-
-            try:
-                while self.available:
-                    done, _ = await asyncio.wait(
-                        (removed, poll),
-                        timeout=max(0, deadline - loop.time()),
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
+        # Watch removal before either copy of the first frame can block. Start
+        # the next provider poll only after the client accepts the first image.
+        removed = asyncio.create_task(self._removed.wait())
+        write_frame = partial(self._async_write_frame, response, removed)
+        poll = None
+        try:
+            if await write_frame(image, changed=True, address=address):
+                deadline = loop.time() + STILL_STREAM_KEEPALIVE_SECONDS
+                poll = asyncio.create_task(poll_snapshot())
+            while poll is not None and self.available:
+                done, _ = await asyncio.wait(
+                    (removed, poll),
+                    timeout=max(0, deadline - loop.time()),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not self.available:
+                    break
+                if poll in done:
+                    address, snapshot = poll.result()
+                    if snapshot is not None and snapshot != image and address is not None:
+                        if await write_frame(snapshot, changed=True, address=address):
+                            image = snapshot
+                            deadline = loop.time() + STILL_STREAM_KEEPALIVE_SECONDS
                     if not self.available:
                         break
-                    if poll in done:
-                        address, snapshot = poll.result()
-                        if snapshot is not None and snapshot != image and address is not None:
-                            if await write_until_removed(snapshot, changed=True, address=address):
-                                image = snapshot
-                                deadline = loop.time() + STILL_STREAM_KEEPALIVE_SECONDS
-                            elif abort:
-                                return response
-                        if not self.available:
-                            break
-                        poll = asyncio.create_task(poll_snapshot())
-                    if loop.time() >= deadline:
-                        # Replay validated bytes even during a pending download, without polling sooner.
-                        if not await write_until_removed(image, changed=False):
-                            if abort:
-                                return response
-                            break
-                        deadline = loop.time() + STILL_STREAM_KEEPALIVE_SECONDS
-            finally:
-                removed.cancel()
-                poll.cancel()
-                await asyncio.gather(removed, poll, return_exceptions=True)
-                if abort and request.transport is not None:
-                    request.transport.abort()
+                    poll = asyncio.create_task(poll_snapshot())
+                if loop.time() >= deadline:
+                    if not await write_frame(image, changed=False):
+                        break
+                    deadline = loop.time() + STILL_STREAM_KEEPALIVE_SECONDS
 
-        try:
             async with asyncio.timeout(0.25):
-                await response.write(f"--{boundary}--\r\n".encode("ascii"))
+                await response.write(f"--{_SNAPSHOT_BOUNDARY}--\r\n".encode("ascii"))
                 await response.write_eof()
-        except TimeoutError:
+        except _InterruptedFrame, TimeoutError:
             if request.transport is not None:
                 request.transport.abort()
+        finally:
+            removed.cancel()
+            if poll is not None:
+                poll.cancel()
+                await asyncio.gather(poll, return_exceptions=True)
+            await asyncio.gather(removed, return_exceptions=True)
         return response
 
 
@@ -497,10 +489,8 @@ async def async_setup_entry(
 
     def describe(record: TrafficRecord) -> Iterator[EntitySpec]:
         """Create camera objects only when HA has not added their provider identity."""
-        for view_id, view in _published_views(record):
-            factory = partial(
-                TrafficCamera, entry, record, view_id, _view_name(record, view_id, view), transport
-            )
+        for view_id, _ in _published_views(record):
+            factory = partial(TrafficCamera, entry, record, view_id, transport)
             yield EntitySpec(f"view:{view_id}", factory)
 
     async_discover_entities(entry, describe)

@@ -3,7 +3,7 @@
 
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import chain
 from types import MappingProxyType
@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .definitions import DOMAIN
 from .gateway import AuthError, FeedSnapshot
+from .names import LabelKey, selected_labels
 from .records import TrafficRecord
 from .reports import get_public_value, get_source_flag
 from .runtime import GatewayLease
@@ -37,6 +38,7 @@ class ScopeFeed:
     matches: tuple[TrafficRecord, ...]
     selected: tuple[TrafficRecord, ...]
     selected_by_id: Mapping[str, TrafficRecord]
+    labels: Mapping[LabelKey, str] = field(default_factory=dict)
 
     @property
     def is_available(self) -> bool:
@@ -53,16 +55,16 @@ def _project(
         prior = previous.get(source)
         if prior is not None and prior.snapshot.records is snapshot.records:
             # A cache hit or an unsuccessful poll cannot change geographic membership.
-            result[source] = (
-                prior
-                if prior.snapshot is snapshot
-                else ScopeFeed(snapshot, prior.matches, prior.selected, prior.selected_by_id)
-            )
+            result[source] = prior if prior.snapshot is snapshot else replace(prior, snapshot=snapshot)
             continue
         matches = scope.select(snapshot.records)
         selected = matches[: scope.record_limit]
         result[source] = ScopeFeed(
-            snapshot, matches, selected, MappingProxyType({r.identifier: r for r in selected})
+            snapshot,
+            matches,
+            selected,
+            MappingProxyType({r.identifier: r for r in selected}),
+            selected_labels(selected),
         )
     return result
 

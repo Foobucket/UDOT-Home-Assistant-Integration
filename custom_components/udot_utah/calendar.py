@@ -14,7 +14,8 @@ from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entities import STATE_TEXT_LIMIT, FeedEntity
+from .entities import FeedEntity
+from .names import record_label
 from .records import TrafficRecord
 from .reports import ReportWindow, get_public_value, get_report_windows
 
@@ -39,17 +40,14 @@ async def async_setup_entry(
 def _calendar_event(report: TrafficRecord, window: ReportWindow) -> CalendarEvent:
     """Use the provider report's readable label and preserve window details."""
     detail = window.description or report.attributes.get("description") or report.attributes.get("message")
-    restriction = (
-        blake2s(window.description.encode(), digest_size=8).hexdigest()
-        if window.description
-        else window.title
-    )
+    # Keep private URL parameters and changing advisory text out of event IDs.
+    restriction = blake2s(window.description.encode(), digest_size=8).hexdigest()
     return CalendarEvent(
         start=window.start,
         end=window.end,
-        summary=report.title[:STATE_TEXT_LIMIT],
+        summary=record_label(report),
         description=get_public_value(detail) if isinstance(detail, str) else None,
-        location=report.roadway,
+        location=get_public_value(report.roadway),
         uid=f"{report.identifier}:{window.start.isoformat()}:{window.end.isoformat()}:{restriction}",
     )
 

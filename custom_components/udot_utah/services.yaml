@@ -7,13 +7,6 @@ get_briefing:
       selector:
         config_entry:
           integration: udot_utah
-    limit:
-      default: 30
-      selector:
-        number:
-          min: 1
-          max: 200
-          mode: box
     sources:
       selector:
         select:
@@ -30,6 +23,14 @@ get_briefing:
             - forecast
             - mountainpasses
             - restareas
+    limit:
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 200
+          step: 1
+          mode: box
 
 get_geojson:
   fields:
@@ -38,13 +39,6 @@ get_geojson:
       selector:
         config_entry:
           integration: udot_utah
-    limit:
-      default: 350
-      selector:
-        number:
-          min: 1
-          max: 1500
-          mode: box
     sources:
       selector:
         select:
@@ -61,6 +55,14 @@ get_geojson:
             - forecast
             - mountainpasses
             - restareas
+    limit:
+      default: 350
+      selector:
+        number:
+          min: 1
+          max: 1500
+          step: 1
+          mode: box
     include_plow_trails:
       default: false
       selector:

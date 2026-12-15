@@ -4,6 +4,15 @@
 
 [Overview](README.md) · [Installation](docs/installation.md) · [All releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
 
+## Unreleased
+
+- Give each feed a specific count such as **Matching events** or **Matching cameras**. Distinguish reports, map locations, individual closures, and weather readings by name and icon. Existing entity IDs and user names stay in place. Check templates that compare display names. [Entity reference](docs/entities.md)
+- Refresh camera snapshots in the More Info dialog about every 30 seconds. Keep a stream open through unchanged images and temporary delays, and close stalled writes when a camera is disabled or unloaded. Thanks to [HeedfulCrayon](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/pull/2) for the camera refresh.
+- Show unavailable feeds on the example dashboard. Clarify setup, filters, action limits, and blueprint selections. **Get road reports as GeoJSON** keeps the action ID `udot_utah.get_geojson`. [Update copied examples](docs/user-guide.md#use-the-included-examples)
+- Preserve custom sensor options when retiring feeds. Show an unknown plow heading if UDOT omits the bearing. Keep credentials in URL parameters out of display text and handle long numeric identifiers in responses.
+- Validate stored route size during setup, ignore malformed detour geometry, and respect UDOT retry instructions even when the HTTP response says the request succeeded.
+- Run strict type checks on every integration module. Test the example dashboard and both automation blueprints with Home Assistant.
+
 ## 1.3.1
 
 - Require 100% statement coverage for the integration in GitHub Actions. The development guide includes the same check for local runs.

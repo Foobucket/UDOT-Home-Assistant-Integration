@@ -27,8 +27,13 @@ Assistant using the option for your situation.
 | Situation | What to do |
 | --- | --- |
 | UDOT rejects the old key | Follow the repair prompt. It updates all scopes sharing the rejected key on this Home Assistant installation. |
-| UDOT still accepts the old key | Open **Reconfigure** on a scope and select **Update every scope using this key** when entering the replacement. |
+| UDOT still accepts the old key | Open **Reconfigure** on a scope and select **Also update other scopes that use the current key** when entering the replacement. |
 | The key is used on more than one installation | Update each Home Assistant installation separately. |
+
+Camera snapshots use a separate session without the developer key. The integration
+accepts HTTPS image URLs from the two UDOT Traffic hostnames and checks redirects,
+file sizes, raster headers, and dimensions. Treat a camera link copied from Home
+Assistant as private. It may contain a token that grants access to the image.
 
 ## Share diagnostics safely
 
@@ -36,7 +41,8 @@ Integration diagnostics show feed names, the configured radius or corridor buffe
 in the scope’s units, record and entity counts, fetch times, and retry timing. They omit the
 developer key, route, center coordinates, and raw feed payloads. Review diagnostics
 and screenshots before attaching them to an issue. Dashboards and automation traces
-can contain local travel details.
+can contain local travel details. Entity names can include a road, a camera location,
+or part of an advisory. Check those labels before sharing screenshots.
 
 The briefing, report, and GeoJSON actions can return scoped travel details beyond
 the individual entities on a dashboard. User calls require Home Assistant

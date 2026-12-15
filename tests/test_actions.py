@@ -312,6 +312,22 @@ def test_geojson_feature_limit_shares_sources_and_counts_without_serializing(mon
     assert size.call_count == 2
 
 
+def test_geojson_accepts_only_decoded_detours():
+    """Ignore extra provider fields named like the internal, validated line geometry."""
+    events = normalize_records(
+        "events",
+        [
+            {"ID": 1, "DetourGeometry": 42},
+            {"ID": 2, "DetourGeometry": [[[500, 500], [501, 501]]], "DetourPolyline": "??AA"},
+        ],
+    )
+    export = actions.get_geojson({"events": _feed(events)}, limit=5, include_detours=True)
+    (detour,) = export["features"]
+    assert detour["id"] == "reported_detour:events:2"
+    assert detour["geometry"] == {"type": "LineString", "coordinates": [[0, 0], [0.00001, 0.00001]]}
+    assert export["omitted"] == 0
+
+
 def test_geojson_separates_plow_fixes_trails_and_detours_from_road_geometry():
     """A reported fix stays a point, with optional complete supplemental lines."""
     road = ((-111.9, 40.7), (-111.8, 40.7))

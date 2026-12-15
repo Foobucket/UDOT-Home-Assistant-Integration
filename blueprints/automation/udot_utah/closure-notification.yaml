@@ -11,7 +11,7 @@ blueprint:
   input:
     closure_entity:
       name: Full closure reported
-      description: Select the summary binary sensor on your scope’s Traffic events device.
+      description: Choose Full closure reported on the Traffic events device for your scope. Individual event flags cover just one report.
       selector:
         entity:
           filter:
@@ -28,6 +28,8 @@ triggers:
     to: "on"
 
 actions:
+  - condition: template
+    value_template: "{{ state_attr(closure_entity, 'traffic_summary') == 'full_closure_reported' }}"
   - variables:
       scope_id: "{{ config_entry_id(closure_entity) }}"
   - condition: template
@@ -50,7 +52,7 @@ actions:
       title: UDOT reported a full closure
       notification_id: "udot_utah_closure_{{ scope_id }}"
       message: >-
-        {{ trigger.to_state.name }} switched on.
+        {{ trigger.to_state.name }} is now on.
         {% set closures = namespace(roads=[]) %}
         {% for report in events.get('records', []) %}
           {% set flag = report.get('attributes', {}).get('is_full_closure') | string | lower %}

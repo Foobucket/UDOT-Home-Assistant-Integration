@@ -29,21 +29,17 @@ if TYPE_CHECKING:
 
 STATE_TEXT_LIMIT = 250
 SOURCE_ATTRIBUTION = "Data provided by the Utah Department of Transportation"
-OPTIONAL_AS_REPORTED_READINGS = {
-    "weatherstations": {
-        "dewpoint_temp": "Dew point as reported",
-        "sub_surface_temp": "Subsurface temperature as reported",
-        "wind_direction": "Wind direction",
-    },
-    "mountainpasses": {
-        "air_temperature": "Air temperature as reported",
-        "surface_temp": "Road temperature as reported",
-        "visibility": "Visibility as reported",
-        "wind_speed": "Wind speed as reported",
-        "wind_gust": "Wind gust as reported",
-        "wind_direction": "Wind direction",
-        "max_elevation": "Elevation as reported",
-    },
+OPTIONAL_READINGS = {
+    "weatherstations": ("dewpoint_temp", "sub_surface_temp", "wind_direction"),
+    "mountainpasses": (
+        "air_temperature",
+        "surface_temp",
+        "visibility",
+        "wind_speed",
+        "wind_gust",
+        "wind_direction",
+        "max_elevation",
+    ),
 }
 _REPORT_SOURCES = frozenset({"events", "alerts", "snowplows"})
 _PRUNABLE_IDENTITIES = {"binary_sensor": "closure", "geo_location": "map", "sensor": "report"}
@@ -106,22 +102,27 @@ class FeedEntity(CoordinatorEntity[TrafficCoordinator]):
 
     _attr_has_entity_name = True
     _attr_attribution = SOURCE_ATTRIBUTION
+    _attr_unique_id: str
 
-    def __init__(self, entry: UdotConfigEntry, source: str, identity: str, name: str | None = None) -> None:
+    def __init__(
+        self, entry: UdotConfigEntry, source: str, identity: str, translation_key: str | None = None
+    ) -> None:
         """Keep the source device identifier and entity identity independent of labels."""
         super().__init__(entry.runtime_data, context=source)
         self._source_key = source
         self._attr_unique_id = f"{entry.entry_id}:{source}:{identity}"
-        if name is None:
-            self._attr_translation_key = identity
-        else:
-            self._attr_name = name
+        self._attr_translation_key = translation_key or identity
         parent = dr.async_get(self.coordinator.hass).async_get_device_by_identifier(
             (DOMAIN, entry.entry_id), entry.entry_id
         )
+        # HA adds this prefix to every friendly name. A scope named after
+        # its feed still needs a distinct device for the refresh button.
+        scope = " ".join(entry.title.split())
+        feed = FEEDS[source].name
+        device_name = f"{scope} feed" if scope.casefold() == feed.casefold() else f"{scope} · {feed}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{entry.entry_id}:{source}")},
-            name=f"{entry.title} {FEEDS[source].name}",
+            name=device_name,
             manufacturer="Utah Department of Transportation",
             entry_type=DeviceEntryType.SERVICE,
             configuration_url=API_ORIGIN,
@@ -129,6 +130,19 @@ class FeedEntity(CoordinatorEntity[TrafficCoordinator]):
         )
         self._last_written: tuple[bool, ScopeFeed | None] | None = None
         self._cancel_transition: Callable[[], None] | None = None
+
+    @property
+    def suggested_object_id(self) -> str | None:
+        """Retain the original naming basis when Home Assistant reloads an entity.
+
+        A new translation or updated provider label must not make a generated
+        ID look user-edited during cleanup. HA still owns the actual entity ID.
+        """
+        registry = er.async_get(self.coordinator.hass)
+        entity_id = registry.async_get_entity_id(self.platform.domain, DOMAIN, self._attr_unique_id)
+        if entity_id and (item := registry.async_get(entity_id)) and item.object_id_base:
+            return item.object_id_base
+        return super().suggested_object_id
 
     @property
     def feed(self) -> ScopeFeed | None:
@@ -202,10 +216,40 @@ class SelectedRecordEntity(FeedEntity):
 
     _is_incomplete_display_allowed = False
 
-    def __init__(self, entry: UdotConfigEntry, record: TrafficRecord, identity: str, name: str) -> None:
+    def __init__(
+        self,
+        entry: UdotConfigEntry,
+        record: TrafficRecord,
+        identity: str,
+        translation_key: str,
+        *,
+        view_id: str | None = None,
+    ) -> None:
         """Keep the record's Home Assistant identity as its readings change."""
-        super().__init__(entry, record.source, f"{record.identifier}:{identity}", name)
+        super().__init__(entry, record.source, f"{record.identifier}:{identity}", translation_key)
         self.record_id = record.identifier
+        self._label_key = (record.identifier, view_id)
+        # Discovery constructs a selected entity only from the current projection.
+        feed = self.feed
+        assert feed is not None
+        self._attr_translation_placeholders = {"label": feed.labels[self._label_key]}
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Refresh the display label without rewriting names during an outage."""
+        feed = self.feed
+        if (
+            feed is not None
+            and feed.is_available
+            and (label := feed.labels.get(self._label_key))
+            and self.translation_placeholders["label"] != label
+        ):
+            self._attr_translation_placeholders = {"label": label}
+            # The resolved name is cached separately from its placeholders.
+            # A collision can appear or disappear even if this record didn't change.
+            self.__dict__.pop("name", None)
+            self._last_written = None
+        super()._handle_coordinator_update()
 
     @property
     def record(self) -> TrafficRecord | None:
@@ -439,10 +483,11 @@ class _Discovery:
 def _is_autogenerated(
     registry: er.EntityRegistry, item: er.RegistryEntry, previous_automatic_id: str | None
 ) -> bool:
-    """Protect user settings while tolerating defaults written by Assist itself."""
+    """Preserve user choices while allowing Home Assistant's generated defaults."""
     if (
-        item.name
+        item.name is not None
         or item.icon
+        or item.device_class
         or item.area_id
         or item.labels
         or item.aliases != [er.COMPUTED_NAME]
@@ -459,13 +504,16 @@ def _is_autogenerated(
     # Text reports, report closure flags and geolocation markers default to unexposed.
     record_suffix = _PRUNABLE_IDENTITIES.get(item.domain)
     has_unexposed_default = record_suffix is not None and item.unique_id.endswith(f":{record_suffix}")
-    if item.options and (
-        not has_unexposed_default
-        or any(
-            assistant not in _ASSISTANT_DOMAINS or options != {"should_expose": False}
-            for assistant, options in item.options.items()
-        )
-    ):
+    for domain, options in item.options.items():
+        if has_unexposed_default and domain in _ASSISTANT_DOMAINS and options == {"should_expose": False}:
+            continue
+        # HA adds these suggestions to numeric sensors automatically. Match the
+        # entire key set so an explicit unit, precision or other option survives.
+        if item.domain == "sensor":
+            if domain == "sensor.private" and options.keys() == {"suggested_unit_of_measurement"}:
+                continue
+            if domain == "sensor" and options.keys() == {"suggested_display_precision"}:
+                continue
         return False
     # Equality with a past generated ID distinguishes a collision suffix from a manual rename.
     return item.entity_id in (previous_automatic_id, registry.async_regenerate_entity_id(item))
@@ -483,5 +531,5 @@ def _is_optional_identity(item: er.RegistryEntry) -> bool:
         and source != "events"
         and suffix == "map"
         or item.domain == "sensor"
-        and suffix in OPTIONAL_AS_REPORTED_READINGS.get(source, {})
+        and suffix in OPTIONAL_READINGS.get(source, ())
     )

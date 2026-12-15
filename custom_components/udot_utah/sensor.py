@@ -12,15 +12,14 @@ from math import isfinite
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, Platform
+from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, EntityCategory, Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback, async_get_current_platform
 
 from .definitions import DOMAIN
 from .entities import (
-    OPTIONAL_AS_REPORTED_READINGS,
+    OPTIONAL_READINGS,
     STATE_TEXT_LIMIT,
     EntitySpec,
     FeedEntity,
@@ -28,7 +27,14 @@ from .entities import (
     async_discover_entities,
 )
 from .records import STATION_MEASUREMENT_UNITS, TrafficRecord
-from .reports import display_measurement, display_unit, get_report_phase, get_report_windows, public_readings
+from .reports import (
+    display_measurement,
+    display_unit,
+    get_public_value,
+    get_report_phase,
+    get_report_windows,
+    public_readings,
+)
 from .units import FOLLOW_HOME_ASSISTANT, unit_preference
 
 if TYPE_CHECKING:
@@ -50,23 +56,22 @@ _REPORT_FIELDS = {
 
 @dataclass(frozen=True, slots=True)
 class _Measurement:
-    """Name, units, and Home Assistant semantics for one provider measurement."""
+    """The provider field doubles as the translation key for a reading."""
 
     field: str
-    name: str
     device_class: SensorDeviceClass | None = None
 
 
 _STATION_MEASUREMENTS = (
-    _Measurement("air_temperature", "Air temperature", SensorDeviceClass.TEMPERATURE),
-    _Measurement("surface_temp", "Road temperature", SensorDeviceClass.TEMPERATURE),
-    _Measurement("relative_humidity", "Humidity", SensorDeviceClass.HUMIDITY),
-    _Measurement("wind_speed_avg", "Wind speed", SensorDeviceClass.WIND_SPEED),
-    _Measurement("wind_speed_gust", "Wind gust", SensorDeviceClass.WIND_SPEED),
+    _Measurement("air_temperature", SensorDeviceClass.TEMPERATURE),
+    _Measurement("surface_temp", SensorDeviceClass.TEMPERATURE),
+    _Measurement("relative_humidity", SensorDeviceClass.HUMIDITY),
+    _Measurement("wind_speed_avg", SensorDeviceClass.WIND_SPEED),
+    _Measurement("wind_speed_gust", SensorDeviceClass.WIND_SPEED),
 )
 _PARKING_CAPACITY = (
-    _Measurement("car_stalls", "Car parking capacity"),
-    _Measurement("truck_stalls", "Truck parking capacity"),
+    _Measurement("car_stalls"),
+    _Measurement("truck_stalls"),
 )
 _MEASUREMENTS = {"weatherstations": _STATION_MEASUREMENTS, "restareas": _PARKING_CAPACITY}
 PARALLEL_UPDATES = 0
@@ -133,9 +138,9 @@ async def async_setup_entry(
             field = measurement.field
             if _measurement_value(record, field) is not None or is_registered(record, field):
                 yield EntitySpec(field, partial(_MeasuredValue, entry, record, measurement))
-        for field, name in OPTIONAL_AS_REPORTED_READINGS.get(record.source, {}).items():
+        for field in OPTIONAL_READINGS.get(record.source, ()):
             if _as_text(record.attributes.get(field)) is not None or is_registered(record, field):
-                yield EntitySpec(field, partial(_PublishedText, entry, record, field, name))
+                yield EntitySpec(field, partial(_PublishedText, entry, record, field))
 
     async_discover_entities(entry, create_sensors)
 
@@ -153,7 +158,7 @@ def _async_update_station_unit_defaults(
         if (unit := STATION_MEASUREMENT_UNITS.get(item.unique_id.rsplit(":", 1)[-1])) is None:
             continue
         unit = display_unit(unit, metric=metric)
-        current = item.options.get(default_options, {})
+        current: Mapping[str, Any] = item.options.get(default_options, {})
         if current.get(unit_key) != unit:
             # HA stores its initial suggestion separately from any explicit per-entity unit.
             registry.async_update_entity_options(item.entity_id, default_options, {**current, unit_key: unit})
@@ -166,7 +171,7 @@ class _MatchingRecords(FeedEntity, SensorEntity):
 
     def __init__(self, entry: UdotConfigEntry, source: str) -> None:
         """Keep the established source-summary identity."""
-        super().__init__(entry, source, "matching")
+        super().__init__(entry, source, "matching", f"matching_{source}")
 
     @property
     def native_value(self) -> int | None:
@@ -174,10 +179,18 @@ class _MatchingRecords(FeedEntity, SensorEntity):
         return len(feed.matches) if self.available and (feed := self.feed) is not None else None
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose the detail selection count and dashboard discovery label."""
+    def capability_attributes(self) -> dict[str, Any]:
+        """Keep the dashboard's feed row identifiable during an outage."""
         return {
+            **(super().capability_attributes or {}),
             "traffic_summary": "matching_records",
+            "source": self._source_key,
+        }
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Only a complete result can supply a selection count."""
+        return {
             "selected_records": len(feed.selected)
             if self.available and (feed := self.feed) is not None
             else None,
@@ -219,7 +232,7 @@ class _Report(SelectedRecordEntity, SensorEntity):
 
     def __init__(self, entry: UdotConfigEntry, record: TrafficRecord) -> None:
         """Keep one text entity per provider record."""
-        super().__init__(entry, record, "report", record.title[:STATE_TEXT_LIMIT])
+        super().__init__(entry, record, "report", f"report_{record.source}")
 
     @property
     def native_value(self) -> str | None:
@@ -229,8 +242,8 @@ class _Report(SelectedRecordEntity, SensorEntity):
         if record.source == "messagesigns":
             messages = record.attributes.get("message_text")
             if isinstance(messages, tuple):
-                text = " / ".join(text for message in messages if (text := _as_text(message)))
-                return text[:STATE_TEXT_LIMIT] or "No message"
+                lines = filter(None, map(_as_text, messages))
+                return " / ".join(lines)[:STATE_TEXT_LIMIT] or "No message"
             return _as_text(messages)
         for field in _REPORT_FIELDS[record.source]:
             value = record.attributes.get(field)
@@ -242,7 +255,8 @@ class _Report(SelectedRecordEntity, SensorEntity):
                 value = value[0]
             if text := _as_text(value):
                 return text
-        return record.title[:STATE_TEXT_LIMIT]
+        # A vehicle name is not a bearing. An absent heading is unknown.
+        return None if record.source == "snowplows" else get_public_value(record.title)[:STATE_TEXT_LIMIT]
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -253,9 +267,9 @@ class _Report(SelectedRecordEntity, SensorEntity):
         attributes = {
             "source": record.source,
             "record_id": record.identifier,
-            "roadway": record.roadway,
-            "direction": record.direction,
-            "report_title": record.title[:STATE_TEXT_LIMIT],
+            "roadway": get_public_value(record.roadway),
+            "direction": get_public_value(record.direction),
+            "report_title": get_public_value(record.title)[:STATE_TEXT_LIMIT],
             "data_status": "complete" if self.feed and self.feed.is_available else "incomplete",
             "report": readings,
         }
@@ -287,7 +301,7 @@ class _MeasuredValue(SelectedRecordEntity, SensorEntity):
 
     def __init__(self, entry: UdotConfigEntry, record: TrafficRecord, measurement: _Measurement) -> None:
         """Associate the provider field with its published metadata and stable identity."""
-        super().__init__(entry, record, measurement.field, f"{record.title} {measurement.name}")
+        super().__init__(entry, record, measurement.field, measurement.field)
         self._field = measurement.field
         self._attr_device_class = measurement.device_class
         self._attr_native_unit_of_measurement = STATION_MEASUREMENT_UNITS.get(measurement.field)
@@ -318,7 +332,7 @@ def _measurement_value(record: TrafficRecord, field: str) -> int | float | None:
 def _as_text(value: object) -> str | None:
     """Expose a supplied scalar as text without inferring a unit or numeric state."""
     if isinstance(value, str):
-        return value.strip()[:STATE_TEXT_LIMIT] or None
+        return get_public_value(value.strip())[:STATE_TEXT_LIMIT] or None
     if type(value) is int or isinstance(value, float) and isfinite(value):
         return str(value)
     return None
@@ -342,9 +356,9 @@ class _PublishedText(SelectedRecordEntity, SensorEntity):
 
     _attr_entity_registry_enabled_default = False
 
-    def __init__(self, entry: UdotConfigEntry, record: TrafficRecord, field: str, name: str) -> None:
+    def __init__(self, entry: UdotConfigEntry, record: TrafficRecord, field: str) -> None:
         """Assign a unique field identity independent of changes in the reading."""
-        super().__init__(entry, record, field, f"{record.title} {name}")
+        super().__init__(entry, record, field, field)
         self._field = field
 
     @property

@@ -18,10 +18,10 @@ views:
                 | selectattr('attributes.traffic_summary', 'in', ['full_closure_reported', 'high_importance_alert_reported'])
                 | sort(attribute='name') -%}
               {% if flags %}
-              | Scope and report | UDOT status |
+              | Report | UDOT status |
               | --- | --- |
               {% for item in flags -%}
-              | {{ item.name | replace('\n', ' ') | replace('|', ' ') | e }} | {{ {'on': 'Reported', 'off': 'No match', 'unknown': 'Unknown'}.get(item.state, 'Unavailable') }} |
+              | {{ item.name | replace('\n', ' ') | replace('|', ' ') | e }} | {{ {'on': 'Reported', 'off': 'None reported', 'unknown': 'Unknown'}.get(item.state, 'Unavailable') }} |
               {% endfor %}
 
               A reported closure flag can accompany a scheduled report. Check the dates and lane details before you travel.
@@ -37,20 +37,20 @@ views:
       - type: grid
         cards:
           - type: markdown
-            title: Feeds and matching records
+            title: Matches by feed
             content: |-
               {%- set counts = expand(integration_entities('udot_utah'))
                 | selectattr('attributes.traffic_summary', 'defined')
                 | selectattr('attributes.traffic_summary', 'eq', 'matching_records')
                 | sort(attribute='name') -%}
               {% if counts %}
-              | Scope and feed | Matching | Shown individually |
+              | Scope and feed | Total | Selected |
               | --- | ---: | ---: |
               {% for item in counts -%}
-              | {{ item.name | replace('\n', ' ') | replace('|', ' ') | e }} | {{ 'Unavailable' if item.state in ['unknown', 'unavailable'] else item.state }} | {{ '—' if item.attributes.selected_records is none else item.attributes.selected_records }} |
+              | {{ item.name | replace('\n', ' ') | replace('|', ' ') | e }} | {{ {'unknown': 'Unknown', 'unavailable': 'Unavailable'}.get(item.state, item.state) }} | {{ item.attributes.get('selected_records', '—') }} |
               {% endfor %}
 
-              A healthy feed can have zero matches. Open the scope’s feed device for the last successful fetch and health details.
+              Total includes every match. Selected counts records chosen for individual display. Open the feed device for its last successful update.
               {% else %}
               Add **UDOT Utah** in **Settings → Devices & services** to populate this view.
               {% endif %}

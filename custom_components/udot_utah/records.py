@@ -534,6 +534,8 @@ def _read_record(source: str, raw: dict[str, Any]) -> TrafficRecord:
         other = _coordinates(fields.get("longitude_secondary"), fields.get("latitude_secondary"))
         if not lines and place is not None and other is not None and place != other:
             lines = ((place, other),)
+        # Only validated polylines may populate the geometry used by the GeoJSON export.
+        fields.pop("detour_geometry", None)
         detour, _ = _linework(fields.get("detour_polyline"))
         if detour:
             fields["detour_geometry"] = detour

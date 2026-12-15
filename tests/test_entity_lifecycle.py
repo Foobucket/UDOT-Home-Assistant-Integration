@@ -46,7 +46,9 @@ async def test_assistant_defaults_collision_and_user_override(hass, udot_api) ->
     assert await async_setup_component(hass, "homeassistant", {})
     reports, _, _ = udot_api
     reports["events"][0]["Description"] = "Ramp closure"
-    reports["events"][1]["Description"] = "Ramp closure"
+    # Distinct labels that still slugify identically exercise HA's numeric suffix.
+    # Exact display duplicates now receive their provider IDs before registration.
+    reports["events"][1]["Description"] = "Ramp closure!"
     reports["events"].append(dict(reports["events"][0], ID=103, Description="Auxiliary roadwork"))
     entry = await _add_scope(hass, "Assist defaults", ["events"], record_limit=3)
     first = _entity(hass, entry, "sensor", "events:101:report")
@@ -334,6 +336,41 @@ async def test_unused_source_cleanup_preserves_customized_devices(hass, udot_api
     assert entities.can_remove_source_device(hass, entry, customized)
     assert not entities.can_remove_source_device(hass, entry, devices.async_get(alerts.device_id))
     assert not entities.can_remove_source_device(hass, entry, devices.async_get(button.device_id))
+
+
+@pytest.mark.parametrize(
+    ("domain", "settings"),
+    [
+        (None, {}),
+        ("sensor", {"display_precision": 0}),
+        ("sensor", {"unit_of_measurement": UnitOfTemperature.CELSIUS}),
+        ("sensor.private", {"other_setting": True}),
+    ],
+    ids=["defaults", "precision", "unit", "unknown-setting"],
+)
+async def test_retired_station_cleanup_preserves_sensor_options(hass, udot_api, domain, settings) -> None:
+    """Remove a retired weather feed only when all its sensor settings are automatic."""
+    entry = await _add_scope(hass, "Canyon weather", ["events", "weatherstations"], record_limit=1)
+    registry = er.async_get(hass)
+    temperature = _entity(hass, entry, "sensor", "weatherstations:505:air_temperature")
+    assert "suggested_unit_of_measurement" in temperature.options["sensor.private"]
+    assert "suggested_display_precision" in temperature.options["sensor"]
+    if domain is not None:
+        registry.async_update_entity_options(
+            temperature.entity_id, domain, {**temperature.options[domain], **settings}
+        )
+
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "sources": ["events"]})
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    device = dr.async_get(hass).async_get(temperature.device_id)
+    current = registry.async_get(temperature.entity_id)
+    if domain is None:
+        assert device is None and current is None
+    else:
+        assert device is not None and current.id == temperature.id
+        assert settings.items() <= current.options[domain].items()
 
 
 async def test_phase_and_calendar_advance_without_feed_poll(hass, udot_api, monkeypatch) -> None:

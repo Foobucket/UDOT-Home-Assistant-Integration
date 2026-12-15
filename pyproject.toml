@@ -32,14 +32,7 @@ python_version = "3.14"
 strict = true
 explicit_package_bases = true
 follow_imports = "silent"
-files = [
-  "custom_components/udot_utah/definitions.py",
-  "custom_components/udot_utah/gateway.py",
-  "custom_components/udot_utah/records.py",
-  "custom_components/udot_utah/reports.py",
-  "custom_components/udot_utah/scope.py",
-  "custom_components/udot_utah/units.py",
-]
+files = ["custom_components/udot_utah"]
 
 [tool.coverage.run]
 source = ["custom_components.udot_utah"]

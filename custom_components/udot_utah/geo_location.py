@@ -19,8 +19,8 @@ from homeassistant.util.location import distance
 from homeassistant.util.unit_conversion import DistanceConverter
 
 from .definitions import DOMAIN
-from .entities import STATE_TEXT_LIMIT, EntitySpec, SelectedRecordEntity, async_discover_entities
-from .records import TrafficRecord
+from .entities import EntitySpec, SelectedRecordEntity, async_discover_entities
+from .records import Coordinate, TrafficRecord
 
 if TYPE_CHECKING:
     from . import UdotConfigEntry
@@ -34,8 +34,8 @@ def _marker_position(record: TrafficRecord) -> tuple[float, float] | None:
         return record.latitude, record.longitude
     if not record.geometry or record.source == "snowplows":
         return None
-    best_line = ()
-    best_lengths = ()
+    best_line: tuple[Coordinate, ...] = ()
+    best_lengths: tuple[float, ...] = ()
     best_total = -1.0
     for line in record.geometry:
         lengths = tuple(
@@ -83,7 +83,7 @@ class _TrafficMarker(SelectedRecordEntity, GeolocationEvent):
 
     def __init__(self, entry: UdotConfigEntry, record: TrafficRecord) -> None:
         """Use the established marker identity and a bounded report label."""
-        super().__init__(entry, record, "map", record.title[:STATE_TEXT_LIMIT])
+        super().__init__(entry, record, "map", "location")
         self._attr_entity_registry_enabled_default = record.source == "events"
         self._position_record: TrafficRecord | None = None
         self._cached_position: tuple[float, float] | None = None

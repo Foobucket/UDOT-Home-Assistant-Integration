@@ -24,17 +24,17 @@ All three actions read a loaded scope’s cached reports, including matches beyo
 | `omitted_records` | Matches whose details did not fit the request’s record or response size limits. |
 | `records` | The included details, with `id`, `title`, `roadway`, `direction`, `attributes`, and `measurement_units` when applicable. |
 
-For a healthy feed, `matching_records: 0` means no reports match. An unavailable feed returns null counts and an empty `records` list. Healthy Events also includes `event_phases`, the counts by published schedule phase, and `is_full_closure_reported`, which may be null when the closure flag is unknown.
+For a healthy feed, `matching_records: 0` means no reports match. An unavailable feed returns null counts and an empty `records` list. A healthy Traffic events feed also includes `event_phases`, the counts by published schedule phase, and `is_full_closure_reported`, which may be null when the closure flag is unknown.
 
-Individual Events and Alerts have `phase` and `published_windows`. Each window contains `title`, `start` and `end`. The phase can be `within_published_window`, `scheduled`, `past_published_window`, or `unknown`. Use the phase to read the reported timing and the flag or lane details to read the reported impact.
+Individual traffic events and public alerts have `phase` and `published_windows`. Each window contains `title`, `start` and `end`. The phase can be `within_published_window`, `scheduled`, `past_published_window`, or `unknown`. Use the phase to read the reported timing and the flag or lane details to read the reported impact.
 
 When a report contains a known measurement, `measurement_units` names the unit for its field in `attributes`. A US customary scope can return `attributes.air_temperature: 32` with `measurement_units.air_temperature: °F`. A metric scope returns the same observation as `0` and `°C`. A sensor’s individual display preference applies only to that sensor. In an automation, read the value and its unit together, especially if the scope follows Home Assistant.
 
-Temperatures, wind speeds, visibility, elevation, and vehicle restrictions follow the scope’s unit choice. In an Events report, a 12-foot width limit appears under `attributes.restrictions.width`, with `"restrictions.width": "ft"` in `measurement_units`. A metric scope reports that width in meters. Weight limits use `short ton` in US customary scopes and `t` (metric tonnes) in metric scopes. Humidity stays in percent. UDOT advisories and readings without a known unit stay as reported. [Choose scope units](user-guide.md#choose-your-units) · [UDOT event fields](https://www.udottraffic.utah.gov/help/endpoint/event)
+Temperatures, wind speeds, visibility, elevation, and vehicle restrictions follow the scope’s unit choice. In a traffic event report, a 12-foot width limit appears under `attributes.restrictions.width`, with `"restrictions.width": "ft"` in `measurement_units`. A metric scope reports that width in meters. Weight limits use `short ton` in US customary scopes and `t` (metric tonnes) in metric scopes. Humidity stays in percent. UDOT advisories and readings without a known unit stay as reported. [Choose scope units](user-guide.md#choose-your-units) · [UDOT event fields](https://www.udottraffic.utah.gov/help/endpoint/event)
 
 ## Export road report geometry
 
-**Get road report geometry** is `udot_utah.get_geojson` in YAML. Omit `sources` for all enabled feeds. `limit` accepts 1–1,500 features **across all selected feeds** and defaults to 350. `include_plow_trails` and `include_detours` are both false by default. In the action editor, choose **Include reported plow trails** or **Include reported detours** to add those lines where UDOT supplies them for a matching report.
+**Get road reports as GeoJSON** is `udot_utah.get_geojson` in YAML. Omit `sources` for all enabled feeds. **Maximum map features** (`limit`) accepts 1–1,500 features **across all selected feeds** and defaults to 350. `include_plow_trails` and `include_detours` are both false by default. In the action editor, choose **Include reported plow trails** or **Include reported detours** to add those lines where UDOT supplies them for a matching report.
 
 ```yaml
 action: udot_utah.get_geojson
@@ -54,7 +54,7 @@ The export takes one candidate per feed in turn, giving primary features priorit
 
 ## Look up one traffic report
 
-**Get traffic report** is `udot_utah.get_report` in YAML. Supply `source` and the report’s `record_id` as a string or integer of up to 256 characters. Use the ID from a briefing or change event.
+**Get traffic report** is `udot_utah.get_report` in YAML. Supply `source` and the report’s `record_id` as a string or integer of up to 256 characters. Use the ID from a briefing or change event. Keep IDs as text to preserve leading zeros and long numbers. The report title comes from UDOT and can be longer than the [entity name](entities.md).
 
 The response includes `source`, `record_id`, `is_available`, `found`, and `record`. Check both `is_available` and `found` before reading `record`. The record uses the same detail fields and measurement units as a briefing. A report may have left your scope since the last change event. A missing or unavailable record has `record: null`. If one report exceeds the response size limit, the result preserves its ID and title and sets `details_omitted: true`.
 
@@ -79,6 +79,8 @@ data:
   record_id: "{{ trigger.event.data.record_id }}"
 response_variable: traffic_report
 ```
+
+The blueprint shows **Entered the scope**, **Report changed**, **Left the scope**, and **Removed by UDOT**. The event values in YAML are the keys in the table above.
 
 A scope emits up to 200 individual changes across both feeds per refresh. If more changes occurred, `udot_utah_report_changes_skipped` includes the `config_entry_id` and `skipped` count. Take a fresh briefing from the loaded scope to reconcile what it currently contains.
 

@@ -9,11 +9,11 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entities import STATE_TEXT_LIMIT, EntitySpec, FeedEntity, SelectedRecordEntity, async_discover_entities
+from .entities import EntitySpec, FeedEntity, SelectedRecordEntity, async_discover_entities
 from .records import TrafficRecord
 from .reports import get_aggregate_flag, get_source_flag
 
@@ -91,11 +91,9 @@ class _ReportedFlag(FeedEntity, BinarySensorEntity):
         """Keep the source and flag identity independent of the configured filters."""
         super().__init__(entry, source, field)
         self._field = field
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Identify aggregate flags for scope-agnostic dashboards."""
-        return {
+        # HA drops extra state attributes while unavailable. Keep the static
+        # role in capabilities so a dashboard can still show an outage.
+        self._attr_capability_attributes = {
             "traffic_summary": (
                 "full_closure_reported" if self._source_key == "events" else "high_importance_alert_reported"
             ),
@@ -128,10 +126,7 @@ class _RecordClosure(SelectedRecordEntity, BinarySensorEntity):
 
     def __init__(self, entry: UdotConfigEntry, record: TrafficRecord) -> None:
         """Keep a separate registry identity from the text report."""
-        suffix = " full closure reported"
-        super().__init__(
-            entry, record, "closure", f"{record.title[: STATE_TEXT_LIMIT - len(suffix)]}{suffix}"
-        )
+        super().__init__(entry, record, "closure", "event_closure")
 
     @property
     def is_on(self) -> bool | None:

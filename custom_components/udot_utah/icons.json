@@ -1,0 +1,144 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "is_full_closure": {
+        "default": "mdi:road",
+        "state": {
+          "on": "mdi:cancel"
+        }
+      },
+      "high_importance": {
+        "default": "mdi:bell-outline",
+        "state": {
+          "on": "mdi:bell-alert"
+        }
+      },
+      "presence": {
+        "default": "mdi:traffic-light"
+      },
+      "event_closure": {
+        "default": "mdi:road",
+        "state": {
+          "on": "mdi:cancel"
+        }
+      }
+    },
+    "sensor": {
+      "matching_events": {
+        "default": "mdi:traffic-cone"
+      },
+      "matching_alerts": {
+        "default": "mdi:bullhorn-outline"
+      },
+      "matching_roadconditions": {
+        "default": "mdi:road-variant"
+      },
+      "matching_weatherstations": {
+        "default": "mdi:weather-partly-cloudy"
+      },
+      "matching_cameras": {
+        "default": "mdi:cctv"
+      },
+      "matching_messagesigns": {
+        "default": "mdi:sign-text"
+      },
+      "matching_snowplows": {
+        "default": "mdi:snowflake"
+      },
+      "matching_forecast": {
+        "default": "mdi:weather-cloudy-clock"
+      },
+      "matching_mountainpasses": {
+        "default": "mdi:image-filter-hdr"
+      },
+      "matching_restareas": {
+        "default": "mdi:parking"
+      },
+      "report_events": {
+        "default": "mdi:traffic-cone"
+      },
+      "report_alerts": {
+        "default": "mdi:bullhorn-outline"
+      },
+      "report_roadconditions": {
+        "default": "mdi:road-variant"
+      },
+      "report_weatherstations": {
+        "default": "mdi:weather-partly-cloudy"
+      },
+      "report_messagesigns": {
+        "default": "mdi:sign-text"
+      },
+      "report_snowplows": {
+        "default": "mdi:snowflake"
+      },
+      "report_forecast": {
+        "default": "mdi:weather-cloudy-clock"
+      },
+      "report_mountainpasses": {
+        "default": "mdi:image-filter-hdr"
+      },
+      "report_restareas": {
+        "default": "mdi:parking"
+      },
+      "last_fetch": {
+        "default": "mdi:clock-check-outline"
+      },
+      "surface_temp": {
+        "default": "mdi:thermometer"
+      },
+      "wind_speed_avg": {
+        "default": "mdi:weather-windy"
+      },
+      "wind_direction": {
+        "default": "mdi:compass-outline"
+      },
+      "wind_speed_gust": {
+        "default": "mdi:weather-windy-variant"
+      },
+      "wind_gust": {
+        "default": "mdi:weather-windy-variant"
+      },
+      "wind_speed": {
+        "default": "mdi:weather-windy"
+      },
+      "visibility": {
+        "default": "mdi:eye-outline"
+      },
+      "max_elevation": {
+        "default": "mdi:elevation-rise"
+      },
+      "car_stalls": {
+        "default": "mdi:car"
+      },
+      "truck_stalls": {
+        "default": "mdi:truck"
+      },
+      "dewpoint_temp": {
+        "default": "mdi:water-thermometer-outline"
+      },
+      "sub_surface_temp": {
+        "default": "mdi:thermometer-low"
+      }
+    },
+    "calendar": {
+      "published_windows": {
+        "default": "mdi:calendar-clock"
+      },
+      "alert_windows": {
+        "default": "mdi:calendar-alert"
+      }
+    }
+  },
+  "services": {
+    "get_briefing": {
+      "service": "mdi:clipboard-text-outline"
+    },
+    "get_geojson": {
+      "service": "mdi:map-outline"
+    },
+    "get_report": {
+      "service": "mdi:text-search"
+    }
+  }
+}

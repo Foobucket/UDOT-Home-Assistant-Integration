@@ -4,7 +4,7 @@
 
 [Overview](../README.md) · [Install](installation.md) · [User guide](user-guide.md) · **Compare** · [Action reference](actions.md)
 
-Both integrations use a UDOT Traffic developer key for Utah. **UDOT Utah** covers all ten of UDOT’s documented feeds and lets you follow separate routes or areas. **The 511** covers four Utah feeds and offers providers for other U.S. states and Canadian provinces.
+Both integrations use a UDOT Traffic developer key for Utah. **UDOT Utah** covers all ten of UDOT’s documented feeds. You can use one key to follow a weekday commute and a weekend canyon route with different filters. **The 511** covers four Utah feeds and offers providers for other U.S. states and Canadian provinces.
 
 [Compare route and report tools](#compare-the-utah-experience) · [See every Utah feed](#udot-feed-coverage)
 
@@ -12,11 +12,11 @@ Both integrations use a UDOT Traffic developer key for Utah. **UDOT Utah** cover
 
 | Capability | UDOT Utah | The 511 in Utah |
 | --- | --- | --- |
-| **Areas and routes** | Radius or corridor buffers in the scope’s chosen units, or statewide coverage. Filter by road and published travel direction. | One Utah entry. Incident radius around your Home Assistant home. Closest located incidents and cameras come first. |
-| **Closures and roadwork** | Published closure flags, a calendar of dated work, and briefing counts across all matching reports. | Incident binary sensors and map markers for selected records. Planned roadwork is off by default. |
-| **Cameras** | Native still-image cameras for available views. | Native still-image cameras for selected locations. |
-| **Map details** | Scoped GeoJSON. Snowplow fixes appear as points, with optional published trails and event detours. | Map markers for selected incidents. |
-| **Current road conditions** | Uses the `v3` endpoint in UDOT’s current documentation. | The reviewed Utah provider selects `v2`. |
+| **Areas and routes** | Set up separate areas, route corridors, or statewide views. Filter by road and reported travel direction. | One Utah entry with an incident radius around your Home Assistant home. Nearby incidents and cameras come first. |
+| **Closures and roadwork** | Check UDOT’s full-closure flag across all matches and see dated work on a calendar. | See selected incidents as binary sensors and map markers. Planned roadwork is off by default. |
+| **Cameras** | Each published view at a selected location gets its own camera. Open an available view to check for a new snapshot about every 30 seconds. | One camera per selected location. The provider picks the first enabled view, falling back to the first listed view. |
+| **Map details** | Export matching points and road segments as GeoJSON. Add reported plow trails and detours to the map data. | See map markers for selected incidents. |
+| **Current road conditions** | Uses the `v3` endpoint in UDOT’s documentation. | The Utah provider selects `v2`. |
 
 For a Salt Lake Valley commute, give I-15 its own UDOT Utah scope for roadwork and cameras. For a Big Cottonwood Canyon drive, start with a 1-mile corridor buffer on each side and try **Mountain passes**, **Forecast road conditions**, and **Snowplow locations**. [Scope and route examples](user-guide.md#choose-what-to-monitor)
 
@@ -37,8 +37,13 @@ The 511’s coverage varies by provider. Some regions outside Utah include measu
 | Mountain passes | UDOT Utah |
 | Rest areas | UDOT Utah |
 
-Reports and camera images depend on what UDOT publishes in the area you follow. UDOT documents ten requests per 60 seconds, so account for both integrations if you use the same developer key. [UDOT source catalog](https://www.udottraffic.utah.gov/developers/doc) · [UDOT road-conditions API](https://www.udottraffic.utah.gov/help/endpoint/roadconditions)
+Reports and camera images depend on what UDOT publishes in the area you follow. A camera can show the same photo across several refreshes. UDOT allows ten API calls per 60 seconds, so account for both integrations if you use the same developer key. [UDOT source catalog](https://www.udottraffic.utah.gov/developers/doc) · [UDOT road-conditions API](https://udottraffic.utah.gov/help/endpoint/roadconditions)
 
-The 511 comparison was checked against version 0.9.8 at commit `c60f534` on December 4, 2026. [Reviewed commit](https://github.com/ihavespoken327/ha-the511/commit/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554) · [Utah provider](https://github.com/ihavespoken327/ha-the511/blob/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554/custom_components/the511/providers/utah.py) · [Provider capabilities](https://github.com/ihavespoken327/ha-the511/blob/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554/custom_components/the511/providers/base.py) · [Configuration flow](https://github.com/ihavespoken327/ha-the511/blob/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554/custom_components/the511/config_flow.py) · [Record selection](https://github.com/ihavespoken327/ha-the511/blob/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554/custom_components/the511/selection.py)
+## Sources for The 511
+
+Checked December 15, 2026 against [version 0.9.8](https://github.com/ihavespoken327/ha-the511/blob/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554/custom_components/the511/manifest.json) at [commit `c60f534`](https://github.com/ihavespoken327/ha-the511/commit/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554).
+
+- [Utah feeds and road-conditions endpoint](https://github.com/ihavespoken327/ha-the511/blob/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554/custom_components/the511/providers/utah.py) · [One entry per provider](https://github.com/ihavespoken327/ha-the511/blob/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554/custom_components/the511/config_flow.py#L72)
+- [Incident and camera selection](https://github.com/ihavespoken327/ha-the511/blob/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554/custom_components/the511/selection.py) · [Roadwork default](https://github.com/ihavespoken327/ha-the511/blob/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554/custom_components/the511/const.py#L33) · [Camera view selection](https://github.com/ihavespoken327/ha-the511/blob/c60f534bf0d9e0dd85d44d5a8a3c16fd1fe95554/custom_components/the511/providers/travel_iq.py#L221-L230)
 
 [Return to the project overview](../README.md) · [Install UDOT Utah](installation.md)

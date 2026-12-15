@@ -2,7 +2,7 @@
 """Exercise recovery after saved settings, provider health, or discovery work changes."""
 
 from asyncio import Event, create_task, wait_for
-from json import loads
+from json import dumps, loads
 from unittest.mock import AsyncMock
 
 import pytest
@@ -19,6 +19,7 @@ from custom_components import udot_utah
 from custom_components.udot_utah import config_flow, entities, gateway
 from custom_components.udot_utah.definitions import DOMAIN
 from custom_components.udot_utah.diagnostics import async_get_config_entry_diagnostics
+from custom_components.udot_utah.scope import MAX_CORRIDOR_TEXT
 
 __all__ = ["hass", "udot_api"]
 
@@ -90,6 +91,16 @@ def test_scope_settings_explain_invalid_submissions(fields, reason):
     options = {"location": {"latitude": 40, "longitude": -111}, "sources": ["events"], "radius_mi": 1}
     _, error = config_flow._settings("radius", {**options, **fields}, "imperial", False)
     assert error == reason
+
+
+def test_scope_settings_reject_corridor_that_would_fail_on_reload():
+    """A compact route can grow when the saved geometry is converted to a MultiLineString."""
+    points = [[-111.12345678901234, 40.12345678901234]] * 4999
+    line = dumps({"type": "LineString", "coordinates": points}, separators=(",", ":"))
+    assert len(line) <= MAX_CORRIDOR_TEXT
+    options = {"corridor": line, "sources": ["events"], "buffer_mi": 1}
+    _, error = config_flow._settings("corridor", options, "imperial", False)
+    assert error == "corridor_too_large"
 
 
 @pytest.mark.parametrize(

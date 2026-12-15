@@ -4,7 +4,7 @@
 import json
 import logging
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
 import probatio
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
@@ -14,7 +14,7 @@ from homeassistant.helpers import selector
 from .definitions import DOMAIN, FEEDS
 from .gateway import AuthError, FeedError
 from .runtime import acquire_gateway
-from .scope import SCOPE_DISTANCES, Scope, ScopeInputError
+from .scope import MAX_CORRIDOR_TEXT, SCOPE_DISTANCES, Scope, ScopeInputError
 from .units import FOLLOW_HOME_ASSISTANT, UNIT_CHOICES, UNIT_SYSTEM, unit_preference, uses_metric
 
 _UNITS = selector.SelectSelector(
@@ -30,9 +30,11 @@ _PASSWORD = selector.TextSelector(selector.TextSelectorConfig(type=selector.Text
 _MODE = selector.SelectSelector(selector.SelectSelectorConfig(options=list(_MODES), translation_key="mode"))
 
 
-def _number(low: float, high: float, step: float | str = "any") -> selector.NumberSelector:
+def _number(low: float, high: float, step: float | Literal["any"] = "any") -> selector.NumberSelector:
     """Render numeric bounds as an editable box."""
-    return selector.NumberSelector(selector.NumberSelectorConfig(min=low, max=high, step=step, mode="box"))
+    return selector.NumberSelector(
+        selector.NumberSelectorConfig(min=low, max=high, step=step, mode=selector.NumberSelectorMode.BOX)
+    )
 
 
 def _scope_schema(
@@ -140,6 +142,10 @@ def _settings(
         values["corridor"] = json.dumps(
             {"type": "MultiLineString", "coordinates": scope.corridor}, separators=(",", ":")
         )
+        # The wrapper and normalized numbers can be longer than the submitted
+        # line. Enforce the same limit that applies when this entry reloads.
+        if len(values["corridor"]) > MAX_CORRIDOR_TEXT:
+            return values, "corridor_too_large"
     return values, None
 
 
@@ -280,7 +286,7 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
                         if other.disabled_by is None:
                             self.hass.config_entries.async_schedule_reload(other.entry_id)
                 return self.async_update_reload_and_abort(entry, data_updates={"api_key": key})
-        fields = {_KEY: _PASSWORD}
+        fields: dict[object, selector.TextSelector | selector.BooleanSelector] = {_KEY: _PASSWORD}
         if step == "reconfigure" and siblings():
             fields[probatio.Optional("update_shared", default=False)] = selector.BooleanSelector()
         return self.async_show_form(

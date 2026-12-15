@@ -1,6 +1,6 @@
 # Copyright 2026 - Foobucket
 
-"""Fetch and cache UDOT metadata with one rolling request budget per key."""
+"""Cache metadata by key and pace all downloads on one Home Assistant instance."""
 
 import asyncio
 import json
@@ -236,18 +236,18 @@ async def _async_bounded_body(response: aiohttp.ClientResponse, limit: int) -> b
     return body
 
 
-def _parse_feed(source: str, body: bytearray) -> ParsedFeed:
+def _parse_feed(source: str, body: bytearray, retry_after: str | None) -> ParsedFeed:
     """Decode and validate one bounded response outside Home Assistant's loop."""
     try:
         payload = json.loads(body, parse_constant=_invalid_json_number)
         if not isinstance(payload, list) and len(body) <= MAX_ERROR_BYTES:
-            _raise_provider_error(_error_message(payload))
+            _raise_provider_error(_error_message(payload), retry_after)
         return normalize_feed(source, payload)
     except MalformedFeed as err:
         raise FeedError(str(err), row_count=err.row_count, rejected_rows=err.rejected_rows) from None
     except ValueError, RecursionError:
         if len(body) <= MAX_ERROR_BYTES:
-            _raise_provider_error(_read_error_body(body))
+            _raise_provider_error(_read_error_body(body), retry_after)
         raise FeedError("UDOT returned invalid JSON metadata") from None
 
 
@@ -428,8 +428,8 @@ class TrafficGateway:
                 await self._budget.async_reserve(is_key_check=is_key_check)
                 if self._is_key_rejected and not is_key_check:
                     raise AuthError(AUTH_REJECTED)
-                body = await self._async_request(name)
-                return await asyncio.to_thread(_parse_feed, name, body)
+                body, retry_after = await self._async_request(name)
+                return await asyncio.to_thread(_parse_feed, name, body, retry_after)
             except _ProviderPause:
                 if attempt:
                     # A prior attempt in this poll did fail before the shared pause began.
@@ -443,8 +443,8 @@ class TrafficGateway:
                 _LOGGER.debug("UDOT %s request attempt %d failed (%s)", name, attempt + 1, type(err).__name__)
         raise FeedError("UDOT could not complete the metadata request") from None
 
-    async def _async_request(self, name: str) -> bytearray:
-        """Read bounded identity-encoded JSON from the fixed HTTPS origin."""
+    async def _async_request(self, name: str) -> tuple[bytearray, str | None]:
+        """Return the bounded body and retry hint, even when HTTP 200 carries a throttle."""
         async with self._session.get(
             f"{API_ORIGIN}{FEEDS[name].path}",
             params={"key": self._api_key, "format": "json"},
@@ -457,8 +457,9 @@ class TrafficGateway:
             status = response.status
             if status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
                 raise AuthError(AUTH_REJECTED)
+            retry_after = response.headers.get("Retry-After")
             if status == HTTPStatus.TOO_MANY_REQUESTS:
-                raise _RateResponse(_retry_after(response.headers.get("Retry-After")))
+                raise _RateResponse(_retry_after(retry_after))
             if status == HTTPStatus.REQUEST_TIMEOUT or status >= HTTPStatus.INTERNAL_SERVER_ERROR:
                 raise _Retryable("UDOT could not process the metadata request")
             # UDOT can reject a developer key with an XML error despite the JSON request.
@@ -466,9 +467,9 @@ class TrafficGateway:
                 status == HTTPStatus.BAD_REQUEST
                 and (error_body := await _async_bounded_body(response, MAX_ERROR_BYTES)) is not None
             ):
-                _raise_provider_error(_read_error_body(error_body), response.headers.get("Retry-After"))
+                _raise_provider_error(_read_error_body(error_body), retry_after)
             if status != HTTPStatus.OK:
                 raise FeedError(f"UDOT metadata returned HTTP {status}")
             if (body := await _async_bounded_body(response, MAX_RESPONSE_BYTES)) is None:
                 raise FeedError("UDOT metadata exceeded the response size limit")
-            return body
+            return body, retry_after

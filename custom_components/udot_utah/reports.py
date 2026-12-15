@@ -189,6 +189,10 @@ def get_public_value(value: Any, *, depth: int = 0) -> Any:
         return [get_public_value(item, depth=depth + 1) for item in islice(value, DETAIL_ITEM_LIMIT)]
     if isinstance(value, str):
         return _QUERY_CREDENTIAL.sub(r"\1[redacted]", value[:DETAIL_TEXT_LIMIT])[:DETAIL_TEXT_LIMIT]
+    # Home Assistant's JSON encoder accepts only 64-bit integers. Keep a
+    # publisher's longer identifiers exact, including in nested attributes.
+    if isinstance(value, int) and not -(2**63) <= value < 2**64:
+        return str(value)[:DETAIL_TEXT_LIMIT]
     return value
 
 
