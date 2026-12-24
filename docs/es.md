@@ -4,6 +4,9 @@
 
 [Inicio](../README.md) · **Guía rápida** · [Instalación en inglés](installation.md) · [Notificaciones en inglés](notifications.md)
 
+> [!NOTE]
+> Esta guía describe la versión de prueba 2.0.0-rc.1. La versión estable de Marketplace y HACS es la 1.4.0. Haz una copia de seguridad antes de [instalar la versión de prueba](installation.md#manual-installation) en un sistema aparte.
+
 Consulta los incidentes, cierres y condiciones de las carreteras de Utah desde Home Assistant. Cada **viaje** representa una zona o una ruta que te interesa. Puedes configurar uno para los alrededores de tu casa y otro para el trayecto al trabajo.
 
 [Instalar](#instalar-udot-utah) · [Primer viaje](#crear-tu-primer-viaje) · [Consultar informes](#consultar-informes) · [Recibir avisos](#recibir-avisos)
@@ -44,7 +47,7 @@ Abre **UDOT Utah → Resumen** para revisar tu viaje. Antes de interpretar el n�
 | **Incidentes coincidentes** | Suma todos los incidentes que cumplen tus filtros, aunque solo algunos tengan entidad propia. Cero es un resultado válido si la fuente está disponible. |
 | **Cierre total reportado** | Indica que UDOT publicó un cierre total. Consulta las fechas y el horario antes de salir. |
 
-En **Herramientas para desarrolladores → Acciones**, selecciona una acción de UDOT Utah y el viaje que quieras consultar. Para obtener un resumen hablado en español, selecciona **Español** en el campo de idioma. Los textos de UDOT pueden seguir apareciendo en inglés.
+En **Ajustes → Herramientas → Acciones**, selecciona una acción de UDOT Utah y el viaje que quieras consultar. Para obtener un resumen hablado en español, selecciona **Español** en el campo de idioma. Los textos de UDOT pueden seguir apareciendo en inglés.
 
 | Acción | Para qué sirve |
 | --- | --- |

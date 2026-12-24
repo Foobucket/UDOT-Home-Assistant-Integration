@@ -33,8 +33,10 @@ jobs:
           python -m ruff format --check .
       - name: Type-check all integration modules
         run: python -m mypy
-      - name: Test Home Assistant behavior and enforce full statement coverage
-        run: python -m pytest --cov --cov-report=term-missing
+      - name: Test Home Assistant behavior and enforce statement and branch coverage
+        run: |
+          python -m pytest --cov --cov-branch --cov-report=term-missing --cov-report=json:"$RUNNER_TEMP/coverage.json"
+          python -c 'import json, sys; t = json.load(open(sys.argv[1]))["totals"]; print("Missed statements", t["missing_lines"], "missed branches", t["missing_branches"]); assert t["missing_lines"] == t["missing_branches"] == 0' "$RUNNER_TEMP/coverage.json"
 
   frontend:
     runs-on: ubuntu-24.04

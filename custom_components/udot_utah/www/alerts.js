@@ -58,6 +58,7 @@ export async function notifications(h, t, scopes, host, activeTrip) {
         old_observation: t("Observation too old", "Lectura antigua"),
         duplicate: t("Duplicate report", "Informe repetido"),
         unchanged: t("No change", "Sin cambios"),
+        superseded: t("Report changed before delivery", "El informe cambió antes del envío"),
         cooldown: t("Waiting between messages", "Pausa entre mensajes"),
         digest: t("Digest", "Resumen"),
         queued: t("Queued", "En cola"),

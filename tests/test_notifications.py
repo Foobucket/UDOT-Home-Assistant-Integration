@@ -100,6 +100,14 @@ def test_text_and_weather():
     assert "Work" in rich["title"] and "2 min" in rich["message"]
     assert "UTC" in rich["message"] and "token" not in rich["message"]
     assert "Reopening unconfirmed" in render(BASE, sample("removed"), NOW)["message"]
+    withdrawn = replace(
+        fact, kind="closure_withdrawn", record=replace(rec, attributes={"is_full_closure": False})
+    )
+    assert "Reopening unconfirmed" in render(BASE, withdrawn, NOW)["message"]
+    for kind in ("removed", "left_scope", "window_ended"):
+        alert = replace(fact, source="alerts", record=replace(rec, source="alerts", attributes={}), kind=kind)
+        assert "Reopening" not in render(BASE, alert, NOW)["message"]
+        assert "reapertura" not in render(replace(BASE, language="es"), alert, NOW)["message"]
     assert "events" in render(BASE, sample("lost"), NOW)["message"]
     assert "cambios" in render(replace(BASE, language="es", style="voice"), fact, NOW, count=3)["message"]
     assert "Timing uncertain" in render(BASE, replace(fact, phase="unknown"), NOW)["message"]
@@ -144,8 +152,16 @@ async def delivery(hass, monkeypatch):
     monkeypatch.setattr(engine.dt_util, "utcnow", lambda: NOW)
     await api.async_setup_notifications(hass)
     hub = hass.data[api._DELIVERY]
-    data = SimpleNamespace(is_available=True, matches=(FIRST.record, SECOND.record))
-    runtime = SimpleNamespace(uses_metric=False, get_feed=lambda source: data if source == "events" else None)
+    data = SimpleNamespace(
+        is_available=True,
+        matches=(FIRST.record, SECOND.record),
+        snapshot=SimpleNamespace(records=(FIRST.record, SECOND.record)),
+    )
+    runtime = SimpleNamespace(
+        uses_metric=False,
+        last_update_success=True,
+        get_feed=lambda source: data if source == "events" else None,
+    )
     entry = SimpleNamespace(entry_id="trip", options={}, runtime_data=runtime, async_on_unload=Mock())
     api.async_watch_scope(hass, entry)
     user = SimpleNamespace(is_active=True, is_admin=True, id=OWNER)
@@ -335,7 +351,7 @@ async def test_schedule_and_holds(delivery):
     assert hub.holds
     hub.receive(replace(FIRST, kind="removed"), NOW)
     assert hub.holds
-    hub.entries["trip"].runtime_data.get_feed("events").matches = ()
+    # The report is back in the current snapshot by the end of quiet hours.
     hub._release(p, NOW + timedelta(hours=1))
     assert not hub.holds and not sent
     p = replace(p, digest="12:00", scopes=("trip", "missing"))
@@ -459,6 +475,55 @@ async def test_deferred_changes(delivery):
     assert "Reported closures 2" in sent[-1]["message"]
 
 
+@pytest.mark.parametrize(
+    ("kind", "title"), [("removed", "Report removed by UDOT"), ("left_scope", "Report left this route")]
+)
+async def test_deferred_disappearance(delivery, kind, title):
+    """Distinguish a retired report from one still published beyond this trip."""
+    hub, sent, _ = delivery
+    p = hub.profiles[BASE.id]
+    feed = hub.entries["trip"].runtime_data.get_feed("events")
+    fact = replace(FIRST, kind=kind)
+    hub.running.add(p.destination)
+    hub.receive(fact, NOW)
+    assert hub.holds
+    hub.running.clear()
+    assert hub._current(fact, NOW, {}) is None
+    feed.matches = (SECOND.record,)
+    feed.snapshot.records = feed.matches if kind == "left_scope" else (FIRST.record, SECOND.record)
+    assert hub._current(fact, NOW, {}) is None
+    feed.snapshot.records = feed.matches if kind == "removed" else (FIRST.record, SECOND.record)
+    await hub.tick(NOW)
+    await hub.hass.async_block_till_done()
+    assert not hub.holds and len(sent) == 1
+    assert sent[0]["title"] == title and "Reopening unconfirmed" in sent[0]["message"]
+
+
+async def test_recheck_after_auth(delivery, monkeypatch):
+    """A superseding snapshot can arrive after reservation, before a service call."""
+    hub, sent, user = delivery
+    runtime = hub.entries["trip"].runtime_data
+    feed = runtime.get_feed("events")
+
+    async def withdrawn(_owner):
+        feed.matches = ()
+        return user
+
+    monkeypatch.setattr(hub.hass.auth, "async_get_user", withdrawn)
+    hub.receive(FIRST, NOW)
+    await hub.hass.async_block_till_done()
+    assert not sent and hub.decisions[-1]["reason"] == "superseded"
+    assert not hub.reservations[BASE.id]
+    assert hub.evaluate(hub.profiles[BASE.id], FIRST, NOW) == "eligible"
+    current = replace(
+        FIRST.record, attributes={"start_date": NOW.timestamp() - 10, "end_date": NOW.timestamp() + 80}
+    )
+    feed.matches = (current,)
+    assert hub._current(replace(FIRST, kind="window_ended", record=current), NOW, {}) is None
+    runtime.last_update_success = False
+    assert hub._current(replace(FIRST, record=current), NOW, {}) is None
+
+
 async def test_weather_and_burst(delivery):
     """Timestamp-only updates are silent. Suppressions cannot evict burst reservations."""
     hub, sent, _ = delivery
@@ -471,6 +536,9 @@ async def test_weather_and_burst(delivery):
         measurement_units={"surface_temp": "°F"},
     )
     fact = Fact("trip", "weatherstations", station, "updated")
+    hub.entries["trip"].runtime_data.get_feed = lambda _: SimpleNamespace(
+        matches=(station,), is_available=True
+    )
     hub.receive(fact, NOW)
     await hub.hass.async_block_till_done()
     assert len(sent) == 1

@@ -86,7 +86,7 @@ python3.14 -m venv .venv
 .venv/bin/python -m pip install --group test
 .venv/bin/python -m ruff check .
 .venv/bin/python -m mypy
-.venv/bin/python -m pytest --cov --cov-report=term-missing
+.venv/bin/python -m pytest --cov --cov-branch --cov-report=term-missing
 ```
 
 | Check | Coverage |
@@ -96,8 +96,8 @@ python3.14 -m venv .venv
 | pytest | Home Assistant 2026.12.3 with synthetic UDOT responses, including config flows, registries, service permissions, entity platforms, and failure behavior. Every measured Python statement in `custom_components/udot_utah` must run during the full suite. |
 
 The **Tests** workflow runs the same pytest command. In its coverage table, **Miss**
-counts unexecuted statements and **Missing** lists their line numbers. A single
-missed statement fails the build. While developing a fix, run a focused test
+counts unexecuted statements and **Missing** lists their line numbers and untested paths. A single
+missed statement or branch fails the build. While developing a fix, run a focused test
 such as `python -m pytest tests/test_actions.py`, then rerun the full suite with
 coverage. The package and threshold are configured in [pyproject.toml](../pyproject.toml).
 
@@ -119,7 +119,7 @@ For a release, verify **hassfest** and **HACS** against the intended commit.
 - Run `python -m tools.reference` after changing entity translations, actions or public events. Inspect the [generated reference](reference.md) and run `python -m pytest tests/test_reference.py`.
 - Run `python -m ruff format --check .` and `python -m ruff check .`. Keep English and Spanish placeholders aligned and refresh user-facing examples.
 - Use Node.js 24 and the exact pnpm version in [package.json](../frontend/package.json). Follow the [frontend instructions](../frontend/README.md) and commit the rebuilt local modules. Browser tests use synthetic data. The compiled modules have no runtime package dependencies.
-- Run `python -m pytest --cov --cov-branch --cov-report=term-missing --cov-fail-under=95` for the separate branch report. The full statement check remains mandatory.
+- Use `python -m pytest --cov --cov-report=term-missing` for a separate statement-only report. CI checks the raw missed statement and branch counts as well as the percentage.
 - Stage the intended files before running `python tools/distribution.py`. It checks the Git index, including file sizes and the generated source archive. [Benchmark and endurance tests](qualification.md)
 
 ## Repository file limit

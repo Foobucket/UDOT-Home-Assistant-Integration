@@ -11,7 +11,7 @@
 ### Plan the drive
 
 - Choose a setup preset, reuse a saved key and preview cached results. Follow a zone, draw a corridor or filter one road by posted mileposts. Set limits and favorites separately for each feed.
-- Add a dashboard card, six dashboard examples and a sidebar with trip comparisons, a local route diagram and a camera gallery. [Dashboard guide](docs/dashboards.md)
+- Add a dashboard card with a camera gallery, six dashboard examples and a sidebar with trip comparisons and a local route diagram. [Dashboard guide](docs/dashboards.md)
 - Request a departure briefing, compare two to four saved trips or inspect forecast periods. See reported closures beyond the individual record limit and recent winter observations. [Actions](docs/actions.md) · [Winter reports](docs/winter.md)
 - See when Home Assistant last retrieved a camera still and whether consecutive downloads were identical.
 
@@ -24,7 +24,7 @@
 
 - Rotate request starts across credentials, honor longer provider pauses and reuse a single bounded public camera cache.
 - Move calendar sorting, feed comparisons and report differences to workers. Share the same selection rules between previews and saved trips.
-- Reject stale edits, keep route geometry out of shareable presets and verify a recipient’s permissions before delivery. [Security and privacy](docs/security.md)
+- Reject stale edits, keep route geometry out of shareable presets and recheck the profile owner’s permissions and destination availability before delivery. [Security and privacy](docs/security.md)
 
 ### Field testing
 

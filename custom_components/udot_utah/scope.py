@@ -14,7 +14,8 @@ from math import atan2, cos, hypot, inf, isfinite, radians, sin, sqrt
 from typing import Any, Never
 
 from .definitions import FEEDS
-from .records import TrafficRecord, read_flag, read_number
+from .records import TrafficRecord, read_flag
+from .reports import get_report_instant
 
 type Point = tuple[float, float]
 type Line = tuple[Point, ...]
@@ -433,8 +434,8 @@ class _Index:
 def _recency_rank(record: TrafficRecord) -> float:
     """Sort known timestamps newest first and let undated records sort last."""
     for name in ("last_updated", "reported"):
-        if (seconds := read_number(record.attributes.get(name))) is not None and seconds > 0:
-            return -seconds
+        if stamp := get_report_instant(record.attributes.get(name)):
+            return -stamp.timestamp()
     return inf
 
 

@@ -85,6 +85,7 @@ To stop indefinitely, clear **Enable this rule** and save. Delete the profile to
 | Filtered or outside the schedule | Check road spelling, direction, category, change type, weekday and time zone. |
 | Quiet, queued or digest | Check the next allowed time. Reports that have gone away or changed may be discarded before delivery. |
 | Duplicate, unchanged or cooldown | Another matching scope or a recent message already covered the report. A timestamp alone does not justify a repeat. |
+| Report changed before delivery | Home Assistant received newer evidence while the message was waiting. The previous wording was discarded. |
 | Target missing, failed or revoked | Check the selected device or script and the owner’s administrator access. No alternate destination is used. |
 | Accepted | Home Assistant accepted the action. Check phone permissions, connection and notification history. |
 | Uncertain | The target took more than ten seconds. Check for a delivered message before testing again. There is no automatic retry. |

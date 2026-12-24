@@ -8,6 +8,9 @@ Use Home Assistant **2026.12.3 or newer** and a personal UDOT Traffic developer 
 
 [Get a key](#get-a-udot-traffic-developer-key) · [Marketplace](#install-through-marketplace) · [Manual install](#manual-installation) · [Set up a scope](#add-your-first-scope) · [Check first results](#check-your-first-results)
 
+> [!NOTE]
+> These instructions describe the 2.0 release candidate. The stable Marketplace and HACS download is 1.4.0. To try the new features, [back up first](upgrading.md) and follow the [manual steps](#manual-installation) on a test system.
+
 ## Get a UDOT Traffic developer key
 
 1. Sign in to UDOT Traffic. If you’re new, register with your email address or mobile number. [Create a My Traffic account](https://www.udottraffic.utah.gov/my511/register)

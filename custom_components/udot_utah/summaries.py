@@ -4,7 +4,7 @@
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from heapq import nsmallest
 from typing import Any
@@ -210,6 +210,10 @@ def winter(trip: Trip, now: datetime) -> Details:
         result["lowest_visibility"] = _reading(trip, "mountainpasses", "visibility", now)
         result["highest_pass_gust"] = _reading(trip, "mountainpasses", "wind_gust", now, maximum=True)
     if "snowplows" in trip.feeds:
+        # Use the same reference that selected the fixes. A plow feed can
+        # follow a different corridor or center from the rest of the trip.
+        if rule := trip.scope.rules.get("snowplows"):
+            trip = replace(trip, scope=rule.coverage)
         result["recent_plows"] = _reading(trip, "snowplows", "count", now)
         result["nearest_plow"] = _reading(trip, "snowplows", "distance", now)
         result["nearest_plow"]["reference"] = "corridor" if trip.scope.mode == "corridor" else "center"

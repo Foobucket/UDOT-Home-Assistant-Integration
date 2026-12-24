@@ -79,3 +79,5 @@ A Home Assistant backup can contain the developer key, routes, profiles and hist
 4. Remove names, device and account IDs, route labels, precise locations and full URLs from other evidence. Crop maps and notification previews. Share a small example using a public landmark if the problem depends on geography.
 
 Use [GitHub Issues](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/issues) for ordinary bugs. If someone could access another person’s information or perform an unauthorized action, use the [private reporting process](../SECURITY.md#report-a-vulnerability).
+
+If a report changes before delivery, Home Assistant drops the superseded message and releases its delivery slot. Check recent decisions before testing again.

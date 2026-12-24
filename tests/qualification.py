@@ -101,3 +101,44 @@ async def test_reload_and_soak(hass, udot_api):
         f"{hass.loop.time() - start:.1f}s, {rounds} rounds, {len(metadata)} metadata starts, {len(images.requests)} images, final RSS {process.memory_info().rss}",
         flush=True,
     )
+
+
+async def test_recorder_writes(hass, udot_api):
+    """Compare ordinary state history with timestamp activity after a forced refresh."""
+    import sqlite3
+    from contextlib import closing
+
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.helpers.recorder import async_initialize_recorder
+    from homeassistant.setup import async_setup_component
+
+    async_initialize_recorder(hass)
+    assert await async_setup_component(hass, "recorder", {"recorder": {"commit_interval": 0}})
+    await hass.async_start()
+    instance = get_instance(hass)
+    entry = await _add_scope(hass, "History", ["events", "weatherstations"], record_limit=3)
+    database = hass.config.path("home-assistant_v2.db")
+
+    def counts():
+        """Group committed rows by their entity in a throwaway Recorder database."""
+        with closing(sqlite3.connect(database)) as conn:
+            return dict(
+                conn.execute(
+                    "SELECT states_meta.entity_id, count(*) FROM states JOIN states_meta USING(metadata_id) GROUP BY states_meta.entity_id"
+                )
+            )
+
+    await instance.async_block_till_done()
+    before = await hass.async_add_executor_job(counts)
+    await entry.runtime_data.async_force_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await instance.async_block_till_done()
+    after = await hass.async_add_executor_job(counts)
+    rows = {
+        entity: count - before.get(entity, 0)
+        for entity, count in after.items()
+        if before.get(entity) != count
+    }
+    assert before
+    print(f"Recorder entities {len(before)}, changed rows {rows}")
+    assert all("last_success" in entity for entity in rows)

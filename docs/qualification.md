@@ -33,7 +33,7 @@ UDOT_SOAK_SECONDS=600 python -m pytest -s -q tests/qualification.py
 
 The benchmark reads synthetic reports and a 201-position corridor, warms each operation, then reports wall-clock milliseconds for 50 and 2,000 records. The five-scope loop probe samples a 5 ms heartbeat during repeated projections in a worker. To compare an earlier checkout with the same harness, set `UDOT_BENCH_ROOT` to its root. Run each version separately. Keep the same test environment and record other activity on the host.
 
-The endurance tests replay a simulated day at one-minute intervals. They also reload one entry 100 times, check registry identities and camera ownership, and exercise eight simultaneous requests, outages and recoveries for a configurable elapsed duration. These tests deliberately use a synthetic transport and accelerate quota timing. Use the independent request-budget tests to verify spacing and throttling.
+The endurance tests compare actual writes in a temporary SQLite Recorder database and replay a simulated day at one-minute intervals. They also reload one entry 100 times, check registry identities and camera ownership, and exercise eight simultaneous requests, outages and recoveries for a configurable elapsed duration. These tests deliberately use a synthetic transport and accelerate quota timing. Use the independent request-budget tests to verify spacing and throttling.
 
 ### Interpreting the numbers
 

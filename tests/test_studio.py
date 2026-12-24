@@ -269,6 +269,7 @@ async def test_public_camera_pool_and_image_health(hass, udot_api, monkeypatch):
     entity = hass.data["camera"].get_entity(ids[1])
     assert await entity.async_camera_image() is None
     assert hass.states.get(ids[1]).attributes["image_status"] == "failed"
+    assert await entity.async_camera_image() is None
     reports["cameras"][0]["Views"][0]["Url"] = "https://www.udottraffic.utah.gov/new.png"
     await scopes[1].runtime_data.async_force_refresh()
     assert await entity.async_camera_image() is None
@@ -420,9 +421,86 @@ async def test_notification_work_yields_without_dropping_a_change(hass, udot_api
         assert entry_id == entry.entry_id and host is hass
         if record and source == "events":
             observed.append(record.identifier)
+            if len(observed) == 25:
+                entry.runtime_data.async_update_listeners()
 
     monkeypatch.setattr(changes, "async_notify", notify)
     reports["events"] += [dict(reports["events"][0], ID=500 + i, IsFullClosure=True) for i in range(212)]
     await entry.runtime_data.async_force_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert len(set(observed)) == 212 and "711" in observed
+    assert len(observed) == len(set(observed)) == 212 and "711" in observed
+
+
+def test_legacy_geometry_and_unknown_flags():
+    """Support an older shape on read while recording only evidenced changes."""
+    from custom_components.udot_utah import changes
+    from custom_components.udot_utah.actions import _extra_features
+    from custom_components.udot_utah.coordinator import ScopeFeed
+    from custom_components.udot_utah.geo_location import _marker_position
+    from custom_components.udot_utah.records import MalformedFeed
+
+    alert = replace(_report(), source="alerts")
+    assert changes._kind(alert, alert, None, False, "unknown", "unknown") is None
+    assert changes._kind(alert, alert, None, True, "unknown", "unknown") is None
+    assert Scope.create({**_BASE, "is_unlocated_included": False}).select([alert]) == ()
+    bad = {"mode": "corridor", "corridor": {"type": "MultiLineString", "coordinates": []}}
+    with pytest.raises(ValueError):
+        Scope.create(bad)
+    point = (-111, 40)
+    # Existing corridors may repeat one vertex at a turn.
+    legacy = Scope.create(
+        {"mode": "corridor", "corridor": {"type": "LineString", "coordinates": [point, point, (-111, 41)]}}
+    )
+    assert legacy._order(replace(alert, longitude=-111, latitude=40)) == 0
+    lines = replace(alert, geometry=((point, (-111, 41)), (point, (-111, 40.2))))
+    assert _marker_position(lines) == pytest.approx((40.5, -111))
+    plow = replace(alert, source="snowplows")
+    assert not list(_extra_features(ScopeFeed(gateway.FeedSnapshot(), (plow,), (), {}), "snowplows"))
+    for value in ("https://example.invalid/view", "camera?private=sample", "control\ncharacter"):
+        with pytest.raises(MalformedFeed):
+            _report(value)
+
+
+async def test_old_calendar_window_and_disconnected_stream(hass, udot_api, monkeypatch):
+    """Exclude windows that have ended and tolerate an already disconnected viewer."""
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import AsyncMock
+
+    reports, _, _ = udot_api
+    now = datetime.now(UTC)
+    reports["events"][0].update(
+        StartDate=int((now - timedelta(hours=3)).timestamp()),
+        PlannedEndDate=int((now - timedelta(hours=2)).timestamp()),
+    )
+    entry = await _add_scope(hass, "Stream", ["events", "cameras"], record_limit=3)
+    calendar = hass.data["calendar"].get_entity(
+        _entity(hass, entry, "calendar", "events:published_windows").entity_id
+    )
+    events = await calendar.async_get_events(hass, now, now + timedelta(days=1))
+    assert len(events) == 1
+    entity = hass.data["camera"].get_entity(_entity(hass, entry, "camera", "cameras:303:view:404").entity_id)
+    monkeypatch.setattr(camera.web.StreamResponse, "prepare", AsyncMock())
+    monkeypatch.setattr(camera.TrafficCamera, "_async_write_frame", AsyncMock(side_effect=TimeoutError))
+    await entity.handle_async_still_stream(Mock(transport=None), 30)
+
+
+async def test_provider_delay_and_malformed_error_bounds(monkeypatch):
+    """Oversize errors do not get parsed twice or rewrite another request's pause."""
+    with pytest.raises(gateway.FeedError, match="invalid JSON"):
+        gateway._parse_feed("alerts", bytearray(b"x" * (gateway.MAX_ERROR_BYTES + 100)), None)
+    client = gateway.TrafficGateway(Mock(), "synthetic")
+
+    async def limited(name):
+        raise gateway._RateResponse(0)
+
+    monkeypatch.setattr(client, "_async_request", limited)
+    with pytest.raises(gateway._RateResponse):
+        await client._async_read("events", is_key_check=False)
+    assert client._budget.pause_until == -1
+
+
+def test_statewide_recency_handles_mixed_epoch_sizes():
+    """An older observation in milliseconds cannot outrank newer epoch seconds."""
+    old = _report(1, LastUpdated=1700000000000)
+    new = _report(2, LastUpdated=1700000001)
+    assert Scope.create(_BASE).select((old, new)) == (new, old)

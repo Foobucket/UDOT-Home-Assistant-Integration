@@ -20,9 +20,10 @@ from test_actions import _feed
 from test_entity_lifecycle import _refresh
 from test_home_assistant import _add_scope, _entity, hass, udot_api
 
-from custom_components.udot_utah import actions, changes, records
+from custom_components.udot_utah import actions, changes, records, reports
 from custom_components.udot_utah.definitions import DOMAIN
 from custom_components.udot_utah.records import normalize_records
+from custom_components.udot_utah.scope import Scope
 from custom_components.udot_utah.summaries import Trip, closures, forecast, trip_summary, winter
 
 __all__ = ["hass", "udot_api"]
@@ -33,7 +34,7 @@ _TS = int(_NOW.timestamp())
 
 def _trip(**rows):
     """Simulate a scope that matches all test fixtures without per-report entities."""
-    scope = Mock(mode="corridor")
+    scope = Mock(mode="corridor", rules={})
     scope.distance_km.return_value = 1.609344
     return Trip({s: _feed(normalize_records(s, values)) for s, values in rows.items()}, scope, {}, False)
 
@@ -58,6 +59,9 @@ def test_all_matches_and_schedule():
     assert counts["unknown"] == counts["unknown_flags"] == counts["within_published_window"] == 1
     assert "high-importance" in result["summary"] and "unknown" in result["summary"]
     assert counts["next_start"] == (_NOW + timedelta(minutes=2)).isoformat()
+    brief = actions.get_briefing(trip.feeds, limit=20)["sources"]["events"]
+    assert brief["is_full_closure_reported"] and len(brief["records"]) == 20
+    assert all(not row["attributes"]["is_full_closure"] for row in brief["records"])
     wording = trip_summary(trip, _NOW, _NOW + timedelta(minutes=1), "es")["summary"]
     assert "Programados: 1" in wording and "aviso importante" in wording
     assert closures(trip.feeds["events"].matches, _NOW + timedelta(minutes=3))["past_published_window"] == 1
@@ -111,6 +115,89 @@ def test_recent_eligibility_and_measurement_aliases():
     assert winter(_trip(snowplows=[]), _NOW)["recent_plows"]["value"] == 0
     state, _ = changes._evaluate(trip, changes._State(), _NOW)
     assert state.due == _NOW + timedelta(seconds=1)
+
+
+def test_nearest_plow_uses_its_coverage_override():
+    """A pass corridor can be far from the main scope's center."""
+    coverage = {
+        "mode": "corridor",
+        "corridor": {"type": "LineString", "coordinates": [[-111.65, 40.75], [-111.55, 40.75]]},
+        "buffer_mi": 2,
+    }
+    scope = Scope.create(
+        {
+            "mode": "radius",
+            "latitude": 40.75,
+            "longitude": -111.9,
+            "radius_mi": 3,
+            "feed_options": {"snowplows": coverage},
+        }
+    )
+    fixes = normalize_records(
+        "snowplows",
+        [
+            {"Id": 1, "Longitude": -111.65, "Latitude": 40.75, "LastUpdated": _TS},
+            {"Id": 2, "Longitude": -111.9, "Latitude": 40.75, "LastUpdated": _TS},
+        ],
+    )
+    matches, _ = scope.project("snowplows", fixes)
+    trip = Trip({"snowplows": _feed(matches)}, scope, {}, False)
+    result = winter(trip, _NOW)
+    assert result["recent_plows"]["value"] == 1
+    assert result["nearest_plow"]["record_id"] == "1"
+    assert result["nearest_plow"]["value"] == pytest.approx(0, abs=1e-6)
+    assert result["nearest_plow"]["reference"] == "corridor"
+    features = actions.get_geojson(trip.feeds, limit=5, include_plow_trails=True)["features"]
+    assert [f["properties"]["geometry_role"] for f in features] == ["reported_position"]
+    # A departing vehicle should quietly drop out of the count and distance.
+    before, _ = changes._evaluate(trip, changes._State(), _NOW)
+    empty = replace(trip, feeds={"snowplows": _feed(())})
+    after, observed = changes._evaluate(empty, before, _NOW + timedelta(seconds=10))
+    assert not observed and not after.phases
+    assert after.readings["nearest_plow"]["value"] is None
+
+
+def test_optional_fields_and_bounded_measurement_units():
+    """An absent field and an omitted field are both distinct from a reported zero."""
+    (segment,) = normalize_records("roadconditions", [{"Id": 1, "EncodedPolyline": ["??", ""]}])
+    assert not segment.geometry and (segment.longitude, segment.latitude) == (0, 0)
+    (peak,) = normalize_records("mountainpasses", [{"Id": 2, "WindSpeedGust": "21 mph"}])
+    assert peak.attributes["wind_gust"] == 21 and peak.alias_conflicts == 0
+    (stop,) = normalize_records("restareas", [{"Id": 2**64, "TruckStalls": 0}])
+    assert "car_stalls" not in stop.attributes and stop.attributes["truck_stalls"] == 0
+    assert reports.public_readings(stop, metric=False)[0]["id"] == str(2**64)
+    assert reports.display_unit(peak.measurement_units["wind_gust"], metric=True) == "km/h"
+    extra = {f"Other{i}": i for i in range(reports.DETAIL_ITEM_LIMIT)}
+    (station,) = normalize_records("weatherstations", [{"Id": 4, **extra, "AirTemperature": 31}])
+    fields, units = reports.public_readings(station, metric=True)
+    assert "air_temperature" in station.measurement_units
+    assert "air_temperature" not in fields and "air_temperature" not in units
+
+
+def test_elapsed_window_across_a_gap():
+    """Do not claim to have seen an active closure if its entire window was missed."""
+    trip = _trip(
+        events=[
+            {
+                "Id": 1,
+                "IsFullClosure": True,
+                "TrafficRestrictions": [
+                    {"StartDate": _TS + 1},
+                    {"StartDate": _TS + 2, "EndDate": _TS + 6},
+                ],
+            }
+        ]
+    )
+    before, _ = changes._evaluate(trip, changes._State(), _NOW)
+    assert before.due == _NOW + timedelta(seconds=2)
+    feed = trip.feeds["events"]
+    outage = replace(
+        trip, feeds={"events": replace(feed, snapshot=replace(feed.snapshot, is_available=False))}
+    )
+    gap, _ = changes._evaluate(outage, before, _NOW + timedelta(seconds=1))
+    after, observed = changes._evaluate(trip, gap, _NOW + timedelta(seconds=7))
+    assert after.due is None
+    assert [change.kind for change in observed] == ["feed_recovered"]
 
 
 def test_forecast_partial_data_and_caps():
@@ -254,6 +341,23 @@ async def test_summary_entities_and_actions(hass, udot_api):
     entry.runtime_data.async_set_update_error(UpdateFailed("offline"))
     await hass.async_block_till_done()
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_healthy_projection_delivers_every_incident(hass, udot_api, monkeypatch):
+    """A refresh with more than one delivery batch keeps its complete set of incidents."""
+    reports, _, _ = udot_api
+    reports["events"] = []
+    notify = Mock()
+    monkeypatch.setattr(changes, "async_notify", notify)
+    entry = await _add_scope(hass, "Changes", ["events"], record_limit=1)
+    reports["events"] = [{"Id": i, "IsFullClosure": True} for i in range(27)]
+    await _refresh(hass, entry)
+    assert notify.call_count == 27
+    assert {call.args[3].identifier for call in notify.call_args_list} == {str(i) for i in range(27)}
+    # The closure count is unchanged when one report's description is edited.
+    reports["events"][0]["Description"] = "Lane update"
+    await _refresh(hass, entry)
+    assert notify.call_count == 28 and notify.call_args.args[4] == "closure_updated"
 
 
 async def test_bounded_changes(hass, monkeypatch):

@@ -186,6 +186,13 @@ async function setup(page, { admin = true, language = "en", phone = false, query
                   reason: "accepted",
                   incident: "synthetic",
                 },
+                {
+                  profile_id: "saved",
+                  kind: "closure_updated",
+                  at: Date.now() / 1000,
+                  reason: "superseded",
+                  incident: "",
+                },
               ];
             }
             if (msg.op === "mute") list.profiles[0].muted_until = Date.now() / 1000 + 3600;
@@ -514,8 +521,16 @@ test("metric scopes, inherited geography and per-feed settings survive review", 
   await events.getByLabel("End milepost").fill("");
   await events.getByLabel("Start milepost").fill("");
   await events.getByText("Custom coverage", { exact: true }).click();
-  await cover.last().selectOption("radius");
-  await cover.last().selectOption("");
+  // The details element mounts its controls on the asynchronous toggle event.
+  // Wait for the feed's selector so we never change the trip-wide coverage.
+  const eventCoverage = events.getByRole("combobox", { name: "Coverage", exact: true });
+  await expect(eventCoverage).toHaveValue("");
+  await eventCoverage.selectOption({ value: "radius" });
+  await expect(events.getByLabel("Radius (km)")).toBeVisible();
+  await eventCoverage.selectOption({ label: "Use trip coverage" });
+  await expect(eventCoverage).toHaveValue("");
+  await expect(events.getByLabel("Radius (km)")).toHaveCount(0);
+  await expect(mode(page, "Radius (km)")).toHaveValue("12");
   await events.getByText("Favorites", { exact: true }).click();
   await click(page, "Find records");
   await click(page, "Pin selection");
@@ -528,6 +543,8 @@ test("metric scopes, inherited geography and per-feed settings survive review", 
   await select(page, "Reports without locations", "no");
   await click(page, "Preview changes");
   await expect(page.getByText("Pending", { exact: false })).toBeVisible();
+  const reviewed = await page.evaluate(() => window.reviewed.events);
+  for (const key of ["mode", "radius_km", "latitude", "longitude"]) expect(reviewed).not.toHaveProperty(key);
   await mode(page, "Public alerts").first().uncheck();
   await click(page, "Preview changes");
   await expect(page.getByText(/Feeds being removed/)).toBeVisible();
@@ -805,6 +822,7 @@ test("notification presets, schedule filters and delivery controls", async ({ pa
   await click(page, "Save profile");
   for (const op of ["Acknowledge", "Snooze", "Mute", "Unmute", "Delete"]) {
     if (["Acknowledge", "Snooze"].includes(op)) await page.getByText("Recent decisions").click();
+    if (op === "Acknowledge") await expect(page.getByText(/Report changed before delivery/)).toBeVisible();
     page.once("dialog", (d) => d.accept());
     await click(page, op);
   }

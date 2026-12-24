@@ -14,7 +14,7 @@ Where a weather station supplies a camera reference, the picker can associate th
 
 ## Read image health
 
-In **Developer tools → States**, look up the camera’s `image_status` attribute. Home Assistant can hide attributes of unavailable entities.
+In **Settings → Tools → States**, look up the camera’s `image_status` attribute. Home Assistant can hide attributes of unavailable entities.
 
 | Value | Meaning |
 | --- | --- |

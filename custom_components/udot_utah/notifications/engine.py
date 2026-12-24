@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from .. import UdotConfigEntry
 
 type Object = dict[str, Any]
+type Indexes = dict[tuple[str, str], dict[str, TrafficRecord]]
 MAX_PROFILES = 32
 MAX_HISTORY = 200
 MAX_HOLDS = 256
@@ -35,6 +36,17 @@ ACTION_LIFETIME = 30 * 60
 def _local(p: Profile, now: datetime) -> datetime:
     """Timezone objects are preloaded when the rule is validated in the executor."""
     return now.astimezone(schedule_zone(p.timezone)) if p.timezone else dt_util.as_local(now)
+
+
+def _lookup(
+    records: tuple[TrafficRecord, ...], key: tuple[str, str], identifier: str, indexes: Indexes | None
+) -> TrafficRecord | None:
+    """Index once per delayed batch. An isolated dispatch only needs one match."""
+    if indexes is None:
+        return next((r for r in records if r.identifier == identifier), None)
+    if key not in indexes:
+        indexes[key] = {r.identifier: r for r in records}
+    return indexes[key].get(identifier)
 
 
 def _upcoming(entry_id: str, records: tuple[TrafficRecord, ...], lead: int, now: datetime) -> list[Fact]:
@@ -326,8 +338,22 @@ class Delivery:
                 and user.is_admin
                 and self.reason(p, f, dt_util.utcnow()) == "eligible"
             ):
-                payload = render(p, f, _local(p, now), entry.runtime_data.uses_metric)
-                reason = await self.send(p, payload, incident)
+                # Both a large change batch and authorization can yield. A newer
+                # refresh may have withdrawn this report while we were waiting.
+                current = f if f.kind == "digest" else self._current(f, dt_util.utcnow(), None)
+                if current is None:
+                    reason = "superseded"
+                    # Nothing reached the destination. Do not charge a newer
+                    # report for this reservation's burst slot or cooldown.
+                    key = f"{p.id}:{incident}"
+                    self.ledger.pop(key, None)
+                    self.ledger.pop(f"{key}:kind:{f.kind}", None)
+                    self.readings.pop(key, None)
+                    # Only one dispatch can own the destination at a time.
+                    self.reservations[p.id] = self.reservations.get(p.id, [])[:-1]
+                else:
+                    payload = render(p, current, _local(p, now), entry.runtime_data.uses_metric)
+                    reason = await self.send(p, payload, incident)
             if self.profiles.get(p.id) == p:
                 self._decision(p, incident, dt_util.utcnow().timestamp(), reason, f.kind)
         finally:
@@ -373,24 +399,32 @@ class Delivery:
         self.ledger[due] = now.timestamp() + RETENTION
         self._release(p, now, True)
 
-    def _current(
-        self, f: Fact, now: datetime, indexes: dict[tuple[str, str], dict[str, TrafficRecord]]
-    ) -> Fact | None:
+    def _current(self, f: Fact, now: datetime, indexes: Indexes | None) -> Fact | None:
         """Refresh heartbeat fields and remove obsolete transitions from a pending batch."""
         from ..coordinator import _has_changed
         from ..summaries import is_recent
 
         entry = self.entries.get(f.scope)
-        if not entry or not (feed := entry.runtime_data.get_feed(f.source)):
+        if (
+            not entry
+            or not entry.runtime_data.last_update_success
+            or not (feed := entry.runtime_data.get_feed(f.source))
+        ):
             return None
         if f.kind == "feed_failed":
             return None if feed.is_available else f
         if not feed.is_available or f.record is None:
             return f if feed.is_available else None
-        key = f.scope, f.source
-        if key not in indexes:
-            indexes[key] = {r.identifier: r for r in feed.matches}
-        current = indexes[key].get(f.record.identifier)
+        current = _lookup(feed.matches, (f.scope, f.source), f.record.identifier, indexes)
+        if f.kind in {"removed", "left_scope"}:
+            # The last matched record describes what disappeared. Its ID must
+            # stay absent locally, and statewide presence determines the reason.
+            if current:
+                return None
+            statewide = _lookup(
+                feed.snapshot.records, (f.scope, f.source + ":all"), f.record.identifier, indexes
+            )
+            return f if bool(statewide) == (f.kind == "left_scope") else None
         if not current or _has_changed(f.record, current):
             return None
         if f.category in {"weather", "plow"} and (
@@ -402,12 +436,14 @@ class Delivery:
             return None
         if f.kind == "window_started" and phase != "within_published_window":
             return None
+        if f.kind == "window_ended" and phase == "within_published_window":
+            return None
         return replace(f, record=current, phase=phase)
 
     def _release(self, p: Profile, now: datetime, digest: bool = False) -> None:
         """Reconcile held notifications against fresh reports before releasing them."""
         pending = []
-        indexes: dict[tuple[str, str], dict[str, TrafficRecord]] = {}
+        indexes: Indexes = {}
         for key, (fact, _) in tuple(self.holds.items()):
             if not key.startswith(p.id + ":"):
                 continue

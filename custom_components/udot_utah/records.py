@@ -334,6 +334,10 @@ def _provider_id(value: object) -> str | None:
         identifier = value.strip()
     else:
         return None
+    # Public IDs also become registry keys. Refuse URL-like or control-bearing
+    # fields here so no entity, button, event or picker can publish them.
+    if not identifier.isprintable() or "?" in identifier or "://" in identifier:
+        return None
     return identifier if 0 < len(identifier) <= MAX_IDENTIFIER_LENGTH and _is_utf8_text(identifier) else None
 
 
@@ -345,7 +349,7 @@ def _record_id(fields: Mapping[str, Any]) -> str | None:
     agency = _label(fields, "source", "organization")
     if upstream is None or agency is None or len(agency) + len(upstream) + 1 > MAX_IDENTIFIER_LENGTH:
         return None
-    return f"{agency}:{upstream}"
+    return _provider_id(f"{agency}:{upstream}")
 
 
 def _raw_record_id(raw: Mapping[str, Any]) -> str | None:

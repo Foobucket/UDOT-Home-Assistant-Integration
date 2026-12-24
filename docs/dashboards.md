@@ -54,7 +54,7 @@ These YAML files use Home Assistant cards. Each one is a **complete dashboard**.
 | [Camera wall](../dashboards/camera-wall.yaml) | Traffic cameras and optional weather stations | Check the inventory, copy your camera IDs and [add the pictures you want](#build-a-camera-wall). |
 | [Statewide](../dashboards/statewide.yaml) | Statewide events and public alerts | Review totals, selected records and clustered locations. Set alert regions in **Routes → Public alerts**. |
 | [Mountain travel](../dashboards/mountain-travel.yaml) | Mountain passes, road conditions, forecast and snowplows | Compare posted conditions with pass readings. Add a canyon camera or use the briefing for individual forecast periods. |
-| [Integration health](../dashboards/integration-health.yaml) | Any feed | Compare current availability with the last successful download, check **Settings → Repairs** and follow the [key instructions](installation.md) if asked to sign in again. |
+| [Integration health](../dashboards/integration-health.yaml) | Any feed | Compare current availability with the last successful download, check **Settings → System → Repairs** and follow the [key instructions](installation.md) if asked to sign in again. |
 
 Tables find entities from all configured trips by their attributes. Each table shows up to 24 rows in name order. Trips can overlap, so adding their counts can double-count a report. If an older trip has no timing or winter readings, enable **Trip summaries** in its settings. An unavailable feed cannot tell you whether a road is clear.
 

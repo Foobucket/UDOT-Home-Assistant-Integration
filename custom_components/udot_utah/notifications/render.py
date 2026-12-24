@@ -58,7 +58,9 @@ def _details(profile: Profile, fact: Fact, now: datetime, metric: bool) -> str:
         return fact.source
     es = profile.language == "es"
     parts = []
-    if fact.kind in {"removed", "left_scope", "closure_withdrawn", "window_ended"}:
+    if fact.kind == "closure_withdrawn" or (
+        fact.kind in {"removed", "left_scope", "window_ended"} and fact.is_closed
+    ):
         parts.append("No confirma la reapertura" if es else "Reopening unconfirmed")
     elif fact.is_closed:
         parts.append(_PHASES.get(fact.phase, ("Timing uncertain", "Horario incierto"))[es])

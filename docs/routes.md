@@ -31,7 +31,7 @@ The diagram draws straight lines between your points. Use more points on a windi
 | Feed overrides | A feed can use its own geography, roads, direction, record limit and favorites. **Reset to trip** restores inheritance. |
 | Favorites | Pinned records use slots first. Missing and out-of-scope favorites keep their slots for later. A favorite cannot override the geographic or other filters. Camera view selections use one location slot. |
 
-A cap of five applies to **individual records per feed**. A record can create several entities. Counts, calendars and closure summaries use the full matching set. The preview estimates a new registry, including optional disabled entries. Your registry can retain earlier readings and customizations. A pending feed has no reliable count. Once you save a new feed, let it load before choosing its favorites.
+The **individual records per feed** limit defaults to five. Choose from 1 to 200. A record can create several entities. Counts, calendars and closure summaries use the full matching set. The preview estimates a new registry, including optional disabled entries. Your registry can retain earlier readings and customizations. A pending feed has no reliable count. Once you save a new feed, let it load before choosing its favorites.
 
 ## Copy a trip
 

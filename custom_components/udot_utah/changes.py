@@ -79,7 +79,7 @@ def _kind(
             return "closure_withdrawn"
     if old is None:
         return "added"
-    if record.source == "alerts" and flag != before and flag is not None:
+    if record.source == "alerts" and before is not None and flag != before and flag is not None:
         return "priority_raised" if flag else "priority_lowered"
     if record.source in FRESHNESS:
         if phase == "stale":
@@ -244,8 +244,12 @@ def async_setup_changes(hass: HomeAssistant, entry: UdotConfigEntry) -> None:
         cache.pop(entry_id, None)
 
     def obsolete() -> bool:
-        """Stop delayed work as soon as a newer generation is available."""
-        return stopped or pending or coordinator.unloading
+        """A new refresh cannot discard an already committed notification batch.
+
+        Stop only on unload. The next projection will include any new evidence,
+        and delivery checks each target and the current report again before sending.
+        """
+        return stopped or coordinator.unloading
 
     async def project() -> None:
         """Publish only a current projection and coalesce listeners during evaluation."""
