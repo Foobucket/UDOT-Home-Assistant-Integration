@@ -1,0 +1,430 @@
+{
+  "release": "1.4.0",
+  "title": "Commute",
+  "version": 1,
+  "minor_version": 1,
+  "user_defaults": {
+    "title": "UDOT Utah",
+    "mode": "radius",
+    "unit_system": "home_assistant"
+  },
+  "legacy_unit_system": "imperial",
+  "flow_steps": ["user", "scope", "reauth", "reauth_confirm", "reconfigure"],
+  "options": {
+    "sources": [
+      "events",
+      "alerts",
+      "roadconditions",
+      "weatherstations",
+      "cameras",
+      "messagesigns",
+      "snowplows",
+      "forecast",
+      "mountainpasses",
+      "restareas"
+    ],
+    "record_limit": 2,
+    "is_unlocated_included": true,
+    "roads": "",
+    "direction": "all",
+    "mode": "radius",
+    "unit_system": "imperial",
+    "latitude": 40.75,
+    "longitude": -111.9,
+    "radius_mi": 15
+  },
+  "entity_ids": {
+    "alerts:1:report": [
+      "sensor.commute_public_alerts_canyon_travel_advisory_alert_message",
+      null
+    ],
+    "alerts:alert_windows": [
+      "calendar.commute_public_alerts_alert_schedule",
+      null
+    ],
+    "alerts:feed_health": [
+      "binary_sensor.commute_public_alerts_feed_available",
+      null
+    ],
+    "alerts:high_importance": [
+      "binary_sensor.commute_public_alerts_high_importance_alert_reported",
+      null
+    ],
+    "alerts:last_fetch": [
+      "sensor.commute_public_alerts_last_successful_update",
+      null
+    ],
+    "alerts:matching": [
+      "sensor.commute_public_alerts_matching_alerts",
+      null
+    ],
+    "cameras:303:map": [
+      "geo_location.commute_traffic_cameras_synthetic_i_15_camera_map_location",
+      "integration"
+    ],
+    "cameras:303:view:404": [
+      "camera.commute_traffic_cameras_synthetic_i_15_camera_north_view",
+      null
+    ],
+    "cameras:feed_health": [
+      "binary_sensor.commute_traffic_cameras_feed_available",
+      null
+    ],
+    "cameras:last_fetch": [
+      "sensor.commute_traffic_cameras_last_successful_update",
+      null
+    ],
+    "cameras:matching": [
+      "sensor.commute_traffic_cameras_matching_cameras",
+      null
+    ],
+    "events:101:closure": [
+      "binary_sensor.commute_traffic_events_i_15_nb_exit_10_full_closure",
+      null
+    ],
+    "events:101:map": [
+      "geo_location.commute_traffic_events_i_15_nb_exit_10_map_location",
+      null
+    ],
+    "events:101:report": [
+      "sensor.commute_traffic_events_i_15_nb_exit_10_event_details",
+      null
+    ],
+    "events:102:closure": [
+      "binary_sensor.commute_traffic_events_i_15_synthetic_ramp_closure_full_closure",
+      null
+    ],
+    "events:102:map": [
+      "geo_location.commute_traffic_events_i_15_synthetic_ramp_closure_map_location",
+      null
+    ],
+    "events:102:report": [
+      "sensor.commute_traffic_events_i_15_synthetic_ramp_closure_event_details",
+      null
+    ],
+    "events:feed_health": [
+      "binary_sensor.commute_traffic_events_feed_available",
+      null
+    ],
+    "events:is_full_closure": [
+      "binary_sensor.commute_traffic_events_full_closure_reported",
+      null
+    ],
+    "events:last_fetch": [
+      "sensor.commute_traffic_events_last_successful_update",
+      null
+    ],
+    "events:matching": [
+      "sensor.commute_traffic_events_matching_events",
+      null
+    ],
+    "events:presence": [
+      "binary_sensor.commute_traffic_events_events_in_scope",
+      null
+    ],
+    "events:published_windows": [
+      "calendar.commute_traffic_events_roadwork_and_restrictions",
+      null
+    ],
+    "forecast:3:report": [
+      "sensor.commute_forecast_road_conditions_i_80_segment_3_road_forecast",
+      null
+    ],
+    "forecast:feed_health": [
+      "binary_sensor.commute_forecast_road_conditions_feed_available",
+      null
+    ],
+    "forecast:last_fetch": [
+      "sensor.commute_forecast_road_conditions_last_successful_update",
+      null
+    ],
+    "forecast:matching": [
+      "sensor.commute_forecast_road_conditions_matching_forecast_segments",
+      null
+    ],
+    "messagesigns:7:report": [
+      "sensor.commute_overhead_message_signs_i_15_nb_at_exit_12_sign_message",
+      null
+    ],
+    "messagesigns:feed_health": [
+      "binary_sensor.commute_overhead_message_signs_feed_available",
+      null
+    ],
+    "messagesigns:last_fetch": [
+      "sensor.commute_overhead_message_signs_last_successful_update",
+      null
+    ],
+    "messagesigns:matching": [
+      "sensor.commute_overhead_message_signs_matching_signs",
+      null
+    ],
+    "mountainpasses:6:air_temperature": [
+      "sensor.commute_mountain_passes_i_80_parleys_summit_air_temperature",
+      "integration"
+    ],
+    "mountainpasses:6:max_elevation": [
+      "sensor.commute_mountain_passes_i_80_parleys_summit_maximum_elevation",
+      "integration"
+    ],
+    "mountainpasses:6:report": [
+      "sensor.commute_mountain_passes_i_80_parleys_summit_pass_conditions",
+      null
+    ],
+    "mountainpasses:6:surface_temp": [
+      "sensor.commute_mountain_passes_i_80_parleys_summit_road_surface_temperature",
+      "integration"
+    ],
+    "mountainpasses:6:visibility": [
+      "sensor.commute_mountain_passes_i_80_parleys_summit_visibility",
+      "integration"
+    ],
+    "mountainpasses:6:wind_direction": [
+      "sensor.commute_mountain_passes_i_80_parleys_summit_wind_direction",
+      "integration"
+    ],
+    "mountainpasses:6:wind_gust": [
+      "sensor.commute_mountain_passes_i_80_parleys_summit_wind_gust",
+      "integration"
+    ],
+    "mountainpasses:6:wind_speed": [
+      "sensor.commute_mountain_passes_i_80_parleys_summit_wind_speed",
+      "integration"
+    ],
+    "mountainpasses:feed_health": [
+      "binary_sensor.commute_mountain_passes_feed_available",
+      null
+    ],
+    "mountainpasses:last_fetch": [
+      "sensor.commute_mountain_passes_last_successful_update",
+      null
+    ],
+    "mountainpasses:matching": [
+      "sensor.commute_mountain_passes_matching_passes",
+      null
+    ],
+    "refresh": [
+      "button.commute_refresh_traffic_feeds",
+      null
+    ],
+    "restareas:4:car_stalls": [
+      "sensor.commute_rest_areas_valley_stop_car_parking_capacity",
+      null
+    ],
+    "restareas:4:report": [
+      "sensor.commute_rest_areas_valley_stop_location_description",
+      null
+    ],
+    "restareas:4:truck_stalls": [
+      "sensor.commute_rest_areas_valley_stop_truck_parking_capacity",
+      null
+    ],
+    "restareas:feed_health": [
+      "binary_sensor.commute_rest_areas_feed_available",
+      null
+    ],
+    "restareas:last_fetch": [
+      "sensor.commute_rest_areas_last_successful_update",
+      null
+    ],
+    "restareas:matching": [
+      "sensor.commute_rest_areas_matching_rest_areas",
+      null
+    ],
+    "roadconditions:2:report": [
+      "sensor.commute_current_road_conditions_i_80_segment_2_road_conditions",
+      null
+    ],
+    "roadconditions:feed_health": [
+      "binary_sensor.commute_current_road_conditions_feed_available",
+      null
+    ],
+    "roadconditions:last_fetch": [
+      "sensor.commute_current_road_conditions_last_successful_update",
+      null
+    ],
+    "roadconditions:matching": [
+      "sensor.commute_current_road_conditions_matching_road_segments",
+      null
+    ],
+    "snowplows:5:report": [
+      "sensor.commute_snowplow_locations_plow_5_travel_direction",
+      null
+    ],
+    "snowplows:feed_health": [
+      "binary_sensor.commute_snowplow_locations_feed_available",
+      null
+    ],
+    "snowplows:last_fetch": [
+      "sensor.commute_snowplow_locations_last_successful_update",
+      null
+    ],
+    "snowplows:matching": [
+      "sensor.commute_snowplow_locations_matching_snowplows",
+      null
+    ],
+    "weatherstations:505:air_temperature": [
+      "sensor.commute_road_weather_stations_canyon_summit_air_temperature",
+      null
+    ],
+    "weatherstations:505:dewpoint_temp": [
+      "sensor.commute_road_weather_stations_canyon_summit_dew_point",
+      "integration"
+    ],
+    "weatherstations:505:map": [
+      "geo_location.commute_road_weather_stations_canyon_summit_map_location",
+      "integration"
+    ],
+    "weatherstations:505:relative_humidity": [
+      "sensor.commute_road_weather_stations_canyon_summit_relative_humidity",
+      null
+    ],
+    "weatherstations:505:report": [
+      "sensor.commute_road_weather_stations_canyon_summit_station_report",
+      null
+    ],
+    "weatherstations:505:sub_surface_temp": [
+      "sensor.commute_road_weather_stations_canyon_summit_subsurface_temperature",
+      "integration"
+    ],
+    "weatherstations:505:surface_temp": [
+      "sensor.commute_road_weather_stations_canyon_summit_road_surface_temperature",
+      null
+    ],
+    "weatherstations:505:wind_direction": [
+      "sensor.commute_road_weather_stations_canyon_summit_wind_direction",
+      "integration"
+    ],
+    "weatherstations:505:wind_speed_avg": [
+      "sensor.commute_road_weather_stations_canyon_summit_average_wind_speed",
+      null
+    ],
+    "weatherstations:505:wind_speed_gust": [
+      "sensor.commute_road_weather_stations_canyon_summit_wind_gust",
+      null
+    ],
+    "weatherstations:feed_health": [
+      "binary_sensor.commute_road_weather_stations_feed_available",
+      null
+    ],
+    "weatherstations:last_fetch": [
+      "sensor.commute_road_weather_stations_last_successful_update",
+      null
+    ],
+    "weatherstations:matching": [
+      "sensor.commute_road_weather_stations_matching_stations",
+      null
+    ]
+  },
+  "reports": {
+    "alerts": [
+      {
+        "Id": 1,
+        "Message": "Canyon travel advisory"
+      }
+    ],
+    "roadconditions": [
+      {
+        "Id": 2,
+        "RoadwayName": "I-80",
+        "RoadCondition": "Dry"
+      }
+    ],
+    "forecast": [
+      {
+        "Id": 3,
+        "Roadway": "I-80",
+        "ForecastInfo": [
+          {
+            "Condition": "Wet"
+          }
+        ]
+      }
+    ],
+    "restareas": [
+      {
+        "Id": 4,
+        "Name": "Valley stop",
+        "Location": "I-15",
+        "CarStalls": 20,
+        "TruckStalls": 4
+      }
+    ],
+    "snowplows": [
+      {
+        "Id": 5,
+        "Name": "ABC12345678901234"
+      }
+    ],
+    "mountainpasses": [
+      {
+        "Id": 6,
+        "Name": "Parleys Summit",
+        "Roadway": "I-80",
+        "SurfaceStatus": "Dry",
+        "MaxElevation": 7100,
+        "WindDirection": "W",
+        "WindGust": 25,
+        "WindSpeed": 10,
+        "AirTemperature": 30,
+        "SurfaceTemp": 31,
+        "Visibility": 2
+      }
+    ],
+    "messagesigns": [
+      {
+        "Id": 7,
+        "Roadway": "I-15 NB",
+        "DirectionOfTravel": "Northbound",
+        "Name": "I-15 NB at Exit 12",
+        "Messages": [
+          "Slow down"
+        ]
+      }
+    ]
+  },
+  "blueprints": {
+    "closure-notification": [
+      "closure_entity"
+    ],
+    "record-changes": [
+      "scope_entry",
+      "feed",
+      "change",
+      "user_actions"
+    ]
+  },
+  "actions": {
+    "get_briefing": [
+      "config_entry_id",
+      "sources",
+      "limit"
+    ],
+    "get_geojson": [
+      "config_entry_id",
+      "sources",
+      "limit",
+      "include_plow_trails",
+      "include_detours"
+    ],
+    "get_report": [
+      "config_entry_id",
+      "source",
+      "record_id"
+    ]
+  },
+  "overrides": {
+    "events": {
+      "DirectionOfTravel": "Northbound",
+      "Location": "Exit 10"
+    },
+    "weatherstations": {
+      "StationName": "Canyon summit",
+      "SurfaceTemp": 30,
+      "RelativeHumidity": 87,
+      "WindSpeedGust": 18,
+      "DewpointTemp": 28,
+      "SubSurfaceTemp": 33,
+      "WindDirection": "N"
+    }
+  }
+}

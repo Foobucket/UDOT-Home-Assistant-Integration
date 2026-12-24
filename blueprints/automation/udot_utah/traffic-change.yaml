@@ -1,0 +1,73 @@
+# Copyright 2026 - Foobucket
+blueprint:
+  name: UDOT Utah closure, condition or feed change
+  description: >
+    Run your actions for one kind of change in a scope. Closure reports include
+    additional incidents while the scope-wide closure flag stays on. Report
+    removal and elapsed schedules do not establish that a road has reopened.
+  domain: automation
+  homeassistant:
+    min_version: 2026.12.3
+  input:
+    scope_entry:
+      name: UDOT Utah scope
+      selector:
+        config_entry:
+          integration: udot_utah
+    kind:
+      name: Change to watch
+      default: closure_reported
+      selector:
+        select:
+          options:
+            - value: closure_reported
+              label: New report with a full closure
+            - value: closure_escalated
+              label: Existing report gains a full closure flag
+            - value: closure_updated
+              label: Full closure report edited
+            - value: closure_withdrawn
+              label: Full closure flag withdrawn
+            - value: schedule_changed
+              label: Posted times changed
+            - value: window_started
+              label: Event or alert window started
+            - value: window_ended
+              label: Event or alert window ended
+            - value: priority_raised
+              label: Alert marked high importance
+            - value: priority_lowered
+              label: Alert no longer marked high importance
+            - value: added
+              label: Other new report
+            - value: updated
+              label: Report or observation updated
+            - value: removed
+              label: Event or alert removed by UDOT
+            - value: left_scope
+              label: Event or alert left scope
+            - value: stale
+              label: Observation lost freshness
+            - value: feed_failed
+              label: Feed lost coverage
+            - value: feed_recovered
+              label: Feed recovered
+            - value: overflow
+              label: Large update exceeded the event limit
+    user_actions:
+      name: Actions
+      description: Use trigger.event.data.source and trigger.event.data.record_id to identify the report.
+      selector:
+        action: {}
+
+triggers:
+  - trigger: event
+    event_type: udot_utah_traffic_change
+    event_data:
+      config_entry_id: !input scope_entry
+      kind: !input kind
+
+actions: !input user_actions
+
+mode: queued
+max: 25

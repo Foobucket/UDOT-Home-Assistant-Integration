@@ -1,0 +1,284 @@
+# Copyright 2026 - Foobucket
+
+"""Track material changes, including time boundaries beyond the individual entity cap."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from itertools import chain
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.util.hass_dict import HassKey
+
+from .coordinator import REPORT_EVENT_LIMIT, ScopeFeed, _has_changed
+from .definitions import DOMAIN
+from .notifications import async_notify
+from .records import TrafficRecord, read_flag
+from .reports import get_public_value, get_report_phase, get_report_windows
+from .summaries import FRESHNESS, Trip, closures, is_recent, next_age_change, updated, winter
+
+if TYPE_CHECKING:
+    from . import UdotConfigEntry
+
+TRAFFIC_CHANGE = f"{DOMAIN}_traffic_change"
+SIGNAL = f"{DOMAIN}_summary_"
+_WATCHED = {"events", "alerts", "roadconditions", "forecast", "messagesigns", *FRESHNESS}
+_IMPORTANT = {"closure_reported", "closure_escalated", "priority_raised"}
+_FLAGS = {"events": "is_full_closure", "alerts": "high_importance"}
+_RESULTS: HassKey[dict[str, dict[str, Any]]] = HassKey(f"{DOMAIN}_results")
+
+
+@dataclass(frozen=True, slots=True)
+class _Change:
+    """Keep the richer in-memory payload separate from the public event."""
+
+    source: str
+    kind: str
+    after_gap: bool
+    record: TrafficRecord | None = None
+    previous: bool | None = None
+    current: bool | None = None
+    phase: str = "unknown"
+
+
+@dataclass(slots=True)
+class _State:
+    """Last complete matches and the instant when their phases were evaluated."""
+
+    good: dict[str, ScopeFeed] = field(default_factory=dict)
+    missing: set[str] = field(default_factory=set)
+    phases: dict[tuple[str, str], str] = field(default_factory=dict)
+    readings: dict[str, Any] = field(default_factory=dict)
+    due: datetime | None = None
+
+    def schedule(self, instant: datetime | None) -> None:
+        """Maintain just one timer for all matched events and aging measurements."""
+        if instant and (self.due is None or instant < self.due):
+            self.due = instant
+
+
+def _kind(
+    old: TrafficRecord | None,
+    record: TrafficRecord,
+    before: bool | None,
+    flag: bool | None,
+    prior: str,
+    phase: str,
+) -> str | None:
+    """Prefer new safety-relevant reports over ordinary edits or schedule changes."""
+    if record.source == "events":
+        if flag and not before:
+            return "closure_reported" if old is None else "closure_escalated"
+        if before and flag is False:
+            return "closure_withdrawn"
+    if old is None:
+        return "added"
+    if record.source == "alerts" and flag != before and flag is not None:
+        return "priority_raised" if flag else "priority_lowered"
+    if record.source in FRESHNESS:
+        if phase == "stale":
+            return "stale" if prior == "recent" else None
+        if prior != phase or updated(record) != updated(old):
+            return "updated"
+    if record.source in _FLAGS:
+        # A change to the title or lane notes alone is a report edit.
+        if old is not record and {(w.start, w.end) for w in get_report_windows(old)} != {
+            (w.start, w.end) for w in get_report_windows(record)
+        }:
+            return "schedule_changed"
+        if phase != prior:
+            if phase == "within_published_window":
+                return "window_started"
+            if prior == "within_published_window":
+                return "window_ended"
+    if _has_changed(old, record):
+        return "closure_updated" if record.source == "events" and flag else "updated"
+    return None
+
+
+def _evaluate(trip: Trip, previous: _State, now: datetime) -> tuple[_State, list[_Change]]:
+    """Diff complete snapshots off the event loop. Keep healthy baselines during gaps."""
+    state = _State(previous.good.copy(), phases=previous.phases.copy())
+    state.readings = winter(trip, now)
+    changes = []
+    for source, feed in trip.feeds.items():
+        old = previous.good.get(source)
+        gap = source in previous.missing
+        if not feed.is_available:
+            state.missing.add(source)
+            if old and not gap:
+                changes.append(_Change(source, "feed_failed", False))
+            continue
+        state.good[source] = feed
+        if old and gap:
+            changes.append(_Change(source, "feed_recovered", True))
+        if source not in _WATCHED:
+            continue
+        if source == "events":
+            totals = closures(feed.matches, now)
+            state.readings["closures_in_window"] = {
+                "value": totals["within_published_window"],
+                "unknown_timing": totals["unknown"],
+                "unknown_flags": totals["unknown_flags"],
+            }
+            state.readings["next_closure"] = {
+                "value": datetime.fromisoformat(totals["next_start"]) if totals["next_start"] else None,
+                "record_id": totals["next_record_id"],
+            }
+        unseen = {r.identifier: r for r in old.matches} if old else {}
+        attr = _FLAGS.get(source, "")
+        for record in feed.matches:
+            key = source, record.identifier
+            prior = unseen.pop(record.identifier, None)
+            phase = "unknown"
+            if source in _FLAGS:
+                windows = get_report_windows(record)
+                phase = get_report_phase(record, now, windows=windows)
+                for w in windows:
+                    state.schedule(w.start if now < w.start else w.end if now < w.end else None)
+            elif source in FRESHNESS:
+                phase = "recent" if is_recent(record, now, trip.options) else "stale"
+                state.schedule(next_age_change(record, now, trip.options))
+            state.phases[key] = phase
+            if not old or (phase == "stale" and prior is None):
+                continue
+            before = read_flag(prior.attributes.get(attr)) if prior else None
+            flag = read_flag(record.attributes.get(attr))
+            if kind := _kind(prior, record, before, flag, previous.phases.get(key, "unknown"), phase):
+                changes.append(_Change(source, kind, gap, record, before, flag, phase))
+        if unseen:
+            statewide = {r.identifier for r in feed.snapshot.records} if source in _FLAGS else set()
+            for identifier, retired in unseen.items():
+                state.phases.pop((source, identifier))
+                if source in _FLAGS:
+                    kind = "left_scope" if identifier in statewide else "removed"
+                    changes.append(
+                        _Change(source, kind, gap, retired, read_flag(retired.attributes.get(attr)))
+                    )
+    # Prioritize newly reported closures even if hundreds of unrelated changes arrived first.
+    changes.sort(key=lambda change: change.kind not in _IMPORTANT)
+    return state, changes
+
+
+def reading(entry: UdotConfigEntry, key: str) -> Mapping[str, Any]:
+    """Return a cached summary, initially unknown until the first projection finishes."""
+    result: Mapping[str, Any] = (
+        entry.runtime_data.hass.data.get(_RESULTS, {}).get(entry.entry_id, {}).get(key, {})
+    )
+    return result
+
+
+@callback
+def _publish(hass: HomeAssistant, entry_id: str, changes: list[_Change], now: datetime) -> None:
+    """Send bounded, location-free change events for automation listeners."""
+    overflow = (
+        [_Change(changes[REPORT_EVENT_LIMIT].source, "overflow", False)]
+        if len(changes) > REPORT_EVENT_LIMIT
+        else []
+    )
+    for change in chain(changes[:REPORT_EVENT_LIMIT], overflow):
+        record = change.record
+        hass.bus.async_fire(
+            TRAFFIC_CHANGE,
+            {
+                "schema_version": 1,
+                "config_entry_id": entry_id,
+                "source": change.source,
+                "record_id": get_public_value(record.identifier) if record else None,
+                "kind": change.kind,
+                "previous_flag": change.previous,
+                "current_flag": change.current,
+                "phase": change.phase,
+                "after_gap": change.after_gap,
+                "evaluated_at": now.isoformat(),
+                "updated_at": stamp.isoformat() if record and (stamp := updated(record)) else None,
+                "skipped": len(changes) - REPORT_EVENT_LIMIT if change.kind == "overflow" else 0,
+            },
+        )
+
+
+async def _deliver(
+    hass: HomeAssistant, entry_id: str, changes: list[_Change], obsolete: Callable[[], bool]
+) -> None:
+    """Consider all changes for personal rules, even beyond the public event budget."""
+    for index, change in enumerate(changes):
+        if index and index % 25 == 0:
+            await asyncio.sleep(0)
+            if obsolete():
+                return
+        async_notify(
+            hass, entry_id, change.source, change.record, change.kind, change.phase, change.after_gap
+        )
+
+
+@callback
+def async_setup_changes(hass: HomeAssistant, entry: UdotConfigEntry) -> None:
+    """Serialize projections for this scope and replace pending work on newer evidence."""
+    entry_id = entry.entry_id
+    coordinator = entry.runtime_data
+    cache = hass.data.setdefault(_RESULTS, {})
+    state = _State()
+    cancel: Callable[[], None] | None = None
+    pending = running = stopped = False
+
+    @callback
+    def clear_timer() -> None:
+        """Invalidate a previously scheduled transition."""
+        nonlocal cancel
+        if cancel:
+            cancel()
+            cancel = None
+
+    @callback
+    def stop() -> None:
+        """Prevent a late worker from publishing after unload."""
+        nonlocal stopped
+        stopped = True
+        clear_timer()
+        cache.pop(entry_id, None)
+
+    def obsolete() -> bool:
+        """Stop delayed work as soon as a newer generation is available."""
+        return stopped or pending or coordinator.unloading
+
+    async def project() -> None:
+        """Publish only a current projection and coalesce listeners during evaluation."""
+        nonlocal state, running, pending, cancel
+        try:
+            while pending and not stopped:
+                pending = False
+                now = datetime.now(UTC)
+                trip = Trip(coordinator.data, coordinator.scope, entry.options, False)
+                result, changes = await hass.async_add_executor_job(_evaluate, trip, state, now)
+                if pending or stopped or coordinator.unloading or not coordinator.last_update_success:
+                    continue
+                clear_timer()
+                if state.readings != result.readings:
+                    cache[entry_id] = result.readings
+                    async_dispatcher_send(hass, SIGNAL + entry_id)
+                state = result
+                if state.due:
+                    cancel = async_track_point_in_utc_time(hass, schedule, state.due)
+                _publish(hass, entry_id, changes, now)
+                await _deliver(hass, entry_id, changes, obsolete)
+        finally:
+            running = False
+
+    @callback
+    def schedule(_now: datetime | None = None) -> None:
+        """Recompute on complete and failed refreshes and at local deadlines."""
+        nonlocal running, pending
+        pending = True
+        if not running:
+            running = True
+            entry.async_create_task(hass, project(), "UDOT traffic changes")
+
+    entry.async_on_unload(stop)
+    entry.async_on_unload(coordinator.async_add_listener(schedule))
+    schedule()

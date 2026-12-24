@@ -8,12 +8,17 @@
           "api_key": "UDOT Traffic Developer API Key",
           "title": "Scope name",
           "mode": "Geographic coverage",
-          "unit_system": "Unit system"
+          "unit_system": "Unit system",
+          "preset": "Starting feeds",
+          "reuse": "Use the key from another scope",
+          "preview": "Preview cached results before saving"
         },
         "data_description": {
           "title": "Choose a short name such as I-15 near home. It appears in device and entity names.",
           "mode": "Choose a radius, a route drawn in GeoJSON, or all of Utah. You’ll set the details next.",
-          "unit_system": "Follow your home’s settings or choose fixed units for this scope. US customary uses miles, °F, and mph."
+          "unit_system": "Follow your home’s settings or choose fixed units for this scope. US customary uses miles, °F, and mph.",
+          "preset": "Choose an editable starting list. Statewide also selects statewide coverage.",
+          "reuse": "Leave the key blank to use an existing connection. Changing your route will not affect the other scope."
         }
       },
       "scope": {
@@ -30,7 +35,10 @@
           "direction": "Direction filter",
           "is_unlocated_included": "Include records without location",
           "record_limit": "Records per feed",
-          "sources": "Enabled feeds"
+          "sources": "Enabled feeds",
+          "zone": "Follow a zone",
+          "trip_summaries": "Trip summaries",
+          "enhanced_ui": "Use the UDOT Utah panel and dashboard card"
         },
         "data_description": {
           "location": "Place the pin at the center of your radius. In statewide mode, the pin only sets the order of results, nearest first.",
@@ -42,7 +50,10 @@
           "roads": "Enter one or more roads, such as I-15, SR-190. Separate them with commas. Reports without a road name can still match.",
           "direction": "Applies to traffic events and message signs with a known travel direction. Other reports can still match.",
           "is_unlocated_included": "Keep regional alerts and other reports that UDOT publishes without a map location.",
-          "record_limit": "Create individual entities for up to this many records per feed (1–200). Counts include all matches. Actions have separate limits."
+          "record_limit": "Create individual entities for up to this many records per feed (1–200). Counts include all matches. Actions have separate limits.",
+          "zone": "Optional. Keep the chosen radius centered on this zone instead of the pin. Clear to use the pin.",
+          "enhanced_ui": "The panel and card stay registered while any scope uses them. Refresh the browser after setup.",
+          "trip_summaries": "Enable closure timing and winter summaries for supported feeds."
         }
       },
       "reauth_confirm": {
@@ -59,6 +70,10 @@
           "api_key": "UDOT Traffic Developer API Key",
           "update_shared": "Also update other scopes that use the current key"
         }
+      },
+      "preview": {
+        "title": "Review the selected feeds",
+        "description": "Each row shows matches / selected records / estimated entities. An ellipsis means data is pending. The first full refresh starts after you save.\n\n{counts}"
       }
     },
     "error": {
@@ -70,7 +85,8 @@
       "corridor_too_large": "Shorten the GeoJSON to 200,000 characters or fewer. Use up to 50 lines and 5,000 points in total.",
       "invalid_roads": "Separate roads with commas and keep the list to 2,000 characters or fewer.",
       "invalid_direction": "Choose a travel direction from the list.",
-      "unknown": "Home Assistant couldn’t verify the API key. Check the UDOT Utah logs and try again."
+      "unknown": "Home Assistant couldn’t verify the API key. Check the UDOT Utah logs and try again.",
+      "throttled": "UDOT paused requests. Wait before trying again."
     },
     "abort": {
       "reauth_successful": "API key updated for all affected scopes.",
@@ -105,7 +121,10 @@
           "direction": "Direction filter",
           "is_unlocated_included": "Include records without location",
           "record_limit": "Records per feed",
-          "sources": "Enabled feeds"
+          "sources": "Enabled feeds",
+          "zone": "Follow a zone",
+          "trip_summaries": "Trip summaries",
+          "enhanced_ui": "Use the UDOT Utah panel and dashboard card"
         },
         "data_description": {
           "location": "Place the pin at the center of your radius. In statewide mode, the pin only sets the order of results, nearest first.",
@@ -117,7 +136,10 @@
           "roads": "Enter one or more roads, such as I-15, SR-190. Separate them with commas. Reports without a road name can still match.",
           "direction": "Applies to traffic events and message signs with a known travel direction. Other reports can still match.",
           "is_unlocated_included": "Keep regional alerts and other reports that UDOT publishes without a map location.",
-          "record_limit": "Create individual entities for up to this many records per feed (1–200). Counts include all matches. Actions have separate limits."
+          "record_limit": "Create individual entities for up to this many records per feed (1–200). Counts include all matches. Actions have separate limits.",
+          "zone": "Optional. Keep the chosen radius centered on this zone instead of the pin. Clear to use the pin.",
+          "enhanced_ui": "The panel and card stay registered while any scope uses them. Refresh the browser after setup.",
+          "trip_summaries": "Enable closure timing and winter summaries for supported feeds."
         }
       }
     },
@@ -128,6 +150,9 @@
       "corridor_too_large": "Shorten the GeoJSON to 200,000 characters or fewer. Use up to 50 lines and 5,000 points in total.",
       "invalid_roads": "Separate roads with commas and keep the list to 2,000 characters or fewer.",
       "invalid_direction": "Choose a travel direction from the list."
+    },
+    "abort": {
+      "stale_revision": "This scope changed while you were editing it. Reopen its settings to see the latest changes."
     }
   },
   "selector": {
@@ -166,6 +191,15 @@
         "southbound": "Southbound",
         "eastbound": "Eastbound",
         "westbound": "Westbound"
+      }
+    },
+    "preset": {
+      "options": {
+        "nearby": "Near home",
+        "road": "Follow a road",
+        "commute": "Commute",
+        "canyon": "Canyon trip",
+        "statewide": "Statewide"
       }
     }
   },
@@ -231,6 +265,64 @@
           "description": "Use the report ID from a briefing or the record_id field from a change event. Keep any leading zeros."
         }
       }
+    },
+    "get_trip_summary": {
+      "name": "Get trip summary",
+      "description": "Read closure schedules, recent conditions and a short summary for one trip.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Scope",
+          "description": "Choose the area or route to summarize."
+        },
+        "sources": {
+          "name": "Enabled feeds",
+          "description": "Omit to include all feeds enabled for this scope."
+        },
+        "departure": {
+          "name": "Departure time",
+          "description": "Optional ISO 8601 time with offset, such as 2027-02-01T08:15:00-07:00. Leave blank for now."
+        },
+        "language": {
+          "name": "Summary language",
+          "description": "Choose the language of the short spoken summary."
+        }
+      }
+    },
+    "compare_trips": {
+      "name": "Compare trips",
+      "description": "Compare matching reports for two to four saved scopes at the same time.",
+      "fields": {
+        "config_entry_ids": {
+          "name": "Scopes",
+          "description": "Provide a list of two to four different configuration entry IDs."
+        },
+        "departure": {
+          "name": "Departure time",
+          "description": "Optional ISO 8601 time with offset, such as 2027-02-01T08:15:00-07:00. Leave blank for now."
+        },
+        "language": {
+          "name": "Summary language",
+          "description": "Choose the language of the short spoken summary."
+        }
+      }
+    },
+    "get_forecast": {
+      "name": "Get road forecast",
+      "description": "Read forecast periods and their reported reasons in the order UDOT supplied them.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Scope",
+          "description": "Choose the area or route to summarize."
+        },
+        "record_id": {
+          "name": "Road segment ID",
+          "description": "To see one segment, enter its forecast report ID."
+        },
+        "limit": {
+          "name": "Maximum periods",
+          "description": "Limit the total number of periods to 1–200 across all segments."
+        }
+      }
     }
   },
   "exceptions": {
@@ -251,6 +343,9 @@
     },
     "invalid_scope": {
       "message": "The saved coverage or feed selection is invalid. Open the scope’s options, check the coverage and enabled feeds, and save your changes."
+    },
+    "distinct_trips": {
+      "message": "Choose at least two distinct scopes."
     }
   },
   "entity": {
@@ -356,6 +451,36 @@
       },
       "truck_stalls": {
         "name": "{label} · Truck parking capacity"
+      },
+      "closures_in_window": {
+        "name": "Closures in published window"
+      },
+      "next_closure": {
+        "name": "Next scheduled closure"
+      },
+      "highest_gust": {
+        "name": "Highest recent wind gust"
+      },
+      "highest_pass_gust": {
+        "name": "Highest recent pass gust"
+      },
+      "lowest_surface": {
+        "name": "Lowest pavement temperature"
+      },
+      "lowest_visibility": {
+        "name": "Lowest recent visibility"
+      },
+      "recent_plows": {
+        "name": "Recently reported plows"
+      },
+      "nearest_plow": {
+        "name": "Nearest recent plow"
+      },
+      "precipitation": {
+        "name": "{label} · Precipitation"
+      },
+      "snowfall_rate": {
+        "name": "{label} · Snowfall rate"
       }
     },
     "binary_sensor": {
@@ -373,6 +498,9 @@
       },
       "presence": {
         "name": "Events in scope"
+      },
+      "pavement_freezing": {
+        "name": "Pavement at or below freezing"
       }
     },
     "camera": {
@@ -397,6 +525,12 @@
       "refresh": {
         "name": "Refresh traffic feeds"
       }
+    }
+  },
+  "issues": {
+    "missing_zone": {
+      "title": "A linked traffic zone is unavailable",
+      "description": "Restore the zone or clear Follow a zone in your UDOT Utah scope options. Coverage stays paused until the zone is available."
     }
   }
 }

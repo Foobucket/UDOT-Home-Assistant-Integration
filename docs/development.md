@@ -3,7 +3,7 @@
 # Development and verification
 
 UDOT Utah targets Python 3.14.2 or newer in the 3.14 series and Home Assistant
-Core 2026.12.0 or newer. The integration uses packages supplied by Home Assistant.
+Core 2026.12.3 or newer. The integration uses packages supplied by Home Assistant.
 
 [Source map](#source-map) · [Contribution conventions](#contribution-conventions) · [Tests and release checks](#tests-and-release-checks) · [Repository file limit](#repository-file-limit)
 
@@ -20,6 +20,20 @@ Core 2026.12.0 or newer. The integration uses packages supplied by Home Assistan
 | Report flags and published schedules | [Report interpretation](../custom_components/udot_utah/reports.py), [calendar](../custom_components/udot_utah/calendar.py), [binary sensors](../custom_components/udot_utah/binary_sensor.py) |
 | Setup, key changes, and entity lifecycle | [Config flow](../custom_components/udot_utah/config_flow.py), [integration setup](../custom_components/udot_utah/__init__.py), [shared runtime](../custom_components/udot_utah/runtime.py), [entities](../custom_components/udot_utah/entities.py) |
 | Action responses and diagnostics | [Actions](../custom_components/udot_utah/actions.py), [diagnostics](../custom_components/udot_utah/diagnostics.py) |
+| Trip summaries and change events | [Summaries](../custom_components/udot_utah/summaries.py), [time boundaries and transitions](../custom_components/udot_utah/changes.py) |
+| Route drafts and selection | [Settings validation](../custom_components/udot_utah/options.py), [panel commands](../custom_components/udot_utah/studio.py), [entity counts](../custom_components/udot_utah/inventory.py) |
+| Notification rules and privacy | [Profile policy](../custom_components/udot_utah/notifications/policy.py), [delivery](../custom_components/udot_utah/notifications/engine.py), [formatting](../custom_components/udot_utah/notifications/render.py) |
+| Sidebar and dashboard card | [Frontend build](../frontend/README.md), [TypeScript](../frontend/src), [served assets](../custom_components/udot_utah/www) |
+
+## How a refresh works
+
+1. Each entry holds a lease to shared statewide data for one developer key. A single Home Assistant request queue covers every key, including validation, forced refreshes and retries. A credential gets one turn before rotating to the back. Within a credential, older work can outrank a newer, faster feed. A provider pause prevents new requests.
+2. The gateway limits response bytes, decodes and validates source rows in a worker, and compares the immutable result to the previous generation. An incomplete observation overlays the last complete one. Only complete observations can establish a zero count or withdrawal.
+3. A worker filters and ranks records for each scope. It builds calendar boundaries, labels and the last complete change baseline. A fresh timestamp with identical records can reuse the previous selection. Entities read these views without network access.
+4. A separate evaluation handles time windows and observation ages. An edit or unload invalidates pending results. The public change event has a cap of 200 per batch. Private rules consider later reports too, in small batches that yield to Home Assistant.
+5. The panel uses administrator-only WebSocket commands. Display cards receive ordinary Home Assistant state. The editor validates drafts on the server and rejects stale revisions. Routes and profile delivery remain separate. [Security model](security.md)
+
+The 2026.12.3 Core tests use real config entries, selectors, entity and device registries, Repairs, calendars, service responses and websocket command validation. Home Assistant supplies the frontend HTTP server, panel API and camera proxy. An unavailable panel can be disabled in entry options. The release smoke test alone imports Marketplace’s internal archive extractor and manifest validator. Recheck those imports whenever the Core floor changes.
 
 ## Contribution conventions
 
@@ -79,7 +93,7 @@ python3.14 -m venv .venv
 | --- | --- |
 | Ruff | Lint the integration and tests. |
 | mypy | Strict checking of every Python module under `custom_components/udot_utah`, including the entity platforms, configuration flows, and service handlers. |
-| pytest | Home Assistant 2026.12.0 with synthetic UDOT responses, including config flows, registries, service permissions, entity platforms, and failure behavior. Every measured Python statement in `custom_components/udot_utah` must run during the full suite. |
+| pytest | Home Assistant 2026.12.3 with synthetic UDOT responses, including config flows, registries, service permissions, entity platforms, and failure behavior. Every measured Python statement in `custom_components/udot_utah` must run during the full suite. |
 
 The **Tests** workflow runs the same pytest command. In its coverage table, **Miss**
 counts unexecuted statements and **Missing** lists their line numbers. A single
@@ -88,7 +102,7 @@ such as `python -m pytest tests/test_actions.py`, then rerun the full suite with
 coverage. The package and threshold are configured in [pyproject.toml](../pyproject.toml).
 
 The suite checks local documentation links, compares the entity and action
-references with the installed labels, validates both automation blueprints,
+references with the installed labels, validates the automation blueprints,
 and renders the dashboard during an outage. Camera tests use synthetic images and
 cover an entity ID change, unchanged images, blocked clients, and entry unload.
 The automated suite uses synthetic data and runs without a developer key. For a
@@ -99,6 +113,14 @@ opened. Keep credentials and private scope details out of fixtures and reports.
 
 For a release, verify **hassfest** and **HACS** against the intended commit.
 [Test workflow](../.github/workflows/tests.yml) · [Release checklist](releasing.md)
+
+## Rebuild and review
+
+- Run `python -m tools.reference` after changing entity translations, actions or public events. Inspect the [generated reference](reference.md) and run `python -m pytest tests/test_reference.py`.
+- Run `python -m ruff format --check .` and `python -m ruff check .`. Keep English and Spanish placeholders aligned and refresh user-facing examples.
+- Use Node.js 24 and the exact pnpm version in [package.json](../frontend/package.json). Follow the [frontend instructions](../frontend/README.md) and commit the rebuilt local modules. Browser tests use synthetic data. The compiled modules have no runtime package dependencies.
+- Run `python -m pytest --cov --cov-branch --cov-report=term-missing --cov-fail-under=95` for the separate branch report. The full statement check remains mandatory.
+- Stage the intended files before running `python tools/distribution.py`. It checks the Git index, including file sizes and the generated source archive. [Benchmark and endurance tests](qualification.md)
 
 ## Repository file limit
 

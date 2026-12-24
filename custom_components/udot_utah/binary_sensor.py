@@ -11,8 +11,10 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .changes import SIGNAL, reading
 from .entities import EntitySpec, FeedEntity, SelectedRecordEntity, async_discover_entities
 from .records import TrafficRecord
 from .reports import get_aggregate_flag, get_source_flag
@@ -34,6 +36,8 @@ async def async_setup_entry(
     summaries.extend(_ReportedFlag(entry, source, _FLAGS[source]) for source in sources if source in _FLAGS)
     if "events" in sources:
         summaries.append(_EventPresence(entry))
+    if "weatherstations" in sources and entry.options.get("trip_summaries", False):
+        summaries.append(_ColdSurface(entry))
     async_add_entities(summaries)
 
     def create_flags(record: TrafficRecord) -> Iterator[EntitySpec]:
@@ -43,6 +47,31 @@ async def async_setup_entry(
 
     if "events" in sources:
         async_discover_entities(entry, create_flags)
+
+
+class _ColdSurface(FeedEntity, BinarySensorEntity):
+    """A surface-temperature threshold does not establish the presence of ice."""
+
+    def __init__(self, entry: UdotConfigEntry) -> None:
+        """Use an independent summary ID tied to the weather feed."""
+        super().__init__(entry, "weatherstations", "pavement_freezing")
+        self._entry = entry
+        self._attr_capability_attributes = {
+            "traffic_summary": "pavement_freezing",
+            "source": "weatherstations",
+        }
+
+    async def async_added_to_hass(self) -> None:
+        """Republish on an expiry even if the next fetch is still pending."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, SIGNAL + self._entry.entry_id, self.async_write_ha_state)
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        """A missing eligible sample leaves the threshold unknown."""
+        return reading(self._entry, "pavement_freezing").get("value")
 
 
 class _SourceHealth(FeedEntity, BinarySensorEntity):

@@ -107,6 +107,10 @@ def get_report_windows(record: TrafficRecord) -> tuple[ReportWindow, ...]:
     """Use dated restrictions or the explicit interval of a nonrecurring report."""
     fields = record.attributes
     restrictions = fields.get("traffic_restrictions")
+    # The majority of reports carry no schedule. Avoid repeated date parsing
+    # across the calendar, summaries, and per-incident timers in this case.
+    if not restrictions and "start_date" not in fields and "start_time" not in fields:
+        return ()
     windows = set()
     if isinstance(restrictions, tuple | list):
         for restriction in restrictions:

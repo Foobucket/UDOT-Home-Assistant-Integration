@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from hashlib import blake2s
 from typing import TYPE_CHECKING
@@ -17,7 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .entities import FeedEntity
 from .names import record_label
 from .records import TrafficRecord
-from .reports import ReportWindow, get_public_value, get_report_windows
+from .reports import ReportWindow, get_public_value
 
 if TYPE_CHECKING:
     from . import UdotConfigEntry
@@ -55,29 +54,9 @@ def _calendar_event(report: TrafficRecord, window: ReportWindow) -> CalendarEven
 class _PublishedWindows(FeedEntity, CalendarEntity):
     """Represent published schedules without treating them as real-time closure status."""
 
-    def __init__(self, entry: UdotConfigEntry, source: str, identity: str) -> None:
-        """Attach to the source device using its stable calendar identity."""
-        super().__init__(entry, source, identity)
-        self._reports: Sequence[TrafficRecord] | None = None
-        self._windows: tuple[tuple[TrafficRecord, ReportWindow], ...] = ()
-        self._boundaries: tuple[datetime, ...] = ()
-
     def _current_windows(self) -> tuple[tuple[TrafficRecord, ReportWindow], ...]:
-        """Index windows and boundaries once per updated set of matching reports."""
-        if not self.available or (feed := self.feed) is None:
-            return ()
-        if feed.matches is not self._reports:
-            self._reports = feed.matches
-            self._windows = tuple(
-                sorted(
-                    ((report, window) for report in feed.matches for window in get_report_windows(report)),
-                    key=lambda pair: (pair[1].start, pair[1].end, pair[0].title, pair[0].identifier),
-                )
-            )
-            self._boundaries = tuple(
-                sorted({date for _, window in self._windows for date in (window.start, window.end)})
-            )
-        return self._windows
+        """Read the immutable, pre-sorted projection built during the refresh."""
+        return feed.windows if self.available and (feed := self.feed) else ()
 
     @property
     def event(self) -> CalendarEvent | None:
@@ -88,10 +67,10 @@ class _PublishedWindows(FeedEntity, CalendarEntity):
 
     def _next_transition(self, now: datetime) -> datetime | None:
         """Update the calendar state as a scheduled window starts or ends."""
-        if not self._current_windows():
+        if not self.available or not (feed := self.feed):
             return None
-        index = bisect_right(self._boundaries, now)
-        return self._boundaries[index] if index < len(self._boundaries) else None
+        index = bisect_right(feed.boundaries, now)
+        return feed.boundaries[index] if index < len(feed.boundaries) else None
 
     async def async_get_events(
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime

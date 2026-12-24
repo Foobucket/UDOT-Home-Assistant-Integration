@@ -1,0 +1,148 @@
+# Copyright 2026 - Foobucket
+"""Render safe plain text from verified traffic facts in either supported language."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any
+
+from ..records import TrafficRecord
+from ..reports import get_public_value, get_report_instant, get_report_windows, public_readings
+from .policy import PERSISTENT, Fact, Profile
+
+_TITLES = {
+    "closure_reported": ("Full closure reported", "Cierre total reportado"),
+    "closure_escalated": ("Now flagged as a full closure", "Ahora se indica un cierre total"),
+    "closure_updated": ("Full closure updated", "Cierre total actualizado"),
+    "closure_withdrawn": ("Full closure flag withdrawn", "Se retiró el indicador de cierre total"),
+    "priority_raised": ("Alert priority increased", "Aumentó la prioridad del aviso"),
+    "priority_lowered": ("Alert priority decreased", "Bajó la prioridad del aviso"),
+    "removed": ("Report removed by UDOT", "UDOT retiró el aviso"),
+    "left_scope": ("Report left this route", "El aviso ya no corresponde a la ruta"),
+    "schedule_changed": ("Posted schedule changed", "Cambió el horario anunciado"),
+    "window_started": ("Published window started", "Comenzó el periodo anunciado"),
+    "window_ended": ("Published window ended", "Terminó el periodo anunciado"),
+    "starting_soon": ("Scheduled work or alert approaching", "Se acerca un aviso o trabajo programado"),
+    "stale": ("Reading is out of date", "El dato está desactualizado"),
+    "feed_failed": ("Traffic data unavailable", "Datos de tráfico no disponibles"),
+    "feed_recovered": ("Traffic data restored", "Datos de tráfico restablecidos"),
+    "overflow": ("More changes than can be listed", "Hay más cambios de los que se pueden mostrar"),
+    "digest": ("Trip summary", "Resumen del viaje"),
+    "alert": ("Public alert", "Aviso público"),
+    "sign": ("Sign message changed", "Cambió el mensaje del panel"),
+    "weather": ("Weather threshold reached", "Se alcanzó el umbral meteorológico"),
+    "forecast": ("Road forecast changed", "Cambió el pronóstico vial"),
+    "plow": ("Plow position reported", "Se informó la posición del quitanieves"),
+    "change": ("Road report changed", "Cambió el informe vial"),
+}
+_PHASES = {
+    "scheduled": ("Scheduled", "Programado"),
+    "within_published_window": ("Within the posted window", "Dentro del periodo anunciado"),
+    "past_published_window": ("Posted window has passed", "El periodo anunciado terminó"),
+}
+_TEXT = re.compile(
+    r"(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.)\S+|\S*[?&]\S*=\S*|[<>{}*\x00-\x1f\u202a-\u202e\u2066-\u2069]"
+)
+
+
+def _plain(value: Any) -> str:
+    """Never send markup, query parameters, controls or dynamic action URIs."""
+    return " ".join(_TEXT.sub(" ", get_public_value(str(value or ""))).split())[:72]
+
+
+def _details(profile: Profile, fact: Fact, now: datetime, metric: bool) -> str:
+    """Keep qualifiers even when longer details do not fit on the device."""
+    rec = fact.record
+    if rec is None:
+        return fact.source
+    es = profile.language == "es"
+    parts = []
+    if fact.kind in {"removed", "left_scope", "closure_withdrawn", "window_ended"}:
+        parts.append("No confirma la reapertura" if es else "Reopening unconfirmed")
+    elif fact.is_closed:
+        parts.append(_PHASES.get(fact.phase, ("Timing uncertain", "Horario incierto"))[es])
+    if fact.after_gap:
+        parts.append("Tras una interrupción" if es else "After a data gap")
+    if "road" in profile.fields:
+        parts.append(_plain(rec.roadway))
+    if "direction" in profile.fields:
+        parts.append(_plain(rec.direction))
+    if profile.style in {"rich", "voice"}:
+        if "window" in profile.fields:
+            windows = get_report_windows(rec)
+            if window := next((w for w in windows if w.end > now), None):
+                start = window.start.astimezone(now.tzinfo)
+                end = window.end.astimezone(now.tzinfo)
+                parts.append(f"{start:%Y-%m-%d %H:%M %Z} – {end:%Y-%m-%d %H:%M %Z}")
+        if "location" in profile.fields:
+            parts.append(_plain(rec.attributes.get("location")))
+        if "impact" in profile.fields:
+            if fact.category == "weather":
+                readings, units = public_readings(rec, metric=metric)
+                for key, names in (
+                    ("surface_temp", ("Pavement", "Pavimento")),
+                    ("wind_speed_gust", ("Gust", "Ráfaga")),
+                    ("wind_gust", ("Gust", "Ráfaga")),
+                    ("visibility", ("Visibility", "Visibilidad")),
+                ):
+                    if key in units and readings.get(key) is not None:
+                        parts.append(f"{names[es]} {readings[key]:.1f} {units[key]}")
+            else:
+                parts.append(_plain(rec.attributes.get("lanes_affected") or rec.title))
+        if (
+            "age" in profile.fields
+            and (stamp := get_report_instant(rec.attributes.get("last_updated")))
+            and stamp <= now
+        ):
+            age = int((now - stamp).total_seconds() / 60)
+            parts.append(f"Hace {age} min" if es else f"Updated {age} min ago")
+    return " · ".join(dict.fromkeys(filter(None, parts)))[:480] or "UDOT"
+
+
+def render(
+    profile: Profile, fact: Fact, now: datetime, metric: bool = False, count: int = 1
+) -> dict[str, str]:
+    """Build messages locally. Private profiles never compute sensitive details."""
+    es = profile.language == "es"
+    prompt = "Abre Home Assistant para ver los detalles." if es else "Open Home Assistant to review."
+    if profile.style == "private" or profile.destination == PERSISTENT:
+        return {"title": "Actualización de tráfico" if es else "Traffic update", "message": prompt}
+    title = _TITLES.get(fact.kind, _TITLES.get(fact.category, _TITLES["change"]))[es]
+    if alias := _plain(profile.alias):
+        title = f"{alias} · {title}"
+    message = _details(profile, fact, now, metric)
+    if count > 1:
+        message += f" · {count} " + ("cambios en total" if es else "changes in total")
+    if profile.style == "voice":
+        message = f"{title}. {message.replace(' · ', '. ')}."
+    return {"title": title, "message": message}
+
+
+def sample(scenario: str) -> Fact:
+    """Test delivery and previews use only invented reports."""
+    if scenario == "lost":
+        return Fact("", "events", None, "feed_failed")
+    road = "I-80" if scenario == "second" else "I-15"
+    record = TrafficRecord(
+        "events",
+        "example-2" if scenario == "second" else "example",
+        "UDOT",
+        None,
+        None,
+        road,
+        "NB",
+        (),
+        {
+            "is_full_closure": True,
+            "location": "Exit 282" if road == "I-15" else "Exit 122",
+            "lanes_affected": "All lanes",
+        },
+    )
+    return Fact(
+        "",
+        "events",
+        record,
+        {"edited": "schedule_changed", "removed": "removed"}.get(scenario, "closure_reported"),
+        "scheduled",
+    )

@@ -4,7 +4,7 @@
 
 [Overview](../README.md) · **Install** · [User guide](user-guide.md) · [Compare](utah-comparison.md) · [Action reference](actions.md)
 
-Use Home Assistant **2026.12.0 or newer** and a personal UDOT Traffic developer key. The Marketplace installer adds UDOT Utah from GitHub. You can also [install it manually](#manual-installation).
+Use Home Assistant **2026.12.3 or newer** and a personal UDOT Traffic developer key. The Marketplace installer adds UDOT Utah from GitHub. You can also [install it manually](#manual-installation).
 
 [Get a key](#get-a-udot-traffic-developer-key) · [Marketplace](#install-through-marketplace) · [Manual install](#manual-installation) · [Set up a scope](#add-your-first-scope) · [Check first results](#check-your-first-results)
 
@@ -28,6 +28,10 @@ UDOT allows **10 metadata requests per 60 seconds**. Scopes using the same key i
 
 If the listing is missing, use **Add from link** in Marketplace. Connect GitHub if prompted, enter `Foobucket/UDOT-Home-Assistant-Integration` in **GitHub link**, and choose **Integration** if asked. [Home Assistant Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
 
+### Using HACS
+
+If you already use HACS, open **HACS → Integrations**, search for **UDOT Utah** and choose **Download**. Check the version, restart, then add the integration under **Devices & services**. Manage a single installation with one installer. A catalog update can take time to appear. [HACS download instructions](https://www.hacs.xyz/docs/use/repositories/type/integration/)
+
 ## Manual installation
 
 1. Download the **Source code (zip)** for your chosen release and unzip it, or use an existing local source copy. [UDOT Utah releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
@@ -45,11 +49,13 @@ If the listing is missing, use **Add from link** in Marketplace. Connect GitHub 
 A scope is the area or route you follow. For a first check on I-15, try a **6-mile** radius around a familiar stretch.
 
 1. In **Settings → Devices & services → Add integration**, select **UDOT Utah**. [Open the setup form in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=udot_utah)
-2. Enter the **UDOT Traffic Developer API Key** and a **Scope name** such as `I-15 near home`. Set **Geographic coverage** to **Radius around a location**.
-3. Under **Unit system**, keep **Follow Home Assistant** to use your home’s settings. For an I-15 scope that always uses miles, choose **US customary**. Choose **Metric** for kilometers. Continue to the coverage form.
-4. Place the **Location** pin and enter the radius in the units shown. For the 6-mile example, enter `6` in **Radius (mi)**. In a metric scope, enter about `9.7` in **Radius (km)**. **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras** are selected initially. Save the scope with the feeds you want.
+2. Enter your **UDOT Traffic Developer API Key**. To add a second trip, leave the key blank and choose **Use the key from another scope**. Give this trip a **Scope name** such as `I-15 near home`.
+3. Choose **Near home** under **Starting feeds**. Set **Geographic coverage** to **Radius around a location**. Check **Preview cached results before saving** to see any reports already available on this system.
+4. Under **Unit system**, keep **Follow Home Assistant** to use your home’s settings. For an I-15 scope that always uses miles, choose **US customary**. Choose **Metric** for kilometers. Continue to the coverage form.
+5. Place the **Location** pin and enter the radius in the units shown. For the 6-mile example, enter `6` in **Radius (mi)**. In a metric scope, enter about `9.7` in **Radius (km)**. **Traffic events**, **Public alerts**, **Current road conditions**, and **Traffic cameras** are selected initially. You can also choose **Follow a zone** to use the center of a Home Assistant zone. The selected radius stays yours.
+6. Keep **Trip summaries** on for quick readings and leave the panel enabled if you want to draw routes or set up notifications. Review any preview and save. An ellipsis means a download is pending. After setup, refresh the browser to see **UDOT Utah** in the sidebar.
 
-To keep a canyon road on a separate dashboard, add UDOT Utah again and choose **Route corridor** with the same key. [Scope choices and route examples](user-guide.md#choose-what-to-monitor)
+For a weekend trip, try **Canyon trip**. This selects road conditions, the forecast, weather stations, passes, plows, events and alerts. **Follow a road** and **Commute** include signs and cameras. **Statewide** selects all of Utah with events and alerts. Set a road filter or draw your route to narrow any of these starting lists. [Scope choices and route examples](user-guide.md#choose-what-to-monitor)
 
 ## Check your first results
 
@@ -67,7 +73,7 @@ If you enabled cameras, open a still image near your route. Compare a familiar r
 ## Update or remove
 
 - **Update.** Use **Settings → Updates** for Marketplace installations and follow the restart prompt. For manual installations, back up your configuration, replace the `udot_utah` folder with the one from the new release, and restart Home Assistant.
-- **After updating to 1.4.0.** Keep your existing scopes. The Traffic events count now appears as **Matching events** unless you renamed it. Automations that use entity IDs continue to work. [Check templates that use display names](entities.md#after-an-update) and [refresh any copied dashboards or blueprints](user-guide.md#use-the-included-examples).
+- **Moving from 1.x.** Make a full backup first. Keep your existing scopes and turn on the new trip summaries when you want them. Review copied dashboards and blueprints separately. [Upgrade and restore](upgrading.md)
 - **Remove.** Remove each UDOT Utah entry in **Settings → Devices & services** and update any automations or cards that used its entities. Uninstall a Marketplace copy from its repository page. For a manual copy, remove `custom_components/udot_utah` and restart Home Assistant.
 
 [Use UDOT Utah](user-guide.md) · [Compare The 511’s Utah provider](utah-comparison.md) · [Return to the overview](../README.md)

@@ -1,0 +1,536 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Conectar con UDOT Traffic",
+        "description": "Cada viaje corresponde a una zona o ruta que quieres consultar. [Solicita una clave personal de la API de UDOT Traffic]({registration_url}). Puedes usar la misma clave para varios viajes.",
+        "data": {
+          "api_key": "Clave de la API de UDOT Traffic",
+          "title": "Nombre del viaje",
+          "mode": "Cobertura geográfica",
+          "unit_system": "Sistema de unidades",
+          "preset": "Fuentes iniciales",
+          "reuse": "Usar la clave de otro viaje",
+          "preview": "Ver los datos disponibles antes de guardar"
+        },
+        "data_description": {
+          "title": "Elige un nombre breve, como «I-15 cerca de casa». Aparecerá en los nombres de dispositivos y entidades.",
+          "mode": "Elige un radio, una ruta trazada en GeoJSON o todo el estado de Utah. Podrás precisar los detalles en el siguiente paso.",
+          "unit_system": "Usa las unidades de tu hogar o elige otras para este viaje. El sistema de EE. UU. usa millas, °F y mph.",
+          "preset": "Elige una lista inicial que podrás modificar. La opción «Todo el estado» también amplía la cobertura a todo Utah.",
+          "reuse": "Deja la clave en blanco para usar una conexión existente. Si cambias la ruta, el otro viaje conservará su configuración."
+        }
+      },
+      "scope": {
+        "title": "Definir la cobertura y las fuentes",
+        "description": "Para ver todas las carreteras de esta zona, deja en blanco el filtro de carreteras y selecciona «Todos los sentidos».",
+        "data": {
+          "location": "Ubicación",
+          "radius_mi": "Radio (mi)",
+          "radius_km": "Radio (km)",
+          "corridor": "Ruta en GeoJSON",
+          "buffer_mi": "Margen de la ruta (mi)",
+          "buffer_km": "Margen de la ruta (km)",
+          "roads": "Filtro de carreteras",
+          "direction": "Filtro por sentido de circulación",
+          "is_unlocated_included": "Incluir registros sin ubicación",
+          "record_limit": "Registros por fuente",
+          "sources": "Fuentes habilitadas",
+          "zone": "Seguir una zona",
+          "trip_summaries": "Resúmenes de viaje",
+          "enhanced_ui": "Usar el panel y la tarjeta de UDOT Utah"
+        },
+        "data_description": {
+          "location": "Coloca el marcador en el centro del área de búsqueda. Si eliges todo el estado, el marcador solo sirve para ordenar los resultados por cercanía.",
+          "radius_mi": "Introduce un radio de entre 0,05 y 625 millas alrededor del marcador.",
+          "radius_km": "Indica hasta qué distancia del marcador quieres buscar.",
+          "corridor": "Pega un objeto GeoJSON de tipo LineString o MultiLineString. Indica primero la longitud y después la latitud. También puedes pegar un objeto Feature o FeatureCollection que contenga líneas.",
+          "buffer_mi": "Introduce una distancia de entre 0,05 y 65 millas a cada lado de la ruta.",
+          "buffer_km": "Indica hasta qué distancia quieres buscar a cada lado de la ruta.",
+          "roads": "Indica una o más carreteras separadas por comas, por ejemplo, I-15, SR-190. También pueden aparecer informes sin nombre de carretera.",
+          "direction": "Se aplica a los incidentes de tráfico y los paneles de mensajes con sentido de circulación conocido. También pueden aparecer otros informes.",
+          "is_unlocated_included": "Incluye las alertas regionales y otros informes que UDOT publica sin ubicación en el mapa.",
+          "record_limit": "Crea entidades individuales para este número máximo de registros por fuente (1–200). Los totales incluyen todas las coincidencias. Las acciones tienen límites propios.",
+          "zone": "Opcional. Centra el radio en la zona seleccionada. Borra la selección para volver a usar el marcador.",
+          "enhanced_ui": "El panel y la tarjeta seguirán disponibles mientras algún viaje los use. Actualiza el navegador al terminar la configuración.",
+          "trip_summaries": "Activa los horarios de cierres y los resúmenes de invierno en las fuentes compatibles."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Volver a conectar con UDOT Traffic",
+        "description": "UDOT rechazó la clave de la API de {scope}. Introduce una clave nueva para volver a conectar todos los viajes que la usan ({count} en total).",
+        "data": {
+          "api_key": "Clave de la API de UDOT Traffic"
+        }
+      },
+      "reconfigure": {
+        "title": "Cambiar la clave de la API de UDOT Traffic",
+        "description": "De forma predeterminada, solo {scope} usará la nueva clave. Hay {count} viajes que usan la clave actual.",
+        "data": {
+          "api_key": "Clave de la API de UDOT Traffic",
+          "update_shared": "Actualizar también los demás viajes que usan la clave actual"
+        }
+      },
+      "preview": {
+        "title": "Revisar las fuentes seleccionadas",
+        "description": "Cada fila muestra las coincidencias, los registros seleccionados y el número estimado de entidades, separados por barras. Los puntos suspensivos indican que aún faltan datos. La primera actualización completa comienza al guardar.\n\n{counts}"
+      }
+    },
+    "error": {
+      "invalid_auth": "La clave de la API no es válida. Copia la clave completa de UDOT Traffic sin espacios.",
+      "invalid_scope": "Revisa la cobertura, la ubicación y las distancias. El número de registros por fuente debe ser un entero entre 1 y 200.",
+      "cannot_connect": "Home Assistant no pudo verificar la clave con UDOT Traffic. Espera un minuto e inténtalo de nuevo.",
+      "missing_feeds": "Elige al menos una fuente de UDOT.",
+      "invalid_corridor": "Revisa el GeoJSON. Cada línea necesita al menos dos puntos, con la longitud primero y la latitud después.",
+      "corridor_too_large": "Reduce el GeoJSON a un máximo de 200 000 caracteres. Usa como máximo 50 líneas y 5000 puntos en total.",
+      "invalid_roads": "Separa las carreteras con comas. La lista admite hasta 2000 caracteres.",
+      "invalid_direction": "Selecciona un sentido de circulación de la lista.",
+      "unknown": "Home Assistant no pudo verificar la clave de la API. Revisa los registros de UDOT Utah e inténtalo de nuevo.",
+      "throttled": "UDOT ha suspendido temporalmente las solicitudes. Espera antes de volver a intentarlo."
+    },
+    "abort": {
+      "reauth_successful": "Se actualizó la clave de la API de todos los viajes afectados.",
+      "reconfigure_successful": "Se actualizó la clave de la API de UDOT Traffic.",
+      "credential_changed": "La clave de la API cambió mientras este formulario estaba abierto. Vuelve a abrir el viaje para cambiarla."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Cobertura y unidades",
+        "description": "Elige la cobertura y las unidades de este viaje. En la siguiente pantalla podrás cambiar la ubicación o la ruta, las fuentes y los filtros.",
+        "data": {
+          "mode": "Cobertura geográfica",
+          "unit_system": "Sistema de unidades"
+        },
+        "data_description": {
+          "unit_system": "Al cambiar de unidades, se convierte el radio o el margen de la ruta para mantener la misma cobertura."
+        }
+      },
+      "scope": {
+        "title": "Definir la cobertura y las fuentes",
+        "description": "Para ver todas las carreteras de esta zona, deja en blanco el filtro de carreteras y selecciona «Todos los sentidos».",
+        "data": {
+          "location": "Ubicación",
+          "radius_mi": "Radio (mi)",
+          "radius_km": "Radio (km)",
+          "corridor": "Ruta en GeoJSON",
+          "buffer_mi": "Margen de la ruta (mi)",
+          "buffer_km": "Margen de la ruta (km)",
+          "roads": "Filtro de carreteras",
+          "direction": "Filtro por sentido de circulación",
+          "is_unlocated_included": "Incluir registros sin ubicación",
+          "record_limit": "Registros por fuente",
+          "sources": "Fuentes habilitadas",
+          "zone": "Seguir una zona",
+          "trip_summaries": "Resúmenes de viaje",
+          "enhanced_ui": "Usar el panel y la tarjeta de UDOT Utah"
+        },
+        "data_description": {
+          "location": "Coloca el marcador en el centro del área de búsqueda. Si eliges todo el estado, el marcador solo sirve para ordenar los resultados por cercanía.",
+          "radius_mi": "Introduce un radio de entre 0,05 y 625 millas alrededor del marcador.",
+          "radius_km": "Indica hasta qué distancia del marcador quieres buscar.",
+          "corridor": "Pega un objeto GeoJSON de tipo LineString o MultiLineString. Indica primero la longitud y después la latitud. También puedes pegar un objeto Feature o FeatureCollection que contenga líneas.",
+          "buffer_mi": "Introduce una distancia de entre 0,05 y 65 millas a cada lado de la ruta.",
+          "buffer_km": "Indica hasta qué distancia quieres buscar a cada lado de la ruta.",
+          "roads": "Indica una o más carreteras separadas por comas, por ejemplo, I-15, SR-190. También pueden aparecer informes sin nombre de carretera.",
+          "direction": "Se aplica a los incidentes de tráfico y los paneles de mensajes con sentido de circulación conocido. También pueden aparecer otros informes.",
+          "is_unlocated_included": "Incluye las alertas regionales y otros informes que UDOT publica sin ubicación en el mapa.",
+          "record_limit": "Crea entidades individuales para este número máximo de registros por fuente (1–200). Los totales incluyen todas las coincidencias. Las acciones tienen límites propios.",
+          "zone": "Opcional. Centra el radio en la zona seleccionada. Borra la selección para volver a usar el marcador.",
+          "enhanced_ui": "El panel y la tarjeta seguirán disponibles mientras algún viaje los use. Actualiza el navegador al terminar la configuración.",
+          "trip_summaries": "Activa los horarios de cierres y los resúmenes de invierno en las fuentes compatibles."
+        }
+      }
+    },
+    "error": {
+      "missing_feeds": "Elige al menos una fuente de UDOT.",
+      "invalid_scope": "Revisa la cobertura, la ubicación y las distancias. El número de registros por fuente debe ser un entero entre 1 y 200.",
+      "invalid_corridor": "Revisa el GeoJSON. Cada línea necesita al menos dos puntos, con la longitud primero y la latitud después.",
+      "corridor_too_large": "Reduce el GeoJSON a un máximo de 200 000 caracteres. Usa como máximo 50 líneas y 5000 puntos en total.",
+      "invalid_roads": "Separa las carreteras con comas. La lista admite hasta 2000 caracteres.",
+      "invalid_direction": "Selecciona un sentido de circulación de la lista."
+    },
+    "abort": {
+      "stale_revision": "Este ámbito cambió mientras lo editabas. Vuelve a abrir la configuración para ver los cambios."
+    }
+  },
+  "selector": {
+    "unit_system": {
+      "options": {
+        "home_assistant": "Usar las de Home Assistant",
+        "imperial": "Sistema de EE. UU.",
+        "metric": "Sistema métrico"
+      }
+    },
+    "mode": {
+      "options": {
+        "radius": "Radio alrededor de un punto",
+        "corridor": "Franja a lo largo de una ruta",
+        "statewide": "Todo el estado"
+      }
+    },
+    "source": {
+      "options": {
+        "events": "Incidentes de tráfico",
+        "alerts": "Alertas públicas",
+        "roadconditions": "Estado actual de las carreteras",
+        "weatherstations": "Estaciones meteorológicas de carretera",
+        "cameras": "Cámaras de tráfico",
+        "messagesigns": "Paneles de mensajes",
+        "snowplows": "Ubicación de las máquinas quitanieves",
+        "forecast": "Pronóstico del estado de las carreteras",
+        "mountainpasses": "Pasos de montaña",
+        "restareas": "Áreas de descanso"
+      }
+    },
+    "direction": {
+      "options": {
+        "all": "Todos los sentidos",
+        "northbound": "Hacia el norte",
+        "southbound": "Hacia el sur",
+        "eastbound": "Hacia el este",
+        "westbound": "Hacia el oeste"
+      }
+    },
+    "preset": {
+      "options": {
+        "nearby": "Cerca de casa",
+        "road": "Seguir una carretera",
+        "commute": "Trayecto habitual",
+        "canyon": "Viaje al cañón",
+        "statewide": "Todo el estado"
+      }
+    }
+  },
+  "services": {
+    "get_briefing": {
+      "name": "Obtener resumen de tráfico",
+      "description": "Consulta los totales de informes, el estado de las carreteras y los horarios publicados con los datos más recientes del viaje.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Viaje",
+          "description": "Elige la zona o ruta que quieres resumir."
+        },
+        "limit": {
+          "name": "Registros por fuente",
+          "description": "Limita los informes detallados a entre 1 y 200 por fuente. Los totales incluyen todas las coincidencias, aunque la respuesta sea demasiado grande para incluir todos los detalles."
+        },
+        "sources": {
+          "name": "Fuentes habilitadas",
+          "description": "Elige fuentes habilitadas para este viaje. Omite este campo para incluirlas todas."
+        }
+      }
+    },
+    "get_geojson": {
+      "name": "Obtener informes viales en GeoJSON",
+      "description": "Obtén los puntos y tramos que coinciden con el viaje a partir de los datos más recientes en una colección FeatureCollection de GeoJSON.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Viaje",
+          "description": "Elige la zona o ruta que quieres ver en el mapa."
+        },
+        "limit": {
+          "name": "Máximo de elementos en el mapa",
+          "description": "Fija un límite conjunto para todas las fuentes (1–1500). Se incluyen los recorridos de las máquinas quitanieves y los desvíos."
+        },
+        "sources": {
+          "name": "Fuentes habilitadas",
+          "description": "Elige fuentes habilitadas para este viaje. Omite este campo para incluirlas todas."
+        },
+        "include_plow_trails": {
+          "name": "Incluir los recorridos publicados de las máquinas quitanieves",
+          "description": "Añade una línea por cada recorrido disponible. La última posición de la máquina aparece como un punto."
+        },
+        "include_detours": {
+          "name": "Incluir los desvíos publicados",
+          "description": "Añade una línea por cada desvío que publique UDOT para un incidente de tráfico que coincida con el viaje."
+        }
+      }
+    },
+    "get_report": {
+      "name": "Obtener informe de tráfico",
+      "description": "Busca un informe por fuente e identificador de registro, aunque no tenga una entidad propia.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Viaje",
+          "description": "Elige la zona o ruta donde apareció el informe."
+        },
+        "source": {
+          "name": "Fuente",
+          "description": "Elige la fuente que publicó el registro. En un evento de cambio de informe, usa el campo source."
+        },
+        "record_id": {
+          "name": "ID del registro",
+          "description": "Usa el identificador del informe que aparece en el resumen o el campo record_id del evento de cambio. Conserva los ceros iniciales."
+        }
+      }
+    },
+    "get_trip_summary": {
+      "name": "Obtener resumen del viaje",
+      "description": "Consulta horarios de cierres, condiciones recientes y un breve resumen del viaje.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Viaje",
+          "description": "Elige la zona o ruta que quieres consultar."
+        },
+        "sources": {
+          "name": "Fuentes habilitadas",
+          "description": "Si no eliges ninguna, se incluyen todas las fuentes habilitadas."
+        },
+        "departure": {
+          "name": "Hora de salida",
+          "description": "Hora opcional en formato ISO 8601 con desfase, como 2027-02-01T08:15:00-07:00. Omítela para usar la hora actual."
+        },
+        "language": {
+          "name": "Idioma del resumen",
+          "description": "Elige el idioma del resumen hablado."
+        }
+      }
+    },
+    "compare_trips": {
+      "name": "Comparar viajes",
+      "description": "Compara informes de dos a cuatro viajes para la misma hora.",
+      "fields": {
+        "config_entry_ids": {
+          "name": "Viajes",
+          "description": "Indica de dos a cuatro identificadores de entrada distintos."
+        },
+        "departure": {
+          "name": "Hora de salida",
+          "description": "Hora opcional en formato ISO 8601 con desfase, como 2027-02-01T08:15:00-07:00. Omítela para usar la hora actual."
+        },
+        "language": {
+          "name": "Idioma del resumen",
+          "description": "Elige el idioma del resumen hablado."
+        }
+      }
+    },
+    "get_forecast": {
+      "name": "Obtener pronóstico de carretera",
+      "description": "Consulta los períodos de pronóstico y sus motivos en el orden de UDOT.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Viaje",
+          "description": "Elige la zona o ruta que quieres consultar."
+        },
+        "record_id": {
+          "name": "ID del tramo",
+          "description": "Para ver un solo tramo, indica su ID de pronóstico."
+        },
+        "limit": {
+          "name": "Máximo de períodos",
+          "description": "Limita el total a entre 1 y 200 períodos para todos los tramos."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "UDOT rechazó la clave de la API. Vuelve a autenticar UDOT Utah con una clave válida."
+    },
+    "no_sources": {
+      "message": "Home Assistant no pudo cargar ninguna de las fuentes de UDOT seleccionadas. Revisa la conexión con UDOT Traffic e inténtalo de nuevo."
+    },
+    "scope_not_loaded": {
+      "message": "Este viaje de UDOT Utah no existe o aún no se ha cargado. Elige un viaje activo e inténtalo de nuevo."
+    },
+    "scope_unavailable": {
+      "message": "Este viaje aún no tiene datos disponibles. Revisa su estado en Ajustes → Dispositivos y servicios → UDOT Utah."
+    },
+    "source_disabled": {
+      "message": "Selecciona al menos una fuente y comprueba que todas las fuentes elegidas estén habilitadas para este viaje."
+    },
+    "invalid_scope": {
+      "message": "La cobertura o la selección de fuentes guardadas no son válidas. Abre las opciones del viaje, revisa la cobertura y las fuentes habilitadas y guarda los cambios."
+    },
+    "distinct_trips": {
+      "message": "Elige al menos dos viajes distintos."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "matching_events": {
+        "name": "Incidentes coincidentes"
+      },
+      "matching_alerts": {
+        "name": "Alertas coincidentes"
+      },
+      "matching_roadconditions": {
+        "name": "Tramos coincidentes"
+      },
+      "matching_weatherstations": {
+        "name": "Estaciones coincidentes"
+      },
+      "matching_cameras": {
+        "name": "Cámaras coincidentes"
+      },
+      "matching_messagesigns": {
+        "name": "Paneles coincidentes"
+      },
+      "matching_snowplows": {
+        "name": "Máquinas quitanieves coincidentes"
+      },
+      "matching_forecast": {
+        "name": "Tramos con pronóstico coincidentes"
+      },
+      "matching_mountainpasses": {
+        "name": "Pasos de montaña coincidentes"
+      },
+      "matching_restareas": {
+        "name": "Áreas de descanso coincidentes"
+      },
+      "last_fetch": {
+        "name": "Última actualización correcta"
+      },
+      "report_events": {
+        "name": "{label} · Detalles del incidente"
+      },
+      "report_alerts": {
+        "name": "{label} · Mensaje de alerta"
+      },
+      "report_roadconditions": {
+        "name": "{label} · Estado de la carretera"
+      },
+      "report_weatherstations": {
+        "name": "{label} · Informe de la estación"
+      },
+      "report_messagesigns": {
+        "name": "{label} · Mensaje del panel"
+      },
+      "report_snowplows": {
+        "name": "{label} · Sentido de circulación"
+      },
+      "report_forecast": {
+        "name": "{label} · Pronóstico vial"
+      },
+      "report_mountainpasses": {
+        "name": "{label} · Estado del paso"
+      },
+      "report_restareas": {
+        "name": "{label} · Descripción de la ubicación"
+      },
+      "air_temperature": {
+        "name": "{label} · Temperatura del aire"
+      },
+      "surface_temp": {
+        "name": "{label} · Temperatura del pavimento"
+      },
+      "relative_humidity": {
+        "name": "{label} · Humedad relativa"
+      },
+      "wind_speed_avg": {
+        "name": "{label} · Velocidad media del viento"
+      },
+      "wind_speed_gust": {
+        "name": "{label} · Ráfaga de viento"
+      },
+      "dewpoint_temp": {
+        "name": "{label} · Punto de rocío"
+      },
+      "sub_surface_temp": {
+        "name": "{label} · Temperatura bajo el pavimento"
+      },
+      "wind_direction": {
+        "name": "{label} · Dirección del viento"
+      },
+      "visibility": {
+        "name": "{label} · Visibilidad"
+      },
+      "wind_speed": {
+        "name": "{label} · Velocidad del viento"
+      },
+      "wind_gust": {
+        "name": "{label} · Ráfaga de viento"
+      },
+      "max_elevation": {
+        "name": "{label} · Altitud máxima"
+      },
+      "car_stalls": {
+        "name": "{label} · Plazas para automóviles"
+      },
+      "truck_stalls": {
+        "name": "{label} · Plazas para camiones"
+      },
+      "closures_in_window": {
+        "name": "Cierres dentro del horario publicado"
+      },
+      "next_closure": {
+        "name": "Próximo cierre programado"
+      },
+      "highest_gust": {
+        "name": "Ráfaga máxima reciente"
+      },
+      "highest_pass_gust": {
+        "name": "Ráfaga máxima reciente en pasos"
+      },
+      "lowest_surface": {
+        "name": "Temperatura mínima del pavimento"
+      },
+      "lowest_visibility": {
+        "name": "Visibilidad mínima reciente"
+      },
+      "recent_plows": {
+        "name": "Máquinas quitanieves reportadas recientemente"
+      },
+      "nearest_plow": {
+        "name": "Máquina quitanieves más cercana con informe reciente"
+      },
+      "precipitation": {
+        "name": "{label} · Precipitación"
+      },
+      "snowfall_rate": {
+        "name": "{label} · Intensidad de la nevada"
+      }
+    },
+    "binary_sensor": {
+      "feed_health": {
+        "name": "Fuente disponible"
+      },
+      "is_full_closure": {
+        "name": "Cierre total reportado"
+      },
+      "event_closure": {
+        "name": "{label} · Cierre total"
+      },
+      "high_importance": {
+        "name": "Alerta de alta prioridad reportada"
+      },
+      "presence": {
+        "name": "Incidentes en el viaje"
+      },
+      "pavement_freezing": {
+        "name": "Pavimento a temperatura de congelación o inferior"
+      }
+    },
+    "camera": {
+      "snapshot": {
+        "name": "{label}"
+      }
+    },
+    "geo_location": {
+      "location": {
+        "name": "{label} · Ubicación en el mapa"
+      }
+    },
+    "calendar": {
+      "published_windows": {
+        "name": "Obras y restricciones"
+      },
+      "alert_windows": {
+        "name": "Horario de alertas"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Actualizar las fuentes de tráfico"
+      }
+    }
+  },
+  "issues": {
+    "missing_zone": {
+      "title": "Una zona de tráfico vinculada no está disponible",
+      "description": "Restablece la zona o desactiva «Seguir una zona» en las opciones del viaje de UDOT Utah. La cobertura seguirá en pausa hasta que la zona esté disponible."
+    }
+  }
+}

@@ -1,0 +1,96 @@
+# Copyright 2026 - Foobucket
+
+title: Camera wall
+views:
+  - title: Camera wall
+    path: camera-wall
+    icon: mdi:camera-outline
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: markdown
+            title: Available views
+            content: |-
+              {%- set rows = expand(integration_entities('udot_utah'))
+                | selectattr('domain', 'eq', 'camera')
+                | sort(attribute='name') -%}
+              {% if rows %}
+              | View | Status | Entity ID |
+              | --- | --- | --- |
+              {% for item in rows[:24] -%}
+              | {{ item.name | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} | {{ {'on':'Yes','off':'No','unknown':'Unknown','unavailable':'Unavailable'}.get(item.state, item.state) | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} {{ item.attributes.get('unit_of_measurement', '') | e }} | `{{ item.entity_id }}` |
+              {% endfor %}
+              {% if rows | count > 24 %}Showing 24 of {{ rows | count }} rows.{% endif %}
+
+              Use the entity IDs below to add native Picture entity cards for your views in travel order. Camera state alone cannot confirm a fresh image.
+              {% else %}
+              Enable Traffic cameras and select at least one public view.
+              {% endif %}
+          - type: markdown
+            title: Feed coverage
+            content: |-
+              {%- set rows = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.traffic_summary', 'defined')
+                | selectattr('attributes.traffic_summary', 'in', ["feed_available"])
+                | selectattr('attributes.source', 'defined')
+                | selectattr('attributes.source', 'in', ["cameras"])
+                | sort(attribute='name') -%}
+              {% if rows %}
+              | Trip and feed | Coverage |
+              | --- | --- |
+              {% for item in rows[:24] -%}
+              | {{ item.name | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} | {{ {'on':'Available','off':'No complete download'}.get(item.state, 'Unknown') }} |
+              {% endfor %}
+              {% if rows | count > 24 %}Showing 24 of {{ rows | count }} rows.{% endif %}
+
+              Check the last successful fetch on the feed device before leaving.
+              {% else %}
+              Check that these feeds are enabled. Disabled and missing feeds cannot report current conditions.
+              {% endif %}
+      - type: grid
+        cards:
+          - type: markdown
+            title: Matches and individual records
+            content: |-
+              {%- set rows = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.traffic_summary', 'defined')
+                | selectattr('attributes.traffic_summary', 'in', ["matching_records"])
+                | selectattr('attributes.source', 'defined')
+                | selectattr('attributes.source', 'in', ["cameras"])
+                | sort(attribute='name') -%}
+              {% if rows %}
+              | Trip and feed | Total | Selected |
+              | --- | --- | --- |
+              {% for item in rows[:24] -%}
+              | {{ item.name | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} | {{ {'on':'Yes','off':'No','unknown':'Unknown','unavailable':'Unavailable'}.get(item.state, item.state) | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} {{ item.attributes.get('unit_of_measurement', '') | e }} | {{ item.attributes.get('selected_records') if item.attributes.get('selected_records') is not none else '—' }} |
+              {% endfor %}
+              {% if rows | count > 24 %}Showing 24 of {{ rows | count }} rows.{% endif %}
+
+              Totals include every match in each trip. A report may match multiple trips.
+              {% else %}
+              Enable a relevant feed to see counts for each trip.
+              {% endif %}
+          - type: markdown
+            title: Road weather stations
+            content: |-
+              {%- set rows = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.report', 'defined')
+                | selectattr('attributes.source', 'defined')
+                | selectattr('attributes.source', 'in', ["weatherstations"])
+                | sort(attribute='name') -%}
+              {% if rows %}
+              | Selected report | Published text | Data |
+              | --- | --- | --- |
+              {% for item in rows[:24] -%}
+              | {{ item.name | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} | {{ {'on':'Yes','off':'No','unknown':'Unknown','unavailable':'Unavailable'}.get(item.state, item.state) | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} {{ item.attributes.get('unit_of_measurement', '') | e }} | {{ item.attributes.get('data_status', 'unknown') | e }} |
+              {% endfor %}
+              {% if rows | count > 24 %}Showing 24 of {{ rows | count }} rows.{% endif %}
+
+              Check UDOT before traveling. Incomplete downloads can omit additional reports.
+              {% else %}
+              There are no selected reports to display. Check feed coverage and individual record limits.
+              {% endif %}
+
+              *Data provided by the Utah Department of Transportation.*

@@ -5,7 +5,7 @@ blueprint:
   description: Run your actions when a traffic event or public alert changes in one scope.
   domain: automation
   homeassistant:
-    min_version: 2026.12.0
+    min_version: 2026.12.3
   input:
     scope_entry:
       name: UDOT Utah scope

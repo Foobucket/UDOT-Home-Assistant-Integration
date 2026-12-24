@@ -17,6 +17,7 @@ from test_home_assistant import _add_scope, _entity, hass, udot_api
 from custom_components.udot_utah.calendar import _calendar_event
 from custom_components.udot_utah.definitions import DOMAIN, FEEDS
 from custom_components.udot_utah.entities import FeedEntity
+from custom_components.udot_utah.inventory import entity_count
 from custom_components.udot_utah.names import record_label, selected_labels
 from custom_components.udot_utah.records import normalize_records
 from custom_components.udot_utah.reports import get_report_windows, public_readings
@@ -53,6 +54,9 @@ async def test_every_feed_and_entity_has_a_readable_name(hass, udot_api):
                 "WindDirection": "W",
                 "WindGust": 25,
                 "WindSpeed": 10,
+                "RelativeHumidity": 75,
+                "Precipitation": "Yes",
+                "SnowfallRate": "Light",
                 "AirTemperature": 30,
                 "SurfaceTemp": 31,
                 "Visibility": 2,
@@ -72,6 +76,11 @@ async def test_every_feed_and_entity_has_a_readable_name(hass, udot_api):
     registry = er.async_get(hass)
     devices = dr.async_get(hass)
     entities = er.async_entries_for_config_entry(registry, entry.entry_id)
+    for source, feed in entry.runtime_data.data.items():
+        predicted = entity_count(
+            entry.runtime_data.scope, source, feed.selected, entry.options["trip_summaries"]
+        )
+        assert predicted == sum(i.unique_id.startswith(f"{entry.entry_id}:{source}:") for i in entities)
     strings = json.loads(
         (Path(__file__).parents[1] / "custom_components" / DOMAIN / "translations/en.json").read_text(
             encoding="utf-8"

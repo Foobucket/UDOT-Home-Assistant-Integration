@@ -59,8 +59,15 @@ async def hass(tmp_path, monkeypatch) -> AsyncIterator[HomeAssistant]:
     loader.async_setup(instance)
     instance.config_entries = ConfigEntries(instance, {})
 
+    async def no_server(_server) -> None:
+        """Register real HTTP views without binding a public port on the test runner."""
+
+    monkeypatch.setattr("homeassistant.components.http.server.HomeAssistantHTTP.async_bind", no_server)
+    monkeypatch.setattr("homeassistant.components.http.server.HomeAssistantHTTP.start", no_server)
     # Avoid touching runner network interfaces and multicast sockets.
     monkeypatch.setattr("ifaddr.get_adapters", list)
+    # The in-process HTTP client needs no external DNS or OS-specific resolver.
+    monkeypatch.setattr("aiohttp.connector.DefaultResolver", aiohttp.ThreadedResolver)
 
     class LocalResolver(aiohttp.ThreadedResolver):
         """Provide Home Assistant's resolver cleanup hook without multicast initialization."""
@@ -112,6 +119,10 @@ class _CameraSession:
     def __init__(self) -> None:
         """Collect requested view URLs for cache assertions."""
         self.requests: list[str] = []
+
+    def detach(self) -> None:
+        """Simulate releasing the shared HTTP connector."""
+        self.detached = True
 
     def get(self, url: object, **options: object) -> _CameraResponse:
         """Reject unexpected transport options or image destinations."""

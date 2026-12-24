@@ -21,6 +21,9 @@
         "state": {
           "on": "mdi:cancel"
         }
+      },
+      "pavement_freezing": {
+        "default": "mdi:snowflake"
       }
     },
     "sensor": {
@@ -119,6 +122,36 @@
       },
       "sub_surface_temp": {
         "default": "mdi:thermometer-low"
+      },
+      "closures_in_window": {
+        "default": "mdi:road"
+      },
+      "next_closure": {
+        "default": "mdi:calendar-clock"
+      },
+      "highest_gust": {
+        "default": "mdi:weather-windy"
+      },
+      "highest_pass_gust": {
+        "default": "mdi:weather-windy"
+      },
+      "lowest_surface": {
+        "default": "mdi:thermometer-low"
+      },
+      "lowest_visibility": {
+        "default": "mdi:weather-fog"
+      },
+      "recent_plows": {
+        "default": "mdi:snowflake"
+      },
+      "nearest_plow": {
+        "default": "mdi:map-marker-distance"
+      },
+      "precipitation": {
+        "default": "mdi:weather-rainy"
+      },
+      "snowfall_rate": {
+        "default": "mdi:weather-snowy"
       }
     },
     "calendar": {
@@ -139,6 +172,15 @@
     },
     "get_report": {
       "service": "mdi:text-search"
+    },
+    "get_trip_summary": {
+      "service": "mdi:clipboard-text-outline"
+    },
+    "compare_trips": {
+      "service": "mdi:compare"
+    },
+    "get_forecast": {
+      "service": "mdi:weather-cloudy-clock"
     }
   }
 }

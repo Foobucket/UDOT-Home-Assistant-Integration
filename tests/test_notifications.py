@@ -1,0 +1,485 @@
+# Copyright 2026 - Foobucket
+"""Exercise private policies without contacting external destinations."""
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from homeassistant.exceptions import Unauthorized
+from test_home_assistant import hass
+
+from custom_components.udot_utah import notifications as api
+from custom_components.udot_utah.notifications import engine
+from custom_components.udot_utah.notifications.engine import Delivery, _command
+from custom_components.udot_utah.notifications.policy import PERSISTENT, TRIGGERS, Fact, Profile
+from custom_components.udot_utah.notifications.render import render, sample
+
+__all__ = ["hass"]
+NOW = datetime(2027, 1, 4, 12, 0, tzinfo=UTC)
+OWNER = "admin"
+BASE = Profile(
+    "Trip",
+    ("trip",),
+    OWNER,
+    "local",
+    1,
+    enabled=True,
+    triggers=TRIGGERS,
+    quiet_start="00:00",
+    quiet_end="00:00",
+    timezone="UTC",
+    style="rich",
+    destination="script.udot_speaker",
+)
+FIRST = replace(sample("first"), scope="trip")
+SECOND = replace(sample("second"), scope="trip", record=replace(sample("second").record, identifier="other"))
+
+
+def test_rules():
+    """A rule is evaluated against a matched scope, local clock and weather evidence."""
+    for options in (
+        {"days": [-1]},
+        {"days": None},
+        {"scopes": "x"},
+        {"scopes": [""]},
+        {"quiet_end": "24:00"},
+        {"destination": "lock.open"},
+        {"burst": True},
+        {"triggers": ["unknown"]},
+        {"enabled": "yes"},
+        {"temperature": float("inf")},
+        {"timezone": "No/SuchCity"},
+        {"direction": "\n"},
+    ):
+        with pytest.raises(ValueError):
+            replace(BASE, **options)
+    timed = replace(BASE, start="19:00", end="03:00", days=(0,), quiet_start="23:30", quiet_end="01:30")
+    assert timed.permitted(NOW) == "outside_schedule"
+    assert timed.permitted(NOW + timedelta(hours=13)) == "quiet_hold"
+    assert timed.permitted(NOW + timedelta(hours=12, minutes=90)) == "eligible"
+    assert timed.permitted(NOW + timedelta(hours=15)) == "outside_schedule"
+    assert not BASE.matches(replace(FIRST, scope="other"))
+    assert BASE.matches(replace(FIRST, kind="overflow"))
+    assert BASE.matches(replace(FIRST, kind="feed_failed", record=None))
+    assert BASE.matches(replace(FIRST, kind="window_started"))
+    assert BASE.matches(replace(FIRST, kind="closure_withdrawn"))
+    assert not replace(BASE, roads="I-1").matches(FIRST)
+    assert not replace(BASE, direction="South").matches(FIRST)
+    assert not replace(BASE, severity="High").matches(FIRST)
+    assert replace(BASE, roads="I-15", severity="Unknown", direction="northbound").matches(FIRST)
+    assert not replace(BASE, triggers=("weather",)).matches(FIRST)
+    assert not replace(BASE, direction="inbound").matches(FIRST)
+    assert FIRST.identity(BASE) == replace(FIRST, scope="alternate").identity(BASE)
+    assert FIRST.identity(BASE) != replace(FIRST, scope="alternate").identity(replace(BASE, group=False))
+    assert FIRST.identity(BASE) != FIRST.identity(replace(BASE, id="partner"))
+    assert replace(FIRST, kind="window_ended").category == "expired"
+    assert replace(FIRST, kind="schedule_changed").category == "scheduled"
+
+
+def test_text_and_weather():
+    """Privacy applies to title and body. Secondary language never invents a reopening."""
+    stamp = int(NOW.timestamp())
+    rec = replace(
+        FIRST.record,
+        attributes={
+            "start_date": stamp - 60,
+            "planned_end_date": stamp + 45,
+            "last_updated": stamp - 120,
+            "is_full_closure": True,
+            "location": "https://example.invalid/?token=test",
+        },
+    )
+    fact = replace(FIRST, record=rec, after_gap=True)
+    rich = render(replace(BASE, alias="Work"), fact, NOW)
+    assert "Work" not in str(render(replace(BASE, alias="Work", destination=PERSISTENT), fact, NOW))
+    assert "I-15" not in render(replace(BASE, fields=("age",)), fact, NOW)["message"]
+    assert not replace(BASE, kinds=["removed"]).matches(fact)
+    assert "Work" in rich["title"] and "2 min" in rich["message"]
+    assert "UTC" in rich["message"] and "token" not in rich["message"]
+    assert "Reopening unconfirmed" in render(BASE, sample("removed"), NOW)["message"]
+    assert "events" in render(BASE, sample("lost"), NOW)["message"]
+    assert "cambios" in render(replace(BASE, language="es", style="voice"), fact, NOW, count=3)["message"]
+    assert "Timing uncertain" in render(BASE, replace(fact, phase="unknown"), NOW)["message"]
+    for lang in ["en", "es"]:
+        for style in ["short", "voice", "rich", "private"]:
+            for scenario in ["first", "second", "edited", "removed", "lost"]:
+                message = render(replace(BASE, language=lang, style=style), sample(scenario), NOW)
+                assert message["title"] and message["message"]
+                if style == "private":
+                    assert "282" not in str(message) and "I-15" not in str(message)
+    station = replace(
+        rec,
+        source="weatherstations",
+        attributes={"surface_temp": 32},
+        measurement_units={"surface_temp": "°F"},
+    )
+    weather = Fact("trip", "weatherstations", station, "updated")
+    assert BASE.matches(weather)
+    assert not replace(BASE, temperature=31).matches(weather)
+    assert "0.0 °C" in render(BASE, weather, NOW, True)["message"]
+    assert "32.0 °F" in render(BASE, weather, NOW)["message"]
+    gust = replace(station, attributes={"wind_speed_gust": 45}, measurement_units={"wind_speed_gust": "mph"})
+    assert BASE.matches(replace(weather, record=gust))
+    assert not BASE.matches(replace(weather, record=replace(gust, measurement_units={})))
+
+
+def test_adapters():
+    """A notification never includes an anonymous mutation callback."""
+    data = {"message": "Message", "title": "Title"}
+    domain, service, payload = _command("notify.mobile_app_phone", data, "token", True)
+    assert domain == "notify" and service == "mobile_app_phone"
+    assert payload["data"]["actions"][0]["authenticationRequired"]
+    assert "udot-utah" in payload["data"]["url"]
+    assert _command("notify.office", data, "key", False)[1] == "send_message"
+    assert _command("script.udot_speaker", data, "key", False)[2] == data
+    assert "notification_id" in _command(PERSISTENT, data, "key", False)[2]
+
+
+@pytest.fixture
+async def delivery(hass, monkeypatch):
+    """Bind one synthetic entry and a fake destination to a real HA storage manager."""
+    monkeypatch.setattr(engine.dt_util, "utcnow", lambda: NOW)
+    await api.async_setup_notifications(hass)
+    hub = hass.data[api._DELIVERY]
+    data = SimpleNamespace(is_available=True, matches=(FIRST.record, SECOND.record))
+    runtime = SimpleNamespace(uses_metric=False, get_feed=lambda source: data if source == "events" else None)
+    entry = SimpleNamespace(entry_id="trip", options={}, runtime_data=runtime, async_on_unload=Mock())
+    api.async_watch_scope(hass, entry)
+    user = SimpleNamespace(is_active=True, is_admin=True, id=OWNER)
+    monkeypatch.setattr(hass.auth, "async_get_user", AsyncMock(return_value=user))
+    sent = []
+
+    async def send(call):
+        sent.append(dict(call.data))
+
+    hass.services.async_register("script", "udot_speaker", send)
+    hub.profiles[BASE.id] = replace(BASE, destination="script.udot_speaker")
+    try:
+        yield hub, sent, user
+    finally:
+        entry.async_on_unload.call_args.args[0]()
+
+
+async def test_profiles_and_store(delivery):
+    """Local profiles cannot be read or mutated by a different administrator."""
+    hub, sent, _ = delivery
+
+    async def request(op, **kw):
+        return await api._request(hub, OWNER, {"op": op, **kw})
+
+    draft = (await request("list"))["profiles"][0]
+    assert not (await api._request(hub, "other", {"op": "list"}))["profiles"]
+    assert "owner" not in draft and draft["muted_until"] == 0
+    preview = await request("preview", profile=draft)
+    assert preview["reason"] == "eligible" and len(preview["next_times"]) == 3
+    assert not engine.next_times(replace(BASE, digest="11:00", start="15:00", end="16:00"), NOW)
+    assert not sent
+    with pytest.raises(ValueError):
+        await request("test", profile=draft)
+    assert (await request("test", profile=draft, confirm=True))["reason"] == "accepted"
+    assert len(sent) == 1 and sent[0]["title"].startswith("Test")
+    assert sent[0]["message"].startswith("Test")
+    with pytest.raises(ValueError):
+        await request("test", profile=draft, confirm=True)
+    with pytest.raises(ValueError):
+        await request("save", profile={**draft, "scopes": ["invalid"]})
+    result = await request("save", profile=draft)
+    assert result["profiles"][0]["revision"] == 2
+    with pytest.raises(ValueError):
+        await request("save", profile=draft)
+    with pytest.raises(ValueError):
+        await api._request(hub, "other", {"op": "delete", "profile_id": BASE.id})
+    with pytest.raises(ValueError):
+        await request("snooze", profile_id=BASE.id, incident="unknown")
+    assert (await request("mute", profile_id=BASE.id))["profiles"][0]["muted_until"]
+    assert hub.reason(BASE, FIRST, NOW) == "muted"
+    await request("unmute", profile_id=BASE.id)
+    key = FIRST.identity(BASE)
+    hub._decision(BASE, "other", NOW.timestamp() - 2000, "eligible")
+    assert not (await request("list"))["decisions"][0]["incident"]
+    hub._decision(BASE, key, NOW.timestamp(), "eligible")
+    token = (await request("list"))["decisions"][0]["incident"]
+    await request("snooze", profile_id=BASE.id, incident=token)
+    assert hub.reason(BASE, FIRST, NOW) == "snoozed"
+    assert hub.reason(BASE, FIRST, NOW + timedelta(hours=1)) == "eligible"
+    with pytest.raises(ValueError):
+        await request("ack", profile_id=BASE.id, incident=token)
+    hub._decision(BASE, key, NOW.timestamp(), "muted")
+    token = (await request("list"))["decisions"][0]["incident"]
+    await request("ack", profile_id=BASE.id, incident=token)
+    with pytest.raises(ValueError):
+        await request("invalid", profile_id=BASE.id)
+    assert hub.reason(BASE, FIRST, NOW + timedelta(hours=1)) == "snoozed"
+    other = Delivery(hub.hass)
+    await other.load()
+    hub.prune(NOW.timestamp())
+    assert other.profiles == hub.profiles and other.ledger == hub.ledger
+    assert hub.reason(BASE, SECOND, NOW) == "eligible"
+    assert (await request("delete", profile_id=BASE.id))["profiles"] == []
+    assert not hub.decisions
+    fresh = await request("save", profile={"name": "New", "scopes": ["trip"]})
+    assert not fresh["profiles"][0]["enabled"]
+    for i in range(engine.MAX_PROFILES):
+        hub.profiles[str(i)] = BASE
+    with pytest.raises(ValueError):
+        await request("save", profile={"name": "Too many", "scopes": ["trip"]})
+    hub.profiles = {"local": BASE}
+    await api.async_forget_scope(hub.hass, "unrelated")
+    await api.async_forget_scope(hub.hass, "trip")
+    assert not hub.profiles
+    api.async_notify(hub.hass, "trip", "events", None, "added")
+
+
+async def test_admin_only(delivery):
+    """Check the actual WebSocket handler, including schema and stale revisions."""
+    hub, _, admin = delivery
+    cmd, schema = hub.hass.data["websocket_api"]["udot_utah/notifications"]
+    msg = schema({"id": 1, "type": "udot_utah/notifications", "op": "list"})
+    con = Mock()
+    con.user = None
+    with pytest.raises(Unauthorized):
+        cmd(hub.hass, con, msg)
+    con.user = admin
+    cmd(hub.hass, con, msg)
+    con.send_result.assert_called_once()
+    cmd(hub.hass, con, {**msg, "op": "delete", "profile_id": "missing"})
+    con.send_error.assert_called_once()
+
+
+async def test_disable_unavailable_destination(delivery):
+    """The owner can revoke the old subscription even if a script has vanished."""
+    hub, _, _ = delivery
+    hub.hass.services.async_remove("script", "udot_speaker")
+    draft = api._listing(hub, OWNER)["profiles"][0]
+    with pytest.raises(ValueError):
+        await api._request(hub, OWNER, {"op": "save", "profile": draft})
+    draft["enabled"] = False
+    await api._request(hub, OWNER, {"op": "save", "profile": draft})
+    assert not hub.profiles[BASE.id].enabled
+
+
+async def test_delivery_isolated(delivery):
+    """Competing reports remain independent of muted and inactive profiles."""
+    hub, sent, user = delivery
+    profile = hub.profiles[BASE.id]
+    hub.receive(replace(FIRST, source="weatherstations", kind="added"), NOW)
+    hub.profiles["off"] = replace(BASE, enabled=False, id="off")
+    assert hub.reason(hub.profiles["off"], FIRST, NOW) == "disabled"
+    assert hub.reason(replace(BASE, helper="input_boolean.awake"), FIRST, NOW) == "helper_off"
+    api.async_notify(hub.hass, FIRST.scope, FIRST.source, FIRST.record, FIRST.kind, FIRST.phase, False)
+    hub.receive(FIRST, NOW)
+    assert hub.decisions[-1]["reason"] == "duplicate"
+    hub.receive(replace(FIRST, kind="closure_updated"), NOW)
+    assert hub.decisions[-1]["reason"] == "cooldown"
+    # Model a pending destination even if HA's eager task already completed.
+    hub.running.add(profile.destination)
+    hub.receive(SECOND, NOW)
+    hub._release(replace(profile, id="partner"), NOW)
+    await hub.hass.async_block_till_done()
+    hub.running.discard(profile.destination)
+    assert len(sent) == 1 and "I-15" in sent[0]["message"]
+    await hub.tick(NOW + timedelta(minutes=1))
+    await hub.hass.async_block_till_done()
+    assert len(sent) == 2 and "I-80" in sent[-1]["message"]
+    user.is_active = False
+    hub.receive(replace(FIRST, kind="closure_withdrawn"), NOW)
+    await hub.hass.async_block_till_done()
+    assert hub.decisions[-1]["reason"] == "revoked"
+    hub.offer(profile, replace(FIRST, scope="missing"), NOW)
+    hub.offer(profile, Fact("trip", "snowplows", replace(FIRST.record, source="snowplows"), "added"), NOW)
+    assert hub.decisions[-1]["reason"] == "old_observation"
+    hub.purge(profile.id)
+    await hub._dispatch(profile, FIRST, "x", NOW)
+    assert len(sent) == 2
+    assert await hub.send(replace(profile, destination="notify.deleted"), {}, "id") == "target_missing"
+
+
+async def test_errors_and_overflow(delivery, monkeypatch):
+    """Bound state and never retry after ambiguous delivery outcomes."""
+    hub, _, _ = delivery
+    p = hub.profiles[BASE.id]
+    for exc, reason in [(RuntimeError, "failed"), (TimeoutError, "uncertain")]:
+
+        async def fail(_call, err=exc):
+            raise err()
+
+        hub.hass.services.async_register("script", "udot_speaker", fail)
+        assert await hub.send(p, {}, "k") == reason
+    monkeypatch.setattr(engine, "MAX_HOLDS", 0)
+    hub.running.add(p.destination)
+    hub.receive(FIRST, NOW)
+    assert hub.decisions[-1]["reason"] == "overflow"
+    hub.running.clear()
+    await hub.tick(NOW)
+    await hub.hass.async_block_till_done()
+    hub.ledger = {str(i): NOW.timestamp() + 10 for i in range(4092)}
+    hub.offer(p, FIRST, NOW)
+    assert hub.decisions[-1]["reason"] == "capacity"
+    hub.ledger = {str(i): NOW.timestamp() - 10 for i in range(4092)}
+    hub.offer(p, FIRST, NOW)
+    await hub.hass.async_block_till_done()
+    hub.prune(NOW.timestamp() + engine.RETENTION + 1)
+    assert not hub.decisions and not hub.ledger
+
+
+async def test_schedule_and_holds(delivery):
+    """Re-evaluate held incidents and respect quiet periods and scheduled digests."""
+    hub, sent, _ = delivery
+    p = replace(hub.profiles[BASE.id], quiet_start="11:00", quiet_end="13:00")
+    hub.profiles[p.id] = p
+    hub.receive(FIRST, NOW)
+    await hub.tick(NOW)
+    assert hub.holds
+    hub.receive(replace(FIRST, kind="removed"), NOW)
+    assert hub.holds
+    hub.entries["trip"].runtime_data.get_feed("events").matches = ()
+    hub._release(p, NOW + timedelta(hours=1))
+    assert not hub.holds and not sent
+    p = replace(p, digest="12:00", scopes=("trip", "missing"))
+    hub._release(replace(p, only_changes=True), NOW, True)
+    hub.profiles[p.id] = p
+    await hub.tick(NOW)
+    assert p.id + ":waiting" in hub.ledger
+    await hub.tick(NOW + timedelta(hours=2))
+    await hub.hass.async_block_till_done()
+    assert p.id + ":waiting" not in hub.ledger
+    assert not sent
+    p = replace(p, quiet_start="00:00", quiet_end="00:00", id="new")
+    hub.purge(BASE.id)
+    hub.profiles = {p.id: p}
+    hub.receive(SECOND, NOW)
+    assert hub.decisions[-1]["reason"] == "digest"
+    await hub.tick(NOW)
+    await hub.hass.async_block_till_done()
+    assert len(sent) == 1
+    await hub.tick(NOW)
+    await hub.hass.async_block_till_done()
+    assert len(sent) == 1
+    hub._release(replace(p, scopes=("missing",)), NOW, True)
+    p = replace(p, digest="", cooldown=0)
+    hub.profiles = {p.id: p}
+    feed = hub.entries["trip"].runtime_data.get_feed("events")
+    feed.matches = (
+        replace(
+            FIRST.record,
+            attributes={"start_date": NOW.timestamp() + 1800, "end_date": NOW.timestamp() + 2400},
+        ),
+    )
+    await hub.tick(NOW)
+    await hub.hass.async_block_till_done()
+    assert "scheduled" in sent[-1]["title"].lower()
+    assert not engine._upcoming("trip", feed.matches, 10, NOW)
+    hub.profiles[p.id] = replace(p, roads="I-80")
+    await hub.tick(NOW)
+    assert len(sent) == 2
+    hub.profiles[p.id] = replace(p, lead=0)
+    await hub.tick(NOW)
+
+
+@pytest.mark.parametrize(("major", "minor"), [(2, 1), (1, 2)])
+async def test_keep_newer_profile_store(hass, major, minor):
+    """A downgrade cannot enable rules, interpret a new field or overwrite future data."""
+    future = engine.Store(hass, major, "udot_utah.notifications", minor_version=minor)
+    await future.async_save({"unknown_protection": True})
+    read = Path(future.path).read_bytes
+    before = await hass.async_add_executor_job(read)
+    await api.async_setup_notifications(hass)
+    assert api._DELIVERY not in hass.data
+    await api.async_forget_scope(hass, "retired")
+    assert await hass.async_add_executor_job(read) == before
+
+
+async def test_storage_and_scope_safety(hass, monkeypatch):
+    """Private storage failure disables only notifications. Multiple scopes share a clock."""
+    monkeypatch.setattr(Delivery, "load", AsyncMock(side_effect=ValueError()))
+    await api.async_setup_notifications(hass)
+    assert api._DELIVERY not in hass.data
+    entry = SimpleNamespace(entry_id="other", async_on_unload=Mock())
+    api.async_watch_scope(hass, entry)
+    await api.async_forget_scope(hass, "other")
+    hass.data[api._DELIVERY] = Delivery(hass)
+    second = SimpleNamespace(entry_id="another", async_on_unload=Mock())
+    api.async_watch_scope(hass, entry)
+    api.async_watch_scope(hass, second)
+    entry.async_on_unload.call_args.args[0]()
+    second.async_on_unload.call_args.args[0]()
+
+
+async def test_revoke_during_dispatch(delivery, monkeypatch):
+    """Unloading a scope or deleting a rule while an async task runs invalidates it."""
+    hub, _, _ = delivery
+    p = hub.profiles[BASE.id]
+
+    def revoke(*args):
+        hub.purge(p.id)
+        return "accepted"
+
+    monkeypatch.setattr(hub, "send", AsyncMock(side_effect=revoke))
+    await hub._dispatch(p, FIRST, "token", NOW)
+    assert not hub.decisions
+    hub.profiles[p.id] = p
+    monkeypatch.setattr(hub.hass, "async_add_executor_job", AsyncMock(side_effect=revoke))
+    await hub.tick(NOW)
+    assert not hub.decisions
+
+
+async def test_deferred_changes(delivery):
+    """Do not announce an old outage, stale plow position or superseded schedule."""
+    hub, sent, _ = delivery
+    p = hub.profiles[BASE.id]
+    current = hub.entries["trip"].runtime_data.get_feed("events")
+    assert hub._current(replace(FIRST, scope="gone"), NOW, {}) is None
+    failure = Fact("trip", "events", None, "feed_failed")
+    restored = replace(failure, kind="feed_recovered")
+    assert hub._current(failure, NOW, {}) is None
+    assert hub._current(restored, NOW, {}) == restored
+    current.is_available = False
+    assert hub._current(failure, NOW, {}) == failure
+    assert hub._current(restored, NOW, {}) is None
+    hub._release(p, NOW, True)
+    await hub.hass.async_block_till_done()
+    assert "unavailable" in sent[0]["message"]
+    current.is_available = True
+    for kind in ("starting_soon", "window_started"):
+        assert hub._current(replace(FIRST, kind=kind), NOW, {}) is None
+    station = replace(FIRST.record, source="weatherstations")
+    runtime = hub.entries["trip"].runtime_data
+    runtime.get_feed = lambda _: SimpleNamespace(matches=(station,), is_available=True)
+    assert hub._current(Fact("trip", "weatherstations", station, "added"), NOW, {}) is None
+    runtime.get_feed = lambda _: current
+    hub.running.add(p.destination)
+    hub.receive(FIRST, NOW)
+    hub.receive(SECOND, NOW)
+    hub.running.clear()
+    await hub.tick(NOW + timedelta(minutes=20))
+    await hub.hass.async_block_till_done()
+    assert "Reported closures 2" in sent[-1]["message"]
+
+
+async def test_weather_and_burst(delivery):
+    """Timestamp-only updates are silent. Suppressions cannot evict burst reservations."""
+    hub, sent, _ = delivery
+    p = replace(BASE, burst=1, cooldown=0)
+    hub.profiles[p.id] = p
+    station = replace(
+        FIRST.record,
+        source="weatherstations",
+        attributes={"surface_temp": 32, "last_updated": int(NOW.timestamp())},
+        measurement_units={"surface_temp": "°F"},
+    )
+    fact = Fact("trip", "weatherstations", station, "updated")
+    hub.receive(fact, NOW)
+    await hub.hass.async_block_till_done()
+    assert len(sent) == 1
+    for _ in range(engine.MAX_HISTORY + 1):
+        hub.receive(fact, NOW + timedelta(minutes=1))
+    assert hub.decisions[-1]["reason"] == "unchanged"
+    hub.receive(replace(fact, kind="stale"), NOW + timedelta(minutes=1))
+    assert hub.decisions[-1]["reason"] == "queued" and not hub.readings
+    await hub.tick(NOW)
+    assert not engine.next_times(
+        replace(BASE, days=(4,), quiet_start="00:01", quiet_end="00:00", digest="13:20"), NOW
+    )

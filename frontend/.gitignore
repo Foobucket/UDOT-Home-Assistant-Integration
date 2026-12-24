@@ -1,0 +1,4 @@
+# Copyright 2026 - Foobucket
+node_modules/
+test-results/
+playwright-report/

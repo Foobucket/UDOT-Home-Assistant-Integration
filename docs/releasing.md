@@ -8,9 +8,13 @@ itself leaves Marketplace users on the previous release.
 
 Home Assistant reads the Marketplace description and its artwork at the installed
 version or, for a new installation, the latest stable release. Include README
-changes and their assets in the same tag. [Marketplace repository details](https://github.com/home-assistant/core/blob/2026.12.0/homeassistant/components/marketplace/repositories/base.py#L1911-L1952)
+changes and their assets in the same tag. [Marketplace repository details](https://github.com/home-assistant/core/blob/2026.12.3/homeassistant/components/marketplace/repositories/base.py#L1911-L1952)
 
 [Qualify the version](#qualify-the-version) · [Publish on GitHub](#publish-on-github) · [Check the release archive](#check-the-release-archive) · [Verify the Marketplace update](#verify-the-marketplace-update)
+
+## Candidate builds
+
+Keep the previous stable release available. A preview such as `v2.0.0-rc.1` has a matching version in the manifest, project, server asset URL and browser version check. Rebuild the frontend before tagging. Use a GitHub prerelease and leave the stable release marked latest. Test a candidate on a separate system and complete the [field checklist](qualification.md) before a stable release. Recheck the final version, package and tree after removing the prerelease suffix.
 
 ## Qualify the version
 
@@ -58,13 +62,13 @@ changes and their assets in the same tag. [Marketplace repository details](https
 
 | GitHub event | Archive tested |
 | --- | --- |
-| Push to `main`, including documentation or artwork | Source ZIP for the exact pushed commit. |
+| Push to `main` or `release/v2.0.0`, including documentation or artwork | Source ZIP for the exact pushed commit. |
 | Published release | Source ZIP for the published tag. |
 | Manual dispatch with a published release tag | Source ZIP for the supplied tag. |
 
 The [release archive smoke test](../.github/workflows/release-smoke.yml) checks
 the archive layout and version, installs the integration using Home Assistant's
-Marketplace archive extractor, and opens the setup form in Home Assistant 2026.12.0.
+Marketplace archive extractor, and opens the setup form in Home Assistant 2026.12.3.
 For version 1.3 and later, it also verifies the setup form accepts all three unit
 choices and defaults to **Follow Home Assistant**. The job runs in a disposable
 configuration and finishes before it needs a UDOT key.

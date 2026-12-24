@@ -39,6 +39,9 @@ OPTIONAL_READINGS = {
         "wind_gust",
         "wind_direction",
         "max_elevation",
+        "relative_humidity",
+        "precipitation",
+        "snowfall_rate",
     ),
 }
 _REPORT_SOURCES = frozenset({"events", "alerts", "snowplows"})

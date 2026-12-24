@@ -7,7 +7,7 @@ blueprint:
     closure. Uses the Traffic events feed to check the report before notifying.
   domain: automation
   homeassistant:
-    min_version: 2026.12.0
+    min_version: 2026.12.3
   input:
     closure_entity:
       name: Full closure reported
@@ -34,30 +34,28 @@ actions:
       scope_id: "{{ config_entry_id(closure_entity) }}"
   - condition: template
     value_template: "{{ scope_id is string and scope_id | length > 0 }}"
-  - action: udot_utah.get_briefing
+  - action: udot_utah.get_trip_summary
     data:
       config_entry_id: "{{ scope_id }}"
       sources:
         - events
-      limit: 20
     response_variable: briefing
   - variables:
       events: "{{ briefing.get('sources', {}).get('events', {}) }}"
   - condition: template
     value_template: >-
-      {{ events.get('is_available') is true
-         and events.get('is_full_closure_reported') is true }}
+      {{ events.get('status') == 'complete'
+         and events.get('full_closures', {}).get('total', 0) > 0 }}
   - action: persistent_notification.create
     data:
       title: UDOT reported a full closure
       notification_id: "udot_utah_closure_{{ scope_id }}"
       message: >-
-        {{ trigger.to_state.name }} is now on.
+        {{ briefing.summary }}
         {% set closures = namespace(roads=[]) %}
-        {% for report in events.get('records', []) %}
-          {% set flag = report.get('attributes', {}).get('is_full_closure') | string | lower %}
-          {% set road = report.get('roadway') %}
-          {% if flag in ['true', '1'] and road and road not in closures.roads %}
+        {% for report in events.full_closures.records %}
+          {% set road = (report.get('roadway') or '') | regex_replace('[^a-zA-Z0-9 .-]', '') %}
+          {% if road and road not in closures.roads %}
             {% set closures.roads = closures.roads + [road] %}
           {% endif %}
         {% endfor %}

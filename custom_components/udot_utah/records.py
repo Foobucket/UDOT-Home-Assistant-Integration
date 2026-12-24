@@ -29,6 +29,10 @@ MAX_RECORDS = 50_000
 MAX_IDENTIFIER_LENGTH = 256
 _IDENTIFIER_MAGNITUDE_LIMIT = 10**MAX_IDENTIFIER_LENGTH
 MAX_POINTS_PER_RECORD = 10_000
+# Limit the expanded in-memory data independently of wire and per-row limits.
+MAX_FEED_POINTS = 500_000
+MAX_FEED_VIEWS = 20_000
+MAX_FEED_WINDOWS = 50_000
 MAX_FIELD_DEPTH = 20
 MAX_REJECTED_ROWS = 25
 ACCEPTED_ROWS_PER_REJECTION = 20
@@ -179,6 +183,7 @@ _WEATHER_QUANTITIES = {
         "sub_surface_temp": _TEMPERATURE,
     },
     "mountainpasses": {
+        "relative_humidity": _HUMIDITY,
         "air_temperature": _TEMPERATURE,
         "surface_temp": _TEMPERATURE,
         "wind_speed": _SPEED,
@@ -239,6 +244,7 @@ class TrafficRecord:
     # Source details participate in equality, but immutable mappings aren't hashable.
     attributes: Mapping[str, Any] = field(hash=False)
     measurement_units: Mapping[str, str] = field(default_factory=dict, hash=False)
+    alias_conflicts: int = field(default=0, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         """Protect shared source attributes and measurement units from mutation."""
@@ -496,11 +502,23 @@ def _is_valid_weather_reading(unit: str, reading: float) -> bool:
     return reading >= 0
 
 
-def _normalize_readings(fields: dict[str, Any], source: str) -> dict[str, str]:
+def _normalize_readings(fields: dict[str, Any], source: str) -> tuple[dict[str, str], int]:
     """Decode quantities with documented units and present rotating sign text."""
     units: dict[str, str] = {}
+    conflicts = 0
     if quantities := _WEATHER_QUANTITIES.get(source):
         for name, quantity in quantities.items():
+            # Preserve the legacy pass sensor keys, preferring the current API
+            # spelling only when it supplies a valid measurement (including 0).
+            if source == "mountainpasses" and name in ("wind_speed", "wind_gust"):
+                key = "wind_speed_avg" if name == "wind_speed" else "wind_speed_gust"
+                candidate = _read_quantity(fields.get(key), quantity, has_default_unit=True)
+                if candidate is not None and _is_valid_weather_reading(quantity.unit, candidate):
+                    original = _read_quantity(fields.get(name), quantity, has_default_unit=True)
+                    if original is not None and _is_valid_weather_reading(quantity.unit, original):
+                        conflicts += int(original != candidate)
+                    fields[name] = candidate
+                    del fields[key]
             reading = _read_quantity(fields.get(name), quantity, has_default_unit=True)
             if reading is None or not _is_valid_weather_reading(quantity.unit, reading):
                 continue
@@ -518,7 +536,7 @@ def _normalize_readings(fields: dict[str, Any], source: str) -> dict[str, str]:
         fields["message_text"] = tuple(
             unescape(_SIGN_TAG.sub("", _SIGN_BREAK.sub("\n", message))).strip() for message in messages
         )
-    return units
+    return units, conflicts
 
 
 def _read_record(source: str, raw: dict[str, Any]) -> TrafficRecord:
@@ -548,7 +566,7 @@ def _read_record(source: str, raw: dict[str, Any]) -> TrafficRecord:
     ):
         raise MalformedFeed("UDOT supplied an invalid list of forecast periods")
 
-    measurement_units = _normalize_readings(fields, source)
+    measurement_units, conflicts = _normalize_readings(fields, source)
     if place is None and not lines and source != "snowplows":
         place = anchor
     longitude, latitude = place or (None, None)
@@ -567,6 +585,7 @@ def _read_record(source: str, raw: dict[str, Any]) -> TrafficRecord:
         lines,
         MappingProxyType(fields),
         measurement_units,
+        conflicts,
     )
 
 
@@ -583,6 +602,7 @@ def normalize_feed(source: str, payload: object) -> ParsedFeed:
     records: dict[str, TrafficRecord] = {}
     rejected_ids: set[str] = set()
     rejected_rows = 0
+    points = views = windows = 0
     for raw in payload:
         try:
             if not isinstance(raw, dict):
@@ -591,6 +611,15 @@ def normalize_feed(source: str, payload: object) -> ParsedFeed:
         except MalformedFeed:
             identity = _raw_record_id(raw) if isinstance(raw, dict) else None
         else:
+            points += sum(len(line) for line in record.geometry)
+            if source == "events":
+                points += sum(len(line) for line in record.attributes.get("detour_geometry", ()))
+                if isinstance(intervals := record.attributes.get("traffic_restrictions"), tuple):
+                    windows += len(intervals)
+            elif source == "cameras":
+                views += len(record.attributes.get("views", ()))
+            if points > MAX_FEED_POINTS or views > MAX_FEED_VIEWS or windows > MAX_FEED_WINDOWS:
+                raise MalformedFeed("UDOT supplied too much expanded feed data", row_count=len(payload))
             identity = record.identifier
             if identity not in records and identity not in rejected_ids:
                 records[identity] = record

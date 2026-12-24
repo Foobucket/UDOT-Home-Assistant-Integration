@@ -6,10 +6,62 @@
 
 Use a [briefing](#get-a-traffic-briefing) for counts and report details, [GeoJSON](#export-road-report-geometry) for a map, or a [report lookup](#look-up-one-traffic-report) when an [event](#record-change-events) gives you an ID.
 
-All three actions read a loaded scope’s cached reports, including matches beyond its **Records per feed** entity setting. They require `config_entry_id`, shown as **Scope** in **Settings → Tools → Actions**. In YAML, you can get that ID from an entity in the scope. A script or automation should save the response with `response_variable`. [Get started with a briefing](user-guide.md#get-a-briefing-or-export-geometry) · [Home Assistant action responses](https://www.home-assistant.io/docs/automation/action/#action-response-data) · [Config entry ID template function](https://www.home-assistant.io/template-functions/config_entry_id/)
+For a quick departure check, use [Get trip summary](#get-a-trip-summary). You can also [compare trips](#compare-trips) and [read the road forecast](#get-a-road-forecast).
+
+All six actions use cached data from loaded scopes. They include matches beyond **Records per feed**. Select **Scope** in **Settings → Tools → Actions** or supply `config_entry_id` in YAML. **Compare trips** takes a list of IDs instead. Save results with `response_variable` in a script or automation. [Action responses](https://www.home-assistant.io/docs/automation/action/#action-response-data) · [Config entry ID template function](https://www.home-assistant.io/template-functions/config_entry_id/)
 
 > [!NOTE]
 > Administrators and automations running in Home Assistant’s system context can call these actions. Scripts run with a user’s context use that user’s permissions. The scope must be loaded with data, and requests can use only the feeds enabled for that scope.
+
+## Get a trip summary
+
+**Get trip summary** (`udot_utah.get_trip_summary`) returns a short spoken `summary`, a `sources` section with counts and schedules, and a [winter](winter.md) section for recent observations. Replace the example entity with one from your scope.
+
+```yaml
+action: udot_utah.get_trip_summary
+data:
+  config_entry_id: "{{ config_entry_id('binary_sensor.commute_full_closure_reported') }}"
+  sources: [events, alerts, weatherstations]
+  language: en
+  departure: "{{ (now() + timedelta(minutes=30)).isoformat() }}"
+response_variable: trip
+```
+
+Omit `sources` for every enabled feed. The summary language is `en` by default or `es` for Spanish. Omit `departure` to check now. For a scheduled drive, include a UTC offset so a time during a clock change is unambiguous. The response gives `generated_at` for the request and `evaluated_at` for the schedule check. Weather describes recent reports at request time.
+
+Check each feed’s `status` before using its counts. Only `complete` has an authoritative `matching_records` value. Both `incomplete` and `unavailable` return a null count. For **Traffic events**, read `trip.sources.events.full_closures` on a complete response.
+
+| Field | How to use it |
+| --- | --- |
+| `total` | Count explicit full-closure reports across every match. A report with several windows counts once. |
+| `within_published_window`, `scheduled`, `past_published_window`, `unknown` | Break the total down by timing. A window includes its start and excludes its end. |
+| `unknown_flags` | Count events without a confirmed true or false closure flag. These are outside the total. |
+| `next_start`, `next_record_id` | Find the soonest known future start, even for a report with another window in progress. |
+| `records` | Read up to 12 closure details. Current windows come first, then uncertain timing, future starts and elapsed windows. |
+| `omitted_details` | See how many more closures contributed to the totals. |
+
+Each detail includes a report ID, road, direction, location, lane and restriction text when supplied, timing, next boundary and update time. Use **Get traffic report** for more detail. A scheduled end, a withdrawn flag or a missing report cannot confirm that the road reopened.
+
+## Compare trips
+
+**Compare trips** (`udot_utah.compare_trips`) checks two to four distinct saved scopes at the same time. It accepts the same optional `language` and `departure` fields as a single summary.
+
+```yaml
+action: udot_utah.compare_trips
+data:
+  config_entry_ids:
+    - "{{ config_entry_id('sensor.canyon_matching_events') }}"
+    - "{{ config_entry_id('sensor.valley_matching_events') }}"
+response_variable: comparison
+```
+
+Read `comparison.trips[entry_id]` for each summary. Each scope keeps its own units. `shared_events` counts each event ID found on at least two trips once. It is null when any trip lacks complete Traffic events coverage. Compare reported conditions directly. The integration does not estimate travel time or rank route safety.
+
+## Get a road forecast
+
+**Get road forecast** (`udot_utah.get_forecast`) returns `is_available`, `segments` and `omitted_segments`. Choose a scope with **Forecast road conditions** enabled. To inspect one segment, also set `record_id`. The default `limit` is 100 periods across all segments. You can request 1–200 periods, with up to 50 segments per response.
+
+Each segment includes its ID, roadway, reported update time, ordered `periods` and `omitted_periods`. `first_yellow_or_red` is the zero-based index of the first such condition in the returned periods, or null. [Read a forecast in an automation](winter.md#read-the-forecast).
 
 ## Get a traffic briefing
 
@@ -83,6 +135,25 @@ response_variable: traffic_report
 The blueprint shows **Entered the scope**, **Report changed**, **Left the scope**, and **Removed by UDOT**. The event values in YAML are the keys in the table above.
 
 A scope emits up to 200 individual changes across both feeds per refresh. If more changes occurred, `udot_utah_report_changes_skipped` includes the `config_entry_id` and `skipped` count. Take a fresh briefing from the loaded scope to reconcile what it currently contains.
+
+## Traffic changes
+
+Use `udot_utah_traffic_change` for changes to individual closures, reports, clocks and feed health. This event works alongside the original [record change event](#record-change-events). [Use a blueprint or build an automation](automations.md).
+
+| `kind` | Meaning |
+| --- | --- |
+| `closure_reported`, `closure_escalated` | A new closure report arrived, or a matched report gained a true full-closure flag. |
+| `closure_updated`, `closure_withdrawn` | A closure report changed, or its flag explicitly changed to false. |
+| `schedule_changed`, `window_started`, `window_ended` | An event or alert’s dates changed, or the clock crossed a published boundary. |
+| `priority_raised`, `priority_lowered` | An existing alert gained or lost a high-importance designation. |
+| `added`, `updated`, `stale` | Other report arrivals, edits and observations that cease to qualify as recent. |
+| `removed`, `left_scope` | An event or alert disappeared from the statewide data or moved outside your filters. |
+| `feed_failed`, `feed_recovered` | The feed lost or regained complete coverage. |
+| `overflow` | More than 200 changes occurred in one evaluation. Read `skipped` and request a new summary. |
+
+The first complete snapshot is silent. After an outage, `after_gap` identifies changes detected on recovery. Times indicate when Home Assistant evaluated the evidence. The event includes `schema_version`, `config_entry_id`, `source`, `record_id`, `kind`, `phase`, `previous_flag`, `current_flag`, `evaluated_at`, `updated_at` and `skipped`. Flags apply to full closures for events and high importance for alerts. A null field means the value was unavailable or inapplicable.
+
+One change per report takes precedence in each evaluation. New closures, escalations and raised priorities go first. Feed health covers all feeds. Record changes cover events, alerts, road conditions, signs, forecasts, stations, passes and plows. A feed change or overflow can have no record ID.
 
 ## Feed keys
 

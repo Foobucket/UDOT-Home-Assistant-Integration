@@ -9,11 +9,12 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import pairwise
-from math import atan2, cos, hypot, inf, isfinite, radians, sin
+from itertools import islice, pairwise
+from math import atan2, cos, hypot, inf, isfinite, radians, sin, sqrt
 from typing import Any, Never
 
-from .records import TrafficRecord, read_number
+from .definitions import FEEDS
+from .records import TrafficRecord, read_flag, read_number
 
 type Point = tuple[float, float]
 type Line = tuple[Point, ...]
@@ -301,9 +302,10 @@ class _Segment:
     dx: float
     dy: float
     length_squared: float
+    offset: float = 0.0
 
     @classmethod
-    def between(cls, start: Point, end: Point) -> _Segment:
+    def between(cls, start: Point, end: Point, offset: float = 0.0) -> _Segment:
         """Construct a line segment or a zero-length point surrogate."""
         dx, dy = end[0] - start[0], end[1] - start[1]
         box = (
@@ -312,7 +314,7 @@ class _Segment:
             max(start[0], end[0]),
             max(start[1], end[1]),
         )
-        return cls(start, end, box, dx, dy, dx * dx + dy * dy)
+        return cls(start, end, box, dx, dy, dx * dx + dy * dy, offset)
 
     def distance_squared(self, point: Point) -> float:
         """Measure distance to the closest point on this finite segment."""
@@ -345,10 +347,14 @@ class _Segment:
 def _segments(lines: Lines, local: _LocalMap) -> tuple[_Segment, ...]:
     """Project each distinct vertex once within its own line."""
     output: list[_Segment] = []
+    offset = 0.0
     for line in lines:
         points = tuple(map(local.project, line))
         pairs = pairwise(points) if len(points) > 1 else ((points[0], points[0]),)
-        output.extend(_Segment.between(start, end) for start, end in pairs)
+        for start, end in pairs:
+            part = _Segment.between(start, end, offset)
+            output.append(part)
+            offset += sqrt(part.length_squared)
     return tuple(output)
 
 
@@ -375,6 +381,20 @@ class _Index:
         pieces = tuple(sorted(segments, key=lambda part: part.box[axis] + part.box[axis + 2]))
         middle = len(pieces) // 2
         return cls(extent, children=(cls.build(pieces[:middle]), cls.build(pieces[middle:])))
+
+    def chainage(self, point: Point, best: tuple[float, float]) -> tuple[float, float]:
+        """Find nearest segment and along-route offset with stable ties at crossings."""
+        if _box_distance_squared(self.extent, point) > best[0]:
+            return best
+        for part in self.segments:
+            along = 0.0
+            if part.length_squared:
+                dot = (point[0] - part.start[0]) * part.dx + (point[1] - part.start[1]) * part.dy
+                along = max(0.0, min(part.length_squared, dot)) / sqrt(part.length_squared)
+            best = min(best, (part.distance_squared(point), part.offset + along))
+        for child in sorted(self.children, key=lambda c: _box_distance_squared(c.extent, point)):
+            best = child.chainage(point, best)
+        return best
 
     def nearest_squared(self, segment: _Segment, target: Box) -> float:
         """Find separation to route segments within the buffered report box."""
@@ -439,6 +459,8 @@ class Scope:
     direction: str | None
     is_unlocated_included: bool
     record_limit: int
+    route_order: bool = False
+    rules: Mapping[str, FeedRule] = field(default_factory=dict, hash=False)
     _map: _LocalMap | None = field(init=False, repr=False, compare=False)
     _route: _Index | None = field(init=False, repr=False, compare=False)
     _reference: Point = field(init=False, repr=False, compare=False)
@@ -514,6 +536,8 @@ class Scope:
             direction,
             is_unlocated_included,
             int(limit),
+            _switch(settings, "route_order"),
+            _rules(settings),
         )
 
     def _matches_metadata(self, record: TrafficRecord) -> bool:
@@ -582,3 +606,189 @@ class Scope:
                 ranked.append((distance, record))
         ranked.sort(key=lambda item: (item[0], item[1].source, _identifier_rank(item[1].identifier)))
         return tuple(record for _, record in ranked)
+
+    def distance_km(self, longitude: float, latitude: float) -> float | None:
+        """Measure to the nearest route segment or the configured ranking center."""
+        if self._map is None:
+            return None
+        point = self._map.project((longitude, latitude))
+        if self._route is not None:
+            return sqrt(self._route.nearest_point_squared(point, inf))
+        return hypot(point[0] - self._reference[0], point[1] - self._reference[1])
+
+    def _order(self, record: TrafficRecord) -> float:
+        """Project an anchor onto the nearest leg, breaking loop ties by route order."""
+        if not self._map or not self._route:
+            return inf
+        if record.longitude is not None and record.latitude is not None:
+            point = (record.longitude, record.latitude)
+        elif record.geometry:
+            point = record.geometry[0][0]
+        else:
+            return inf
+        x, y = self._map.project(point)
+        # The index visits only branches capable of improving the current answer.
+        return self._route.chainage((x, y), (inf, inf))[1]
+
+    def project(
+        self, source: str, records: Sequence[TrafficRecord]
+    ) -> tuple[tuple[TrafficRecord, ...], tuple[TrafficRecord, ...]]:
+        """Apply feed filters before selection. Missing favorites keep their slots."""
+        rule = self.rules.get(source)
+        scope = rule.coverage if rule else self
+        matches = scope.select(records)
+        if rule:
+            matches = tuple(r for r in matches if rule.accepts(r))
+        if self.route_order and scope._route:
+            matches = tuple(sorted(matches, key=scope._order))
+        if not rule:
+            return matches, matches[: self.record_limit]
+        by_id = {r.identifier: r for r in matches}
+        pinned = (by_id[x] for x in rule.pins if x in by_id)
+        rest = (r for r in matches if r.identifier not in rule.pins)
+        return matches, (*pinned, *islice(rest, rule.limit - len(rule.pins)))
+
+    def views_for(self, identifier: str) -> tuple[str, ...]:
+        """Return an explicit view selection, or an empty tuple for all views."""
+        rule = self.rules.get("cameras")
+        return rule.pins.get(identifier, ()) if rule else ()
+
+
+def _terms(value: Any, maximum: int = 64) -> tuple[str, ...]:
+    """Validate short, distinct strings without coercing opaque IDs to numbers."""
+    if (
+        not isinstance(value, (list, tuple))
+        or len(value) > maximum
+        or any(not isinstance(v, str) or not v.strip() or len(v) > 256 or not v.isprintable() for v in value)
+        or len(set(value)) != len(value)
+    ):
+        raise ValueError("Invalid filter choices")
+    return tuple(value)
+
+
+def _mile(value: object) -> float | None:
+    """Accept only a plain posted mile or MP number, never arbitrary embedded digits."""
+    match = re.fullmatch(r"\s*(?:MP\s*)?(\d{1,5}(?:\.\d+)?)\s*", str(value), re.I)
+    return float(match[1]) if match else None
+
+
+@dataclass(frozen=True, slots=True)
+class FeedRule:
+    """Additional criteria for one feed, compiled once when the scope changes."""
+
+    coverage: Scope
+    limit: int
+    pins: Mapping[str, tuple[str, ...]]
+    strict: bool
+    full_only: bool
+    events: frozenset[str]
+    severities: frozenset[str]
+    regions: frozenset[str]
+    miles: tuple[float, float] | None
+
+    def accepts(self, report: TrafficRecord) -> bool:
+        """Require explicit evidence for positively selected event and region criteria."""
+        fields = report.attributes
+        if self.strict:
+            if self.coverage.roads and not report.roadway:
+                return False
+            if (
+                self.coverage.direction
+                and report.source in _TRAVEL_DIRECTION_SOURCES
+                and _direction_key(report.direction or "") not in _DIRECTION
+            ):
+                return False
+        if self.full_only and read_flag(fields.get("is_full_closure")) is not True:
+            return False
+        for key, choices in (("event_type", self.events), ("severity", self.severities)):
+            if choices and str(fields.get(key) or "unknown").casefold() not in choices:
+                return False
+        if self.regions:
+            regions = fields.get("regions")
+            if not isinstance(regions, tuple) or not any(str(r).casefold() in self.regions for r in regions):
+                return False
+        if self.miles is None:
+            return True
+        # A range without a road is ambiguous, even for otherwise permissive filters.
+        a, b = (_mile(fields.get(k)) for k in ("mp_start", "mp_end"))
+        points = [v for v in (a, b) if v is not None]
+        return bool(
+            report.roadway and points and min(points) <= self.miles[1] and max(points) >= self.miles[0]
+        )
+
+
+_GEOGRAPHY = {"mode", "latitude", "longitude", "radius_mi", "radius_km", "corridor", "buffer_mi", "buffer_km"}
+_COMMON = {"roads", "direction", "is_unlocated_included"}
+_EVENT = {"event_types", "severities", "full_closures_only", "mileposts"}
+
+
+def _switch(values: Mapping[str, Any], key: str, default: bool = False) -> bool:
+    """Boolean settings must be explicit, including in imported configuration."""
+    result = values.get(key, default)
+    if not isinstance(result, bool):
+        raise ValueError("Expected a switch")
+    return result
+
+
+def _rules(options: Mapping[str, Any]) -> dict[str, FeedRule]:
+    """Compile per-feed settings without letting a missing mode widen coverage."""
+    overrides = options.get("feed_options", {})
+    if not isinstance(overrides, Mapping) or set(overrides) - FEEDS.keys():
+        raise ValueError("Invalid feed overrides")
+    rules = {}
+    for source, raw in overrides.items():
+        keys = _GEOGRAPHY | _COMMON | {"limit", "pins", "strict"}
+        if source == "events":
+            keys |= _EVENT
+        if source == "alerts":
+            keys.add("regions")
+        if not isinstance(raw, Mapping) or set(raw) - keys:
+            raise ValueError("Unsupported feed setting")
+        inherited = {k: v for k, v in options.items() if k in _COMMON | {"record_limit"}}
+        if "mode" not in raw:
+            if _GEOGRAPHY.intersection(raw):
+                raise ValueError("Select a coverage type first")
+            inherited.update({k: v for k, v in options.items() if k in _GEOGRAPHY})
+        inherited.update(raw)
+        coverage = Scope.create(inherited)
+        limit = raw.get("limit", coverage.record_limit)
+        entries = raw.get("pins", [])
+        if (
+            type(limit) is not int
+            or not 1 <= limit <= 200
+            or not isinstance(entries, (list, tuple))
+            or len(entries) > limit
+        ):
+            raise ValueError("Invalid limit or too many favorites")
+        pins = {}
+        for pin in entries:
+            if not isinstance(pin, Mapping) or set(pin) - {"id", "views"}:
+                raise ValueError("Invalid favorite")
+            key = _terms([pin.get("id")])[0]
+            views = _terms(pin.get("views", []))
+            if key in pins or (views and source != "cameras"):
+                raise ValueError("Invalid favorite view")
+            pins[key] = views
+        miles = None
+        if "mileposts" in raw:
+            pair = raw["mileposts"]
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2 or len(coverage.roads) != 1:
+                raise ValueError("Select one road and two mileposts")
+            low, high = sorted(_bounded(x, "milepost", 0, 99999) for x in pair)
+            miles = (low, high)
+        events, severities, regions = (
+            frozenset(t.casefold() for t in _terms(raw.get(k, [])))
+            for k in ("event_types", "severities", "regions")
+        )
+        rules[source] = FeedRule(
+            coverage,
+            limit,
+            pins,
+            _switch(raw, "strict"),
+            _switch(raw, "full_closures_only"),
+            events,
+            severities,
+            regions,
+            miles,
+        )
+    return rules

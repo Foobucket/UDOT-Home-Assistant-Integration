@@ -2,50 +2,30 @@
 
 # Security and privacy
 
-[Report a vulnerability](#report-a-vulnerability) · [Protect your developer key](#protect-your-developer-key) · [Share diagnostics safely](#share-diagnostics-safely)
+[Report a vulnerability](#report-a-vulnerability) · [Replace a key](#protect-your-developer-key) · [Share diagnostics safely](#share-diagnostics-safely) · [Permissions and data retention](docs/security.md)
 
 ## Report a vulnerability
 
-Use **Report a vulnerability** on the repository’s Security page if GitHub offers
-the private form. If the form is unavailable, open an issue asking for a private
-contact and keep the vulnerability details for that channel. Include the affected
-versions, impact, and reproduction steps in the private report. [Repository security](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/security)
+Use **Report a vulnerability** on the [repository security page](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/security) when available. If the private form is missing, [open an issue](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/issues) asking for a private security contact. Keep the details out of public issues, discussions and pull requests. [GitHub’s private reporting guide](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)
 
-For a regular bug, include your UDOT Utah and Home Assistant versions, the
-affected feed, what happened, and steps to reproduce it. Attach reviewed
-diagnostics where useful. [GitHub Issues](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/issues)
+In the private report, include your UDOT Utah and Home Assistant versions, the affected feature, the permissions needed, what information or action became available, and the smallest set of steps that reproduces the problem. Use an invented route, dummy credentials and a local test destination. Leave out real keys, camera links, access tokens, private exports and backups.
 
 ## Protect your developer key
 
-Enter your UDOT Traffic developer key in the Home Assistant integration form.
-Home Assistant stores it in the configuration entry. Treat backups, request
-URLs, and screenshots that contain the key as sensitive.
+Enter your UDOT Traffic key in the integration setup form. Home Assistant stores it in each configuration entry that uses it. Keep full request URLs private. The UDOT metadata API takes the key in a query parameter, which can appear in network logs.
 
-If a key is exposed, replace it through your UDOT account. Then update Home
-Assistant using the option for your situation.
+**If you exposed a key**, arrange to replace it and revoke the old one through UDOT. Removing a public post or deleting the integration cannot invalidate a copied credential.
 
-| Situation | What to do |
+| Situation | What to do in Home Assistant |
 | --- | --- |
-| UDOT rejects the old key | Follow the repair prompt. It updates all scopes sharing the rejected key on this Home Assistant installation. |
-| UDOT still accepts the old key | Open **Reconfigure** on a scope and select **Also update other scopes that use the current key** when entering the replacement. |
-| The key is used on more than one installation | Update each Home Assistant installation separately. |
+| UDOT rejects the key | Follow the repair prompt. It updates all scopes sharing that key on this installation. |
+| UDOT still accepts the key | Open **Reconfigure**, enter the replacement and select **Also update other scopes that use the current key**. |
+| Other installations or applications use the key | Update each separately. Confirm that each feed recovers and the old key has been revoked. |
 
-Camera snapshots use a separate session without the developer key. The integration
-accepts HTTPS image URLs from the two UDOT Traffic hostnames and checks redirects,
-file sizes, raster headers, and dimensions. Treat a camera link copied from Home
-Assistant as private. It may contain a token that grants access to the image.
+If a notification went to the wrong device, disable the profile and review any scripts, automations or groups that can forward messages. Check delivered copies on the device. For a leaked Home Assistant session or camera link, restrict access through Home Assistant as well. Replacing the UDOT key only affects metadata requests.
 
 ## Share diagnostics safely
 
-Integration diagnostics show feed names, the configured radius or corridor buffer
-in the scope’s units, record and entity counts, fetch times, and retry timing. They omit the
-developer key, route, center coordinates, and raw feed payloads. Review diagnostics
-and screenshots before attaching them to an issue. Dashboards and automation traces
-can contain local travel details. Entity names can include a road, a camera location,
-or part of an advisory. Check those labels before sharing screenshots.
+For ordinary bugs, [open an issue](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/issues) with versions, affected feeds, approximate time and time zone, expected behavior and actual results. Start with **Feed available**, **Last successful update** and the relevant count. Review any diagnostics file before sharing it.
 
-The briefing, report, and GeoJSON actions can return scoped travel details beyond
-the individual entities on a dashboard. User calls require Home Assistant
-administrator access, and automations running in system context can call the
-actions. Limit access to any scripts, automations, or destinations that publish
-their responses. [Action permissions and examples](docs/user-guide.md#get-a-briefing-or-export-geometry)
+Remove scope names, road names, map pins, device names, account details and URLs from screenshots and logs. Automation traces and action responses can reveal more than a dashboard shows. [See what diagnostics contain and how to collect evidence safely](docs/security.md#prepare-a-support-report).

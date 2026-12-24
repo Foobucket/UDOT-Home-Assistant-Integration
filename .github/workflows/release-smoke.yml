@@ -4,7 +4,7 @@ name: Release archive smoke test
 
 on:
   push:
-    branches: [main]
+    branches: [main, release/v2.0.0]
   release:
     types: [published]
   workflow_dispatch:
@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 10
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      HA_VERSION: '2026.12.0'
+      HA_VERSION: '2026.12.3'
     steps:
       - name: Download the exact GitHub source ZIP
         timeout-minutes: 2
@@ -124,6 +124,10 @@ jobs:
           metadata = json.loads(archive.read("hacs.json"))
           assert metadata["name"] == "UDOT Utah" and metadata.get("zip_release", False) is False
           assert AwesomeVersion(metadata["homeassistant"]) <= AwesomeVersion(__version__)
+          if project_version.startswith("2."):
+              assert AwesomeVersion("2026.12.2") < AwesomeVersion(metadata["homeassistant"])
+              assert archive.read(f"{component_path}/www/panel.js")
+              assert archive.read(f"{component_path}/www/loader.js")
           archive.extract_directory(component_path, str(component))
           _check_loadable_manifest(component, domain)
           manifest = json.loads((component / "manifest.json").read_text(encoding="utf-8"))

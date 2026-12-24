@@ -4,6 +4,32 @@
 
 [Overview](README.md) · [Installation](docs/installation.md) · [All releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
 
+## 2.0.0-rc.1
+
+**Requires Home Assistant 2026.12.3 or newer.** Make a full backup and save a copy off the host before upgrading. This opt-in candidate raises the minimum Core version. Keep your existing scopes, names, entity IDs and unit overrides. Review any copied dashboards and blueprints separately. Notifications stay off until you enable a profile. [Upgrade and restore](docs/upgrading.md)
+
+### Plan the drive
+
+- Choose a setup preset, reuse a saved key and preview cached results. Follow a zone, draw a corridor or filter one road by posted mileposts. Set limits and favorites separately for each feed.
+- Add a dashboard card, six dashboard examples and a sidebar with trip comparisons, a local route diagram and a camera gallery. [Dashboard guide](docs/dashboards.md)
+- Request a departure briefing, compare two to four saved trips or inspect forecast periods. See reported closures beyond the individual record limit and recent winter observations. [Actions](docs/actions.md) · [Winter reports](docs/winter.md)
+- See when Home Assistant last retrieved a camera still and whether consecutive downloads were identical.
+
+### Choose when to hear from UDOT Utah
+
+- Set up private profiles with English or Spanish messages, quiet hours, digests, conditions, snoozes and per-destination delivery limits. Preview a sample without sending it. [Personal alerts](docs/notifications.md)
+- React to separate incident transitions and scheduled windows. The existing closure and report-change blueprints remain available. [Automations and voice](docs/automations.md)
+
+### Reliability and privacy
+
+- Rotate request starts across credentials, honor longer provider pauses and reuse a single bounded public camera cache.
+- Move calendar sorting, feed comparisons and report differences to workers. Share the same selection rules between previews and saved trips.
+- Reject stale edits, keep route geometry out of shareable presets and verify a recipient’s permissions before delivery. [Security and privacy](docs/security.md)
+
+### Field testing
+
+Use a disposable system for this preview. Real Companion app delivery, independent first-use trials and a complete host backup restoration still need verification. [Field checklist](docs/qualification.md)
+
 ## 1.4.0
 
 **Upgrading from 1.3.x** keeps your scopes, entity IDs, and custom names. If a template looks for a specific display name, [check the new labels](docs/entities.md#after-an-update). If you copied the dashboard or a blueprint, back up your edits and [update your copy](docs/user-guide.md#use-the-included-examples) to get the changes.

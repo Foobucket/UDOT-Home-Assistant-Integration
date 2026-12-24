@@ -17,7 +17,7 @@ from .definitions import DOMAIN
 from .gateway import AuthError, FeedSnapshot
 from .names import LabelKey, selected_labels
 from .records import TrafficRecord
-from .reports import get_public_value, get_source_flag
+from .reports import ReportWindow, get_public_value, get_report_windows, get_source_flag
 from .runtime import GatewayLease
 from .scope import Scope
 from .units import uses_metric
@@ -39,6 +39,11 @@ class ScopeFeed:
     selected: tuple[TrafficRecord, ...]
     selected_by_id: Mapping[str, TrafficRecord]
     labels: Mapping[LabelKey, str] = field(default_factory=dict)
+    windows: tuple[tuple[TrafficRecord, ReportWindow], ...] = ()
+    boundaries: tuple[datetime, ...] = ()
+    baseline: Mapping[str, TrafficRecord] | None = None
+    transitions: tuple[tuple[TrafficRecord, str], ...] = ()
+    overflow: int = 0
 
     @property
     def is_available(self) -> bool:
@@ -55,17 +60,38 @@ def _project(
         prior = previous.get(source)
         if prior is not None and prior.snapshot.records is snapshot.records:
             # A cache hit or an unsuccessful poll cannot change geographic membership.
-            result[source] = prior if prior.snapshot is snapshot else replace(prior, snapshot=snapshot)
+            if prior.snapshot is snapshot:
+                result[source] = prior
+            else:
+                reused = replace(prior, snapshot=snapshot, transitions=(), overflow=0)
+                result[source] = (
+                    _with_changes(reused, prior)
+                    if source in _EVENT_SOURCES and not prior.is_available
+                    else reused
+                )
             continue
-        matches = scope.select(snapshot.records)
-        selected = matches[: scope.record_limit]
-        result[source] = ScopeFeed(
+        matches, selected = scope.project(source, snapshot.records)
+        windows = (
+            tuple(
+                sorted(
+                    ((r, w) for r in matches for w in get_report_windows(r)),
+                    key=lambda pair: (pair[1].start, pair[1].end, pair[0].title, pair[0].identifier),
+                )
+            )
+            if source in _EVENT_SOURCES
+            else ()
+        )
+        boundaries = tuple(sorted({day for _, w in windows for day in (w.start, w.end)}))
+        current = ScopeFeed(
             snapshot,
             matches,
             selected,
             MappingProxyType({r.identifier: r for r in selected}),
             selected_labels(selected),
+            windows,
+            boundaries,
         )
+        result[source] = _with_changes(current, prior) if source in _EVENT_SOURCES else current
     return result
 
 
@@ -85,6 +111,40 @@ def _has_changed(old: TrafficRecord, new: TrafficRecord) -> bool:
     return any(
         old.attributes.get(key) != new.attributes.get(key)
         for key in (old.attributes.keys() | new.attributes.keys()) - _CLOCK_FIELDS
+    )
+
+
+def _with_changes(feed: ScopeFeed, prior: ScopeFeed | None) -> ScopeFeed:
+    """Compare against the last complete scoped set in the projection worker."""
+    previous = prior.baseline if prior else None
+    if not feed.is_available:
+        return replace(feed, baseline=previous)
+    matches = {record.identifier: record for record in feed.matches}
+    if previous is None:
+        return replace(feed, baseline=MappingProxyType(matches))
+
+    # A departure from the scope need not be a statewide withdrawal.
+    departures = previous.keys() - matches.keys()
+    statewide = {r.identifier for r in feed.snapshot.records} if departures else set()
+    arrivals = (
+        (r, "added" if key not in previous else "updated")
+        for key, r in matches.items()
+        if key not in previous or _has_changed(previous[key], r)
+    )
+    exits = (
+        (previous[key], "left_scope" if key in statewide else "removed")
+        for key in previous
+        if key in departures
+    )
+    transitions: list[tuple[TrafficRecord, str]] = []
+    overflow = 0
+    for change in chain(arrivals, exits):
+        if len(transitions) < REPORT_EVENT_LIMIT:
+            transitions.append(change)
+        else:
+            overflow += 1
+    return replace(
+        feed, baseline=MappingProxyType(matches), transitions=tuple(transitions), overflow=overflow
     )
 
 
@@ -119,7 +179,6 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
         self._force = False
         self.unloading = False
         self.needs_initial_refresh = False
-        self._seen: dict[str, dict[str, TrafficRecord]] = {}
         self._last_diff: dict[str, FeedSnapshot] = {}
 
     def get_feed(self, source: str) -> ScopeFeed | None:
@@ -200,35 +259,13 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
             self._last_diff[source] = feed.snapshot
             if last is not None and last.records is feed.snapshot.records:
                 continue
-            previous = self._seen.get(source)
-            matches = {record.identifier: record for record in feed.matches}
-            if previous is None:
-                self._seen[source] = matches
-                continue
-
-            # A report can move outside the radius. A removal requires it to disappear
-            # from a complete statewide snapshot, not just from the scoped selection.
-            departures = previous.keys() - matches.keys()
-            statewide = {r.identifier for r in feed.snapshot.records} if departures else set()
-            arrivals_and_edits = (
-                (key, "added" if key not in previous else "updated")
-                for key, r in matches.items()
-                if key not in previous or _has_changed(previous[key], r)
-            )
-            exits = (
-                (key, "left_scope" if key in statewide else "removed")
-                for key in previous
-                if key in departures
-            )
-            # Re-entry is a new addition. Once outside, a record is no longer
-            # monitored and cannot produce a second departure or a later removal.
-            self._seen[source] = matches
-            for key, kind in chain(arrivals_and_edits, exits):
+            omitted += feed.overflow
+            for record, kind in feed.transitions:
                 if remaining == 0:
                     omitted += 1
                     continue
                 remaining -= 1
-                record = matches[key] if key in matches else previous[key]
+                key = record.identifier
                 flag = "is_full_closure" if source == "events" else "high_importance"
                 self.hass.bus.async_fire(
                     REPORT_CHANGED,

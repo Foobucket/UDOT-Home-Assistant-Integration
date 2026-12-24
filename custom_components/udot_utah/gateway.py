@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -29,7 +30,7 @@ VALIDATION_FEED = "alerts"
 DEFAULT_PAUSE_SECONDS = 60
 INITIAL_RETRY_SECONDS = 30
 MAX_RETRY_SECONDS = 300
-MAX_PROVIDER_PAUSE_SECONDS = 900
+MAX_PROVIDER_PAUSE_SECONDS = 7 * 86400
 KEY_TRUST_SECONDS = 600
 MIN_FORCED_AGE_SECONDS = 30
 
@@ -116,20 +117,25 @@ class _FeedSlot:
     completed_at: float = -1.0
     due_at: float = -1.0
 
-    def publish(self, parsed: ParsedFeed, current: float, ttl: int) -> None:
-        """Make valid rows usable without treating an incomplete array as authoritative."""
+    def merged(self, parsed: ParsedFeed) -> tuple[TrafficRecord, ...]:
+        """Compare large immutable tuples and merge partial observations off the loop."""
         previous = self.snapshot
-        received = datetime.now(UTC)
-        is_complete = parsed.rejected_rows == 0
         records = parsed.records
-        if not is_complete:
+        if parsed.rejected_rows:
             # Retain the last complete array and overlay only this observation.
             # Merging previous partial overlays would accumulate IDs unboundedly.
             retained = {record.identifier: record for record in self.authoritative_records}
             retained.update((record.identifier, record) for record in records)
             records = tuple(retained.values())
-        if previous.records == records:
-            records = previous.records
+        return previous.records if previous.records == records else records
+
+    def publish(
+        self, parsed: ParsedFeed, records: tuple[TrafficRecord, ...], current: float, ttl: int
+    ) -> None:
+        """Commit a prepared generation atomically after rechecking authentication."""
+        previous = self.snapshot
+        received = datetime.now(UTC)
+        is_complete = parsed.rejected_rows == 0
         if is_complete:
             self.authoritative_records = records
         self.snapshot = FeedSnapshot(
@@ -251,45 +257,71 @@ def _parse_feed(source: str, body: bytearray, retry_after: str | None) -> Parsed
         raise FeedError("UDOT returned invalid JSON metadata") from None
 
 
+@dataclass(eq=False, slots=True)
+class _Ticket:
+    """A single paced start, ordered by urgency within a credential."""
+
+    validation: bool
+    deadline: float
+    ready: asyncio.Event = field(default_factory=asyncio.Event)
+
+
 class RequestBudget:
-    """Pace requests and honor throttles across credentials in one HA instance."""
+    """Round-robin across active credentials, allowing a fast but bounded key check."""
 
     def __init__(self) -> None:
-        """Let validation take the next available start without changing the quota."""
+        """No timer task outlives the caller that reserves a start."""
         self.next_start = -1.0
         self.pause_until = -1.0
-        self._key_checks = 0
-        self._normal_turn = asyncio.Event()
-        self._normal_turn.set()
+        self._queues: OrderedDict[object, list[_Ticket]] = OrderedDict()
+        self._last_check = False
+
+    @property
+    def waiting(self) -> int:
+        """Report pressure without disclosing credentials or their names."""
+        return sum(map(len, self._queues.values()))
 
     def pause(self, seconds: float) -> None:
-        """Apply a bounded provider quiet period to all waiting metadata work."""
+        """Store an absolute monotonic deadline. Polls fail fast during long pauses."""
         now = asyncio.get_running_loop().time()
         self.pause_until = max(self.pause_until, now + min(seconds, MAX_PROVIDER_PAUSE_SECONDS))
 
-    async def async_reserve(self, *, is_key_check: bool) -> None:
-        """Reserve an eligible start atomically on the loop, without sleeping inside a lock."""
+    def _head(self) -> _Ticket:
+        """Age slower feeds to the front even when events are continuously forced."""
+        if not self._last_check:
+            for group in self._queues.values():
+                for ticket in group:
+                    if ticket.validation:
+                        return ticket
+        return min(next(iter(self._queues.values())), key=lambda t: t.deadline)
+
+    async def async_reserve(self, *, is_key_check: bool, owner: object = None, priority: int = 0) -> None:
+        """Only the head waits on the clock. A newly arrived validation can take its turn."""
         loop = asyncio.get_running_loop()
-        if is_key_check:
-            self._key_checks += 1
-            self._normal_turn.clear()
+        ticket = _Ticket(is_key_check, loop.time() + priority)
+        self._queues.setdefault(owner, []).append(ticket)
         try:
             while True:
                 now = loop.time()
                 if now < self.pause_until:
                     raise _ProviderPause(RATE_PAUSED)
-                if self._key_checks and not is_key_check:
-                    await self._normal_turn.wait()
+                if self._head() is not ticket:
+                    ticket.ready.clear()
+                    await ticket.ready.wait()
                 elif (delay := self.next_start - now) > 0:
                     await asyncio.sleep(delay)
                 else:
                     self.next_start = now + REQUEST_SPACING_SECONDS
+                    self._last_check = is_key_check
+                    self._queues.move_to_end(owner)
                     return
         finally:
-            if is_key_check:
-                self._key_checks -= 1
-                if not self._key_checks:
-                    self._normal_turn.set()
+            group = self._queues[owner]
+            group.remove(ticket)
+            if not group:
+                del self._queues[owner]
+            if self._queues:
+                self._head().ready.set()
 
 
 class TrafficGateway:
@@ -327,6 +359,7 @@ class TrafficGateway:
         """Return timing and retry counts without exposing identity or request data."""
         now = asyncio.get_running_loop().time()
         return {
+            "waiting_requests": self._budget.waiting,
             "provider_pause_remaining_s": max(0, round(self._budget.pause_until - now, 1)),
             "is_key_rejected": self._is_key_rejected,
             "sources": {
@@ -395,6 +428,7 @@ class TrafficGateway:
                 return slot.snapshot
             try:
                 parsed = await self._async_read(name, is_key_check=is_key_check)
+                records = await asyncio.to_thread(slot.merged, parsed)
             except AuthError:
                 self._reject_key()
                 raise
@@ -409,7 +443,7 @@ class TrafficGateway:
                     raise AuthError(AUTH_REJECTED)
                 self._is_key_rejected = False
                 self._key_confirmed_at = loop.time()
-                slot.publish(parsed, self._key_confirmed_at, FEEDS[name].interval)
+                slot.publish(parsed, records, self._key_confirmed_at, FEEDS[name].interval)
             return slot.snapshot
 
     def _reject_key(self) -> None:
@@ -425,7 +459,9 @@ class TrafficGateway:
         """Retry transient HTTP failures and remember any pause immediately."""
         for attempt in range(MAX_ATTEMPTS):
             try:
-                await self._budget.async_reserve(is_key_check=is_key_check)
+                await self._budget.async_reserve(
+                    is_key_check=is_key_check, owner=self, priority=min(60, FEEDS[name].interval // 10)
+                )
                 if self._is_key_rejected and not is_key_check:
                     raise AuthError(AUTH_REJECTED)
                 body, retry_after = await self._async_request(name)

@@ -1,0 +1,81 @@
+# Copyright 2026 - Foobucket
+
+title: Integration health
+views:
+  - title: Integration health
+    path: integration-health
+    icon: mdi:heart-pulse
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: markdown
+            title: Feed coverage
+            content: |-
+              {%- set rows = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.traffic_summary', 'defined')
+                | selectattr('attributes.traffic_summary', 'in', ["feed_available"])
+                | sort(attribute='name') -%}
+              {% if rows %}
+              | Trip and feed | Coverage |
+              | --- | --- |
+              {% for item in rows[:24] -%}
+              | {{ item.name | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} | {{ {'on':'Available','off':'No complete download'}.get(item.state, 'Unknown') }} |
+              {% endfor %}
+              {% if rows | count > 24 %}Showing 24 of {{ rows | count }} rows.{% endif %}
+
+              Check the last successful fetch on the feed device before leaving.
+              {% else %}
+              Check that these feeds are enabled. Disabled and missing feeds cannot report current conditions.
+              {% endif %}
+          - type: markdown
+            title: Latest completed downloads
+            content: |-
+              {%- set rows = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.device_class', 'defined')
+                | selectattr('attributes.device_class', 'eq', 'timestamp')
+                | rejectattr('attributes.traffic_summary', 'defined')
+                | sort(attribute='name') -%}
+              {% if rows %}
+              | Feed | Local time |
+              | --- | --- |
+              {% for item in rows[:24] -%}
+              | {{ item.name | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} | {{ as_local(as_datetime(item.state)).strftime('%a %b %d, %I:%M %p') if as_datetime(item.state, none) is not none else item.state | e }} |
+              {% endfor %}
+              {% if rows | count > 24 %}Showing 24 of {{ rows | count }} rows.{% endif %}
+
+              A successful download can precede a later failure. Review Repairs in Settings before requesting another refresh.
+              {% else %}
+              Check the feed devices for last successful fetch sensors.
+              {% endif %}
+      - type: grid
+        cards:
+          - type: markdown
+            title: Matches and individual records
+            content: |-
+              {%- set rows = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.traffic_summary', 'defined')
+                | selectattr('attributes.traffic_summary', 'in', ["matching_records"])
+                | sort(attribute='name') -%}
+              {% if rows %}
+              | Trip and feed | Total | Selected |
+              | --- | --- | --- |
+              {% for item in rows[:24] -%}
+              | {{ item.name | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} | {{ {'on':'Yes','off':'No','unknown':'Unknown','unavailable':'Unavailable'}.get(item.state, item.state) | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} {{ item.attributes.get('unit_of_measurement', '') | e }} | {{ item.attributes.get('selected_records') if item.attributes.get('selected_records') is not none else '—' }} |
+              {% endfor %}
+              {% if rows | count > 24 %}Showing 24 of {{ rows | count }} rows.{% endif %}
+
+              Totals include every match in each trip. A report may match multiple trips.
+              {% else %}
+              Enable a relevant feed to see counts for each trip.
+              {% endif %}
+          - type: markdown
+            title: Recovery
+            content: |-
+              Check **Settings → Devices & services → UDOT Utah** for reauthentication or a retry.
+              Wait for a scheduled refresh after throttling. More requests can prolong the outage.
+
+              Keep developer keys private. Review diagnostics before sharing them.
+
+              *Data provided by the Utah Department of Transportation.*

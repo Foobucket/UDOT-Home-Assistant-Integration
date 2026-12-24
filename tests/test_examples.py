@@ -23,6 +23,7 @@ _ROOT = Path(__file__).parents[1]
     [
         ("closure-notification", {"closure_entity": "binary_sensor.commute_full_closure_reported"}),
         ("record-changes", {"scope_entry": "test-scope", "user_actions": [{"delay": 1}]}),
+        ("traffic-change", {"scope_entry": "test-scope", "user_actions": [{"delay": 1}]}),
     ],
 )
 async def test_automation_examples(hass, filename, inputs):

@@ -12,9 +12,11 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 
 from .definitions import DOMAIN, FEEDS
-from .gateway import AuthError, FeedError
+from .gateway import RATE_PAUSED, AuthError, FeedError
+from .options import EXTRAS, PRESETS, validate_options
 from .runtime import acquire_gateway
 from .scope import MAX_CORRIDOR_TEXT, SCOPE_DISTANCES, Scope, ScopeInputError
+from .studio import preview, zone_options
 from .units import FOLLOW_HOME_ASSISTANT, UNIT_CHOICES, UNIT_SYSTEM, unit_preference, uses_metric
 
 _UNITS = selector.SelectSelector(
@@ -64,13 +66,24 @@ def _scope_schema(
             except ValueError:
                 pass  # Provide an editable default if the stored distance was invalid.
         fields[probatio.Required(key, default=default)] = _number(*distance.bounds(metric))
+    if mode == "radius":
+        fields[probatio.Optional("zone", description={"suggested_value": values.get("zone")})] = (
+            selector.EntitySelector(selector.EntitySelectorConfig(domain="zone"))
+        )
     fields.update(
         {
+            probatio.Required(
+                "enhanced_ui", default=values.get("enhanced_ui", True)
+            ): selector.BooleanSelector(),
+            probatio.Required(
+                "trip_summaries", default=values.get("trip_summaries", not is_existing_mode)
+            ): selector.BooleanSelector(),
             probatio.Required(
                 "sources", default=values.get("sources", list(_DEFAULT_SOURCES))
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
-                    options=[selector.SelectOptionDict(value=k, label=f.name) for k, f in FEEDS.items()],
+                    options=list(FEEDS),
+                    translation_key="source",
                     multiple=True,
                 )
             ),
@@ -146,7 +159,14 @@ def _settings(
         # line. Enforce the same limit that applies when this entry reloads.
         if len(values["corridor"]) > MAX_CORRIDOR_TEXT:
             return values, "corridor_too_large"
-    return values, None
+    if previous:
+        for name in EXTRAS - {"zone"}:
+            if name in previous:
+                values.setdefault(name, previous[name])
+    try:
+        return validate_options(values), None
+    except ValueError, TypeError:
+        return values, "invalid_scope"
 
 
 async def _check_key(hass: HomeAssistant, key: str) -> str | None:
@@ -164,8 +184,8 @@ async def _check_key(hass: HomeAssistant, key: str) -> str | None:
         await lease.gateway.async_validate()
     except AuthError:
         return "invalid_auth"
-    except FeedError:
-        return "cannot_connect"
+    except FeedError as err:
+        return "throttled" if str(err) == RATE_PAUSED else "cannot_connect"
     except Exception as err:
         _LOGGER.error("Unexpected UDOT credential check failure (%s)", type(err).__name__)
         return "unknown"
@@ -188,7 +208,10 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Retain only the inputs needed to complete this flow."""
         self._key = ""
+        self._preview = False
+        self._pending: dict[str, Any] = {}
         self._title = _TITLE
+        self._preset = "nearby"
         self._mode = "radius"
         self._units = FOLLOW_HOME_ASSISTANT
         self._metric = False
@@ -197,12 +220,40 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Verify the key before collecting potentially lengthy route geometry."""
         error = None
+        reusable = {
+            entry.entry_id: entry
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+            if _stored_key(entry.data)
+        }
+        fields: dict[Any, Any] = {_KEY: _PASSWORD}
+        if reusable:
+            fields = {
+                probatio.Optional(probatio.Secret("api_key")): _PASSWORD,
+                probatio.Optional("reuse"): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            selector.SelectOptionDict(value=k, label=e.title) for k, e in reusable.items()
+                        ]
+                    )
+                ),
+            }
         if user_input is not None:
             self._title = user_input.get("title", "").strip() or _TITLE
             self._mode = user_input.get("mode", "radius")
             self._units = user_input.get(UNIT_SYSTEM, FOLLOW_HOME_ASSISTANT)
-            key = user_input["api_key"].strip()
-            if self._mode not in _MODES or self._units not in UNIT_CHOICES:
+            self._preset = user_input.get("preset", "nearby")
+            if self._preset == "statewide":
+                self._mode = "statewide"
+            self._preview = user_input.get("preview", False)
+            key = user_input.get("api_key", "").strip()
+            if reuse := user_input.get("reuse"):
+                key = _stored_key(reusable[reuse].data) if not key and reuse in reusable else ""
+            if (
+                self._mode not in _MODES
+                or self._units not in UNIT_CHOICES
+                or not self._title.isprintable()
+                or len(self._title) > 80
+            ):
                 error = "invalid_scope"
             elif not (error := await _check_key(self.hass, key)):
                 self._key = key
@@ -213,7 +264,11 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"registration_url": "https://www.udottraffic.utah.gov/developers/doc"},
             data_schema=probatio.Schema(
                 {
-                    _KEY: _PASSWORD,
+                    **fields,
+                    probatio.Required("preview", default=False): selector.BooleanSelector(),
+                    probatio.Required("preset", default="nearby"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(options=list(PRESETS), translation_key="preset")
+                    ),
                     probatio.Required("title", default=self._title): selector.TextSelector(),
                     probatio.Required("mode", default=self._mode): _MODE,
                     probatio.Required(UNIT_SYSTEM, default=self._units): _UNITS,
@@ -230,13 +285,47 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
                 _settings, self._mode, user_input, self._units, self._metric
             )
             if not error:
-                return self.async_create_entry(
-                    title=self._title, data={"api_key": self._key}, options=options
-                )
+                try:
+                    options = zone_options(self.hass, options)
+                except ValueError:
+                    error = "invalid_scope"
+                else:
+                    if self._preview:
+                        self._pending = options
+                        return await self.async_step_preview()
+                    return self.async_create_entry(
+                        title=self._title, data={"api_key": self._key}, options=options
+                    )
         return self.async_show_form(
             step_id="scope",
-            data_schema=_scope_schema(self.hass, self._mode, user_input or {}, self._metric),
+            data_schema=_scope_schema(
+                self.hass, self._mode, user_input or {"sources": list(PRESETS[self._preset])}, self._metric
+            ),
             errors={"base": error} if error else {},
+        )
+
+    async def async_step_preview(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Preview only locally cached rows. Never spend an extra provider request here."""
+        if user_input is not None:
+            return self.async_create_entry(
+                title=self._title, data={"api_key": self._key}, options=self._pending
+            )
+        lease = acquire_gateway(self.hass, self._key)
+        try:
+            snapshots = lease.gateway.get_snapshots(self._pending["sources"])
+            result = await self.hass.async_add_executor_job(preview, self._pending, snapshots)
+        finally:
+            lease.release()
+        rows = []
+        for key, counts in result["feeds"].items():
+            values = " / ".join(
+                str(counts[f]) if counts[f] is not None else "…" for f in ("matching", "selected", "entities")
+            )
+            rows.append(f"- **{FEEDS[key].name}** · {values}")
+        return self.async_show_form(
+            step_id="preview",
+            data_schema=probatio.Schema({}),
+            description_placeholders={"counts": "\n".join(rows)},
         )
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
@@ -309,9 +398,12 @@ class ScopeOptionsFlow(OptionsFlowWithReload):
     _mode = "radius"
     _units = FOLLOW_HOME_ASSISTANT
     _metric = False
+    _revision = ""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Choose which coverage-specific settings to show."""
+        if not self._revision:
+            self._revision = self.config_entry.modified_at.isoformat()
         self._mode = self.config_entry.options.get("mode", "radius")
         self._units = unit_preference(self.config_entry.options)
         if user_input and user_input.get("mode") in _MODES:
@@ -331,6 +423,8 @@ class ScopeOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_scope(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Replace options so cleared filters and unused geometry are discarded."""
+        if self._revision != self.config_entry.modified_at.isoformat():
+            return self.async_abort(reason="stale_revision")
         previous = self.config_entry.options
         error = None
         if user_input is not None:
@@ -338,7 +432,14 @@ class ScopeOptionsFlow(OptionsFlowWithReload):
                 _settings, self._mode, user_input, self._units, self._metric, previous
             )
             if not error:
-                return self.async_create_entry(title="", data=options)
+                try:
+                    options = zone_options(self.hass, options)
+                except ValueError:
+                    error = "invalid_scope"
+                else:
+                    if self._revision != self.config_entry.modified_at.isoformat():
+                        return self.async_abort(reason="stale_revision")
+                    return self.async_create_entry(title="", data=options)
         return self.async_show_form(
             step_id="scope",
             data_schema=_scope_schema(

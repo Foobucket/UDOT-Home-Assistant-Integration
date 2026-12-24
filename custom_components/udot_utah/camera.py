@@ -7,8 +7,10 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from functools import partial
+from hashlib import blake2s
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +20,7 @@ from homeassistant.components.camera import Camera
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util.hass_dict import HassKey
 from yarl import URL
 
 from .entities import EntitySpec, SelectedRecordEntity, async_discover_entities
@@ -151,6 +154,12 @@ class _Image:
 
     data: bytes
     media_type: str
+    fetched: datetime = field(default_factory=lambda: datetime.now(UTC), compare=False)
+    digest: bytes = field(init=False, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        """Compare frames without retaining an extra copy for every viewer."""
+        object.__setattr__(self, "digest", blake2s(self.data, digest_size=16).digest())
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,13 +186,25 @@ class _ImageTransport:
         session: aiohttp.ClientSession,
         start_task: Callable[[_Download], asyncio.Task[_Image | None]] = asyncio.create_task,
     ) -> None:
-        """Keep a small per-scope cache and cap concurrent HTTP work."""
+        """Keep a small instance-wide cache and cap concurrent HTTP work."""
         self._session = session
+        self.users = 0
         self._images: OrderedDict[URL, _RecentResult] = OrderedDict()
         self._active: dict[URL, asyncio.Task[_Image | None]] = {}
         self._start_task = start_task
         self._cached_bytes = 0
         self._download_slots = asyncio.Semaphore(MAX_PARALLEL_IMAGES)
+
+    def release(self) -> None:
+        """Cancel pending work and dispose of cached frames after the last scope."""
+        self.users -= 1
+        if self.users:
+            return
+        for task in self._active.values():
+            task.cancel()
+        self._images.clear()
+        self._cached_bytes = 0
+        self._session.detach()
 
     def _recent(self, url: URL, now: float) -> _RecentResult | None:
         """Return a fresh cached result and evict an expired one."""
@@ -196,7 +217,7 @@ class _ImageTransport:
         return None
 
     def _remember(self, url: URL, image: _Image | None, now: float) -> None:
-        """Retain data only inside the per-scope entry and byte budgets."""
+        """Retain data only inside the instance-wide entry and byte budgets."""
         lifetime = IMAGE_LIFETIME_SECONDS if image is not None else IMAGE_FAILURE_RETRY_SECONDS
         result = _RecentResult(image, now + lifetime)
         if (previous := self._images.pop(url, None)) is not None:
@@ -277,8 +298,12 @@ class _ImageTransport:
                 return None
             received.extend(chunk)
         data = bytes(received)
-        kind = await asyncio.to_thread(_validated_media_type, data, reported)
-        return _Image(data, kind) if kind is not None else None
+
+        def validate() -> _Image | None:
+            kind = _validated_media_type(data, reported)
+            return _Image(data, kind) if kind is not None else None
+
+        return await asyncio.to_thread(validate)
 
 
 def _published_views(record: TrafficRecord | None) -> Iterator[tuple[str, Mapping[str, object]]]:
@@ -311,6 +336,8 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         super().__init__(entry, record, f"view:{view_id}", "snapshot", view_id=view_id)
         self._view_id = view_id
         self._transport = transport
+        self._last_image: tuple[URL, datetime, bytes] | None = None
+        self._health = "not_requested"
         self._removed = asyncio.Event()
         self.async_on_remove(self._removed.set)
 
@@ -341,6 +368,17 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         """Report whether this enabled view still has an approved asset."""
         return super().available and self._image_address() is not None
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Report retrieval time separately from the unknown capture time."""
+        address = self._image_address()
+        previous = self._last_image
+        if address is None:
+            return {"image_status": "unavailable"}
+        if previous and previous[0] == address:
+            return {"image_status": self._health, "last_retrieved": previous[1].isoformat()}
+        return {"image_status": "not_requested" if previous else self._health}
+
     async def _async_snapshot(self) -> _Image | None:
         """Fetch a snapshot only while the same provider view is current."""
         if not super().available or (address := self._image_address()) is None:
@@ -356,6 +394,18 @@ class TrafficCamera(SelectedRecordEntity, Camera):
             return None
         if address != self._image_address() or not super().available:
             return None
+        previous = self._last_image
+        if image is None:
+            if self._health != "failed" or (previous and address != previous[0]):
+                if previous and address != previous[0]:
+                    self._last_image = None
+                self._health = "failed"
+                self.async_write_ha_state()
+        elif not previous or previous[0] != address or previous[1] != image.fetched:
+            repeated = previous and previous[0] == address and previous[2] == image.digest
+            self._health = "repeated" if repeated else "retrieved"
+            self._last_image = (address, image.fetched, image.digest)
+            self.async_write_ha_state()
         return image
 
     async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
@@ -472,24 +522,43 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         return response
 
 
+_POOL = HassKey[_ImageTransport]("udot_utah.public_images")
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: UdotConfigEntry, _async_add_entities: AddEntitiesCallback
 ) -> None:
     """Create credential-free image transport and discover published views."""
     if "cameras" not in entry.runtime_data.sources:
         return
-    # HA's native client helper detaches this session when the active entry unloads.
-    session = async_create_clientsession(hass, cookie_jar=aiohttp.DummyCookieJar(), trust_env=False)
+    if (transport := hass.data.get(_POOL)) is None:
+        # Only allowlisted public images without credentials, queries or cookies
+        # reach this transport. Share memory and HTTP limits across all scopes.
+        session = async_create_clientsession(
+            hass, auto_cleanup=False, cookie_jar=aiohttp.DummyCookieJar(), trust_env=False
+        )
 
-    def start_download(download: _Download) -> asyncio.Task[_Image | None]:
-        """Tie shared camera tasks to entry unload rather than individual viewers."""
-        return entry.async_create_background_task(hass, download, "UDOT camera snapshot", eager_start=False)
+        def start_download(download: _Download) -> asyncio.Task[_Image | None]:
+            return hass.async_create_background_task(download, "UDOT camera snapshot", eager_start=False)
 
-    transport = _ImageTransport(session, start_download)
+        transport = hass.data[_POOL] = _ImageTransport(session, start_download)
+    transport.users += 1
+
+    @callback
+    def release() -> None:
+        """Release the entry's claim even when initial entity setup fails."""
+        transport.release()
+        if not transport.users:
+            del hass.data[_POOL]
+
+    entry.async_on_unload(release)
 
     def describe(record: TrafficRecord) -> Iterator[EntitySpec]:
         """Create camera objects only when HA has not added their provider identity."""
+        requested = entry.runtime_data.scope.views_for(record.identifier)
         for view_id, _ in _published_views(record):
+            if requested and view_id not in requested:
+                continue
             factory = partial(TrafficCamera, entry, record, view_id, transport)
             yield EntitySpec(f"view:{view_id}", factory)
 

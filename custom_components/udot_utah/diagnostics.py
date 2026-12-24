@@ -59,6 +59,12 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: UdotCon
     ):
         return result
     result["gateway"] = coordinator.lease.gateway.diagnostics(coordinator.sources)
+    result["selection"] = {
+        "feed_overrides": len(coordinator.scope.rules),
+        "pinned_records": sum(len(rule.pins) for rule in coordinator.scope.rules.values()),
+        "zone_linked": bool(options.get("zone")),
+        "enhanced_ui": bool(options.get("enhanced_ui", True)),
+    }
     for key, feed in (coordinator.data or {}).items():
         snapshot = feed.snapshot
         healthy = coordinator.last_update_success and feed.is_available
@@ -71,6 +77,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: UdotCon
             "outside_entity_limit": len(feed.matches) - len(feed.selected) if healthy else None,
             "rows_received": snapshot.row_count,
             "rows_rejected": snapshot.rejected_rows,
+            "conflicting_aliases": sum(row.alias_conflicts for row in snapshot.records),
             "last_success": snapshot.last_success.isoformat() if snapshot.last_success else None,
             "last_received": snapshot.last_received.isoformat() if snapshot.last_received else None,
             "error": snapshot.error,

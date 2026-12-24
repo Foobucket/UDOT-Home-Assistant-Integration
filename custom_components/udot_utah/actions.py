@@ -27,6 +27,7 @@ from .reports import (
     get_report_windows,
     public_readings,
 )
+from .summaries import Trip, compare_trips, forecast, trip_summary
 
 _MAX_RESPONSE_BYTES = 1024 * 1024
 _RESPONSE_BYTES = _MAX_RESPONSE_BYTES - 16 * 1024
@@ -268,31 +269,68 @@ def _record_id(value: object) -> str:
     )
 
 
+def _departure(value: object) -> datetime:
+    """Reject ambiguous local times, including repeated daylight-saving hours."""
+    try:
+        if isinstance(value, str) and len(value) <= 64:
+            instant = datetime.fromisoformat(value)
+            if instant.tzinfo:
+                return instant.astimezone(UTC)
+    except ValueError, OverflowError:
+        pass
+    raise probatio.Invalid("Use an ISO 8601 departure with a UTC offset")
+
+
+def _trip(hass: HomeAssistant, entry_id: str) -> Trip:
+    """Check each entry separately, even when comparing several trips."""
+    entry = hass.config_entries.async_get_entry(entry_id)
+    if not entry or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
+        raise _error("scope_not_loaded")
+    coordinator = entry.runtime_data
+    if not coordinator.last_update_success or not coordinator.data:
+        raise _error("scope_unavailable")
+    return Trip(coordinator.data, coordinator.scope, entry.options, coordinator.uses_metric)
+
+
 @callback
 def async_register_actions(hass: HomeAssistant) -> None:
     """Register response-only scope reads with Home Assistant's administrator check."""
 
     async def handle(call: ServiceCall) -> ServiceResponse:
         """Capture the loaded scope's snapshot before building a response off the event loop."""
-        entry_id = call.data["config_entry_id"]
-        entry = hass.config_entries.async_get_entry(entry_id)
-        if not entry or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
-            raise _error("scope_not_loaded")
-        coordinator = entry.runtime_data
-        if not coordinator.last_update_success or not coordinator.data:
-            raise _error("scope_unavailable")
+        now = datetime.now(UTC)
+        departure = call.data.get("departure", now)
+        if call.service == "compare_trips":
+            trips = {key: _trip(hass, key) for key in call.data["config_entry_ids"]}
+            if len(trips) != len(call.data["config_entry_ids"]):
+                raise _error("distinct_trips")
+            return await hass.async_add_executor_job(
+                compare_trips, trips, now, departure, call.data["language"]
+            )
+        trip = _trip(hass, call.data["config_entry_id"])
         lookup = call.service == "get_report"
-        sources = [call.data["source"]] if lookup else call.data.get("sources", coordinator.sources)
-        if not sources or any(s not in coordinator.sources for s in sources):
+        sources = [call.data["source"]] if lookup else call.data.get("sources", trip.feeds)
+        if call.service == "get_forecast":
+            sources = ["forecast"]
+        if not sources or any(s not in trip.feeds for s in sources):
             raise _error("source_disabled")
-        data = {s: coordinator.data[s] for s in sources}
+        data = {s: trip.feeds[s] for s in sources}
+        if call.service == "get_forecast":
+            return await hass.async_add_executor_job(
+                forecast, data["forecast"], call.data["limit"], call.data.get("record_id")
+            )
+        if call.service == "get_trip_summary":
+            selected = Trip(data, trip.scope, trip.options, trip.metric)
+            return await hass.async_add_executor_job(
+                trip_summary, selected, now, departure, call.data["language"]
+            )
         if lookup:
             fn = partial(
                 get_report,
                 data,
                 source=call.data["source"],
                 record_id=call.data["record_id"],
-                metric=coordinator.uses_metric,
+                metric=trip.metric,
             )
         elif call.service == "get_geojson":
             fn = partial(
@@ -303,16 +341,28 @@ def async_register_actions(hass: HomeAssistant) -> None:
                 include_detours=call.data["include_detours"],
             )
         else:
-            fn = partial(get_briefing, data, limit=call.data["limit"], metric=coordinator.uses_metric)
+            fn = partial(get_briefing, data, limit=call.data["limit"], metric=trip.metric)
         return await hass.async_add_executor_job(fn)
 
     for name, maximum, default in (
         ("get_briefing", _BRIEF_LIMIT, 30),
         ("get_geojson", _MAP_LIMIT, 350),
         ("get_report", 0, 0),
+        ("get_trip_summary", 0, 0),
+        ("compare_trips", 0, 0),
+        ("get_forecast", _BRIEF_LIMIT, 100),
     ):
         fields: dict[object, object] = {probatio.Required("config_entry_id"): str}
-        if name == "get_report":
+        if name in ("compare_trips", "get_trip_summary"):
+            if name == "compare_trips":
+                fields = {
+                    probatio.Required("config_entry_ids"): probatio.All([str], probatio.Length(min=2, max=4))
+                }
+            else:
+                fields[probatio.Optional("sources")] = [probatio.In(FEEDS)]
+            fields[probatio.Optional("language", default="en")] = probatio.In(["en", "es"])
+            fields[probatio.Optional("departure")] = _departure
+        elif name == "get_report":
             fields.update(
                 {
                     probatio.Required("source"): probatio.In(FEEDS),
@@ -325,9 +375,12 @@ def async_register_actions(hass: HomeAssistant) -> None:
                     probatio.Optional("limit", default=default): probatio.All(
                         probatio.Coerce(int), probatio.Range(min=1, max=maximum)
                     ),
-                    probatio.Optional("sources"): [probatio.In(FEEDS)],
                 }
             )
+            if name == "get_forecast":
+                fields[probatio.Optional("record_id")] = _record_id
+            else:
+                fields[probatio.Optional("sources")] = [probatio.In(FEEDS)]
         if name == "get_geojson":
             fields[probatio.Optional("include_plow_trails", default=False)] = bool
             fields[probatio.Optional("include_detours", default=False)] = bool

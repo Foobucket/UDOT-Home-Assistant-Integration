@@ -1,0 +1,206 @@
+// Copyright 2026 - Foobucket
+
+/** The public frontend subset we use. Keep HTTP and credentials out of the UI. */
+export interface Hass {
+  language: string;
+  user: { id: string; is_admin: boolean };
+  config: { latitude: number; longitude: number; time_zone: string };
+  states: Record<string, { state: string; attributes: Record<string, unknown>; last_updated: string }>;
+  entities: Record<string, { platform?: string; device_id?: string; config_entry_id?: string }>;
+  devices?: Record<string, { config_entries: string[] }>;
+  callWS<T>(request: object): Promise<T>;
+  formatEntityState?: (state: Hass["states"][string]) => string;
+}
+export interface Scope {
+  entry_id: string;
+  title: string;
+  revision: string;
+  metric: boolean;
+  options: Options;
+}
+export interface Pin {
+  id: string;
+  views?: string[];
+}
+export interface Location {
+  is_unlocated_included?: boolean;
+  mode?: string;
+  latitude?: number;
+  longitude?: number;
+  corridor?: string;
+  zone?: string;
+  radius_km?: number;
+  radius_mi?: number;
+  buffer_km?: number;
+  buffer_mi?: number;
+  roads?: string;
+  direction?: string;
+}
+export interface Overrides extends Location {
+  limit?: number;
+  pins?: Pin[];
+  strict?: boolean;
+  regions?: string[];
+  event_types?: string[];
+  severities?: string[];
+  full_closures_only?: boolean;
+  mileposts?: number[];
+}
+export interface Options extends Location {
+  sources: string[];
+  record_limit?: number;
+  route_order?: boolean;
+  trip_summaries?: boolean;
+  freshness_minutes?: Record<string, number>;
+  feed_options?: Record<string, Overrides>;
+}
+export type Lang = (en: string, es: string) => string;
+export const lang = (code: string): Lang => (code.startsWith("es") ? (_, es) => es : (en) => en);
+export const command = <T>(h: Hass, type: string, data: object = {}) =>
+  h.callWS<T>({ ...data, type: "udot_utah/" + type });
+export function service<T>(h: Hass, name: string, data: object) {
+  return h
+    .callWS<{ response: T }>({
+      type: "call_service",
+      domain: "udot_utah",
+      service: name,
+      service_data: data,
+      return_response: true,
+    })
+    .then((v) => v.response);
+}
+
+/** Construct nodes without interpolation into HTML, CSS or executable attributes. */
+export function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  cls: string = "",
+  ...children: (Node | string)[]
+) {
+  const node = document.createElement(tag);
+  node.className = cls;
+  node.append(...children);
+  return node;
+}
+export const row = (...parts: (Node | string)[]) => el("div", "row", ...parts);
+export const grid = (...parts: (Node | string)[]) => el("div", "grid", ...parts);
+export const note = (s: string) => el("p", "note", s);
+export const label = (title: string, node: HTMLElement) => el("label", "", title, node);
+export const section = (title: string, ...children: Node[]) =>
+  el("section", "", el("h2", "", title), ...children);
+export const status = () => {
+  const msg = el("div", "status");
+  msg.setAttribute("role", "status");
+  return msg;
+};
+export function fold(title: string, ...children: Node[]) {
+  return el("details", "", el("summary", "", title), ...children);
+}
+export function button(text: string, action: () => unknown, kind = "") {
+  const b = el("button", kind, text);
+  b.type = "button";
+  b.onclick = action;
+  return b;
+}
+export function choice(items: Record<string, string>, selected: string, change: (s: string) => void) {
+  const node = el("select");
+  for (const [id, title] of Object.entries(items)) node.add(new Option(title, id, false, id === selected));
+  node.onchange = () => change(node.value);
+  return node;
+}
+export function field(value: string | number | undefined, change: (s: string) => void, type = "text") {
+  const node = el("input");
+  node.type = type;
+  node.value = String(value ?? "");
+  node.autocomplete = "off";
+  node.step = type === "time" || type === "datetime-local" ? "60" : "any";
+  node.oninput = () => change(node.value);
+  return node;
+}
+export function check(title: string, on: boolean, change: (state: boolean) => void) {
+  const input = el("input");
+  input.type = "checkbox";
+  input.checked = on;
+  input.onchange = () => change(input.checked);
+  return el("label", "check", input, title);
+}
+export function multi(items: Record<string, string>, selected: string[], change: (values: string[]) => void) {
+  const group = el("div", "choices");
+  const values = new Set(selected);
+  for (const [id, title] of Object.entries(items))
+    group.append(
+      check(title, values.has(id), (on) => {
+        if (on) values.add(id);
+        else values.delete(id);
+        change([...values]);
+      }),
+    );
+  return group;
+}
+export function feeds(t: Lang) {
+  return {
+    events: t("Traffic events", "Incidentes de tráfico"),
+    alerts: t("Public alerts", "Alertas públicas"),
+    roadconditions: t("Current road conditions", "Estado de la carretera"),
+    weatherstations: t("Road weather stations", "Estaciones meteorológicas"),
+    cameras: t("Traffic cameras", "Cámaras de tráfico"),
+    messagesigns: t("Overhead message signs", "Paneles de mensajes"),
+    snowplows: t("Snowplows", "Quitanieves"),
+    forecast: t("Forecast", "Pronóstico"),
+    mountainpasses: t("Mountain passes", "Pasos de montaña"),
+    restareas: t("Rest areas", "Áreas de descanso"),
+  } as Record<string, string>;
+}
+export function direction(t: Lang) {
+  return {
+    all: t("All directions", "Todas"),
+    northbound: t("Northbound", "Norte"),
+    southbound: t("Southbound", "Sur"),
+    eastbound: t("Eastbound", "Este"),
+    westbound: t("Westbound", "Oeste"),
+  };
+}
+export function message(t: Lang, error: unknown) {
+  const code = (error as { code?: string })?.code;
+  if (code === "unauthorized")
+    return t("Administrator access required.", "Se requiere acceso de administrador.");
+  if (code === "conflict" || code === "stale_revision")
+    return t(
+      "Saved settings changed. Reload and review your draft.",
+      "La configuración cambió. Vuelve a cargar y revisa el borrador.",
+    );
+  if (code === "invalid_scope")
+    return t(
+      "Check the coverage, filters and limits. Select a feed and keep its favorites within the record limit.",
+      "Revisa el área, los filtros y los límites. Elige una fuente y ajusta sus favoritos al límite de registros.",
+    );
+  if (code === "invalid_settings")
+    return t(
+      "Check your profile, trip and destination. Reopen the profile for fresh controls. Allow one minute between test sends.",
+      "Revisa el perfil, el viaje y el destino. Abre de nuevo el perfil para actualizar los controles. Espera un minuto entre pruebas.",
+    );
+  return t(
+    "Couldn’t complete the request. Check settings, connection and permissions. Reload if the integration was updated.",
+    "No se pudo completar. Revisa los ajustes, la conexión y los permisos. Recarga si actualizaste la integración.",
+  );
+}
+
+/** Keep one action in flight on each button. Never surface provider exception text. */
+export function task(t: Lang, title: string, msg: HTMLElement, run: () => Promise<unknown>, kind = "") {
+  const b = button(
+    title,
+    async () => {
+      b.disabled = true;
+      msg.textContent = t("Working…", "Procesando…");
+      try {
+        await run();
+        if (msg.textContent === t("Working…", "Procesando…")) msg.textContent = "";
+      } catch (e) {
+        msg.textContent = message(t, e);
+      } finally {
+        b.disabled = false;
+      }
+    },
+    kind,
+  );
+  return b;
+}

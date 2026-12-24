@@ -1,0 +1,96 @@
+# Copyright 2026 - Foobucket
+
+title: Mountain travel
+views:
+  - title: Mountain travel
+    path: mountain-travel
+    icon: mdi:terrain
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: markdown
+            title: Pass observations
+            content: |-
+              {%- set rows = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.traffic_summary', 'defined')
+                | selectattr('attributes.traffic_summary', 'in', ["highest_pass_gust","lowest_visibility","recent_plows"])
+                | sort(attribute='name') -%}
+              {% if rows %}
+              | Trip or reading | Value |
+              | --- | --- |
+              {% for item in rows[:24] -%}
+              | {{ item.name | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} | {% if item.attributes.get('device_class') == 'timestamp' %}{{ as_local(as_datetime(item.state)).strftime('%a %b %d, %I:%M %p') if as_datetime(item.state, none) is not none else item.state | e }}{% else %}{{ {'on':'Yes','off':'No','unknown':'Unknown','unavailable':'Unavailable'}.get(item.state, item.state) | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} {{ item.attributes.get('unit_of_measurement', '') | e }}{% endif %} |
+              {% endfor %}
+              {% if rows | count > 24 %}Showing 24 of {{ rows | count }} rows.{% endif %}
+
+              Only recent eligible observations contribute. Check current restrictions before entering the canyon.
+              {% else %}
+              Enable trip summaries with Mountain passes and Snowplows.
+              {% endif %}
+          - type: markdown
+            title: Passes and posted conditions
+            content: |-
+              {%- set rows = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.report', 'defined')
+                | selectattr('attributes.source', 'defined')
+                | selectattr('attributes.source', 'in', ["mountainpasses","roadconditions"])
+                | sort(attribute='name') -%}
+              {% if rows %}
+              | Selected report | Published text | Data |
+              | --- | --- | --- |
+              {% for item in rows[:24] -%}
+              | {{ item.name | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} | {{ {'on':'Yes','off':'No','unknown':'Unknown','unavailable':'Unavailable'}.get(item.state, item.state) | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} {{ item.attributes.get('unit_of_measurement', '') | e }} | {{ item.attributes.get('data_status', 'unknown') | e }} |
+              {% endfor %}
+              {% if rows | count > 24 %}Showing 24 of {{ rows | count }} rows.{% endif %}
+
+              Check UDOT before traveling. Incomplete downloads can omit additional reports.
+              {% else %}
+              There are no selected reports to display. Check feed coverage and individual record limits.
+              {% endif %}
+      - type: grid
+        cards:
+          - type: markdown
+            title: Road forecast
+            content: |-
+              {%- set rows = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.report', 'defined')
+                | selectattr('attributes.source', 'defined')
+                | selectattr('attributes.source', 'in', ["forecast"])
+                | sort(attribute='name') -%}
+              {% if rows %}
+              | Selected report | Published text | Data |
+              | --- | --- | --- |
+              {% for item in rows[:24] -%}
+              | {{ item.name | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} | {{ {'on':'Yes','off':'No','unknown':'Unknown','unavailable':'Unavailable'}.get(item.state, item.state) | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} {{ item.attributes.get('unit_of_measurement', '') | e }} | {{ item.attributes.get('data_status', 'unknown') | e }} |
+              {% endfor %}
+              {% if rows | count > 24 %}Showing 24 of {{ rows | count }} rows.{% endif %}
+
+              Check UDOT before traveling. Incomplete downloads can omit additional reports.
+              {% else %}
+              There are no selected reports to display. Check feed coverage and individual record limits.
+              {% endif %}
+          - type: markdown
+            title: Feed coverage
+            content: |-
+              {%- set rows = expand(integration_entities('udot_utah'))
+                | selectattr('attributes.traffic_summary', 'defined')
+                | selectattr('attributes.traffic_summary', 'in', ["feed_available"])
+                | selectattr('attributes.source', 'defined')
+                | selectattr('attributes.source', 'in', ["mountainpasses","roadconditions","forecast","snowplows","cameras"])
+                | sort(attribute='name') -%}
+              {% if rows %}
+              | Trip and feed | Coverage |
+              | --- | --- |
+              {% for item in rows[:24] -%}
+              | {{ item.name | replace('\n', ' ') | replace('\r', ' ') | replace('[', '') | replace(']', '') | replace('|', ' ') | e }} | {{ {'on':'Available','off':'No complete download'}.get(item.state, 'Unknown') }} |
+              {% endfor %}
+              {% if rows | count > 24 %}Showing 24 of {{ rows | count }} rows.{% endif %}
+
+              Check the last successful fetch on the feed device before leaving.
+              {% else %}
+              Check that these feeds are enabled. Disabled and missing feeds cannot report current conditions.
+              {% endif %}
+
+              *Data provided by the Utah Department of Transportation.*

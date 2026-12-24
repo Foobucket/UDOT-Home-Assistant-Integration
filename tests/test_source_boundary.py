@@ -383,9 +383,9 @@ def test_retry_after_caps_provider_values_and_handles_invalid_dates():
     assert gateway_module._retry_after("32") == 32
     assert gateway_module._retry_after("junk") == gateway_module.DEFAULT_PAUSE_SECONDS
     assert gateway_module._retry_after("1e100") == gateway_module.MAX_PROVIDER_PAUSE_SECONDS
-    assert gateway_module._retry_after(format_datetime(now + timedelta(days=1), usegmt=True)) == (
-        gateway_module.MAX_PROVIDER_PAUSE_SECONDS
-    )
+    assert gateway_module._retry_after(
+        format_datetime(now + timedelta(days=1), usegmt=True)
+    ) == pytest.approx(86400, abs=2)
     assert gateway_module._retry_after(format_datetime(now - timedelta(days=1), usegmt=True)) == (
         gateway_module.REQUEST_SPACING_SECONDS
     )
@@ -718,11 +718,11 @@ async def test_rejection_prevents_a_reserved_request_from_starting(monkeypatch):
     class WaitingBudget(gateway_module.RequestBudget):
         """Expose the point at which a second worker is waiting for its quota slot."""
 
-        async def async_reserve(self, *, is_key_check):
+        async def async_reserve(self, *, is_key_check, **options):
             if pending.started.is_set():
                 waiting.set()
                 await resume.wait()
-            await super().async_reserve(is_key_check=is_key_check)
+            await super().async_reserve(is_key_check=is_key_check, **options)
 
     monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
     pending = _HeldResponse(status=401)

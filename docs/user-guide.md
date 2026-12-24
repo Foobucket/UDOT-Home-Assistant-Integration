@@ -8,6 +8,8 @@ A scope is a place or route you follow in Home Assistant. Use one scope for road
 
 [Choose a scope](#choose-what-to-monitor) · [Units](#choose-your-units) · [Read conditions](#read-the-states) · [Build a dashboard or automation](#build-a-dashboard-or-automation) · [Troubleshooting](#troubleshooting)
 
+[Route editor](routes.md) · [Dashboards](dashboards.md) · [Personal alerts](notifications.md) · [Winter travel](winter.md) · [Cameras](cameras.md) · [Automations](automations.md)
+
 ## Choose what to monitor
 
 | Geographic coverage | What to set |
@@ -132,9 +134,15 @@ The scope becomes available when the first enabled feed loads. The remaining fee
 | Traffic camera listings | 15 minutes |
 | Rest areas | 24 hours |
 
-These intervals apply to Home Assistant downloads. UDOT publishes its reports on its own schedule. **Refresh traffic feeds** reuses a result fetched in the past 30 seconds, and all keys on one Home Assistant instance share a paced request queue. A provider throttle can pause the queue for up to 15 minutes.
+These intervals apply to Home Assistant downloads. UDOT publishes its reports on its own schedule. **Refresh traffic feeds** reuses a result fetched in the past 30 seconds, and all keys on one Home Assistant instance share a paced request queue. The queue rotates across active keys. UDOT can pause it with a retry delay, including delays longer than 15 minutes. The defensive ceiling is seven days. Multiple keys and retries can lengthen the intervals above.
 
 ## Troubleshooting
+
+- **Missing sidebar or card.** Enable the panel in the scope’s options, then refresh the browser. The sidebar is for administrators. [Fix a missing card](dashboards.md#when-a-card-is-missing)
+- **Cannot save a trip.** Refresh the editor after someone else saves changes. Check that the favorite count fits the record limit and numeric mileposts specify a single road. [Route editor](routes.md)
+- **Zone unavailable.** Check **Settings → System → Repairs**. Restore the zone or edit the scope and choose a working zone or a fixed center. Reload the entry.
+- **Missed alert.** Start with the profile’s recent decisions. Check the schedule, permission to send to the destination and source health. [Notification checks](notifications.md#check-a-missing-notification)
+- **Slow updates.** Download diagnostics for the scope. A positive `provider_pause_remaining_s` means UDOT has asked for a delay. A nonzero `waiting_requests` means local work is queued. Scopes can share a key. Five distinct keys with all feeds enabled exceed the nominal request budget.
 
 | Symptom | What to check |
 | --- | --- |
