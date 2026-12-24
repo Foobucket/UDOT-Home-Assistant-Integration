@@ -19,7 +19,7 @@ Check I-15 before work, compare two canyon routes, or get a quiet reminder about
 [Quick start](docs/installation.md) · [Español](docs/es.md) · [Routes](docs/routes.md) · [Personal alerts](docs/notifications.md) · [Dashboards](docs/dashboards.md) · [Compare with The 511](docs/utah-comparison.md)
 
 > [!IMPORTANT]
-> **Testing 2.0.0-rc.1?** Back up Home Assistant first. This is an opt-in preview. The stable Marketplace version is 1.4.0. Install the candidate on a test system using the [manual steps](docs/installation.md#manual-installation). [Upgrade and restore](docs/upgrading.md) · [Changes in 2.0](CHANGELOG.md#200-rc1)
+> **Upgrading to 2.0.0?** Back up Home Assistant first. Keep your existing scopes and entity IDs. Enable **Trip summaries** in the settings for each route where you want the new readings. [Upgrade and restore](docs/upgrading.md) · [What’s new in 2.0](CHANGELOG.md#200)
 
 ## Start with one route
 

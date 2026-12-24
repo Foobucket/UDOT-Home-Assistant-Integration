@@ -14,7 +14,7 @@ changes and their assets in the same tag. [Marketplace repository details](https
 
 ## Candidate builds
 
-Keep the previous stable release available. A preview such as `v2.0.0-rc.1` has a matching version in the manifest, project, server asset URL and browser version check. Rebuild the frontend before tagging. Use a GitHub prerelease and leave the stable release marked latest. Test a candidate on a separate system and complete the [field checklist](qualification.md) before a stable release. Recheck the final version, package and tree after removing the prerelease suffix.
+Keep the previous stable release available while testing a preview. Match the version in the manifest, project, server asset URL, browser version check and frontend test fixture. Rebuild the frontend before tagging. Mark preview builds as GitHub prereleases and keep the stable release marked latest. Use the [field checklist](qualification.md) to record any optional device and live-service checks separately. After removing the prerelease suffix, rebuild the frontend and verify the final commit and archive.
 
 ## Qualify the version
 
@@ -23,7 +23,7 @@ Keep the previous stable release available. A preview such as `v2.0.0-rc.1` has 
    the first stable tag, `v1.0.0`. Check the minimum Home Assistant version in
    `hacs.json`. [Manifest](../custom_components/udot_utah/manifest.json) · [Project metadata](../pyproject.toml) · [Changelog](../CHANGELOG.md) · [Marketplace metadata](../hacs.json)
 2. Run the development checks and verify the coverage report shows zero missed
-   statements for the integration. Record the commit and test environment. In a
+   statements and branches for the integration. Record the commit and test environment. In a
    disposable Home Assistant configuration, install the candidate, add a scope,
    change its options, and exercise the affected entities and actions. For a
    camera change, check the dashboard still and leave the larger view open

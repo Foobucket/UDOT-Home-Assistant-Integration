@@ -4,9 +4,9 @@
 
 [Overview](README.md) · [Installation](docs/installation.md) · [All releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
 
-## 2.0.0-rc.1
+## 2.0.0
 
-**Requires Home Assistant 2026.12.3 or newer.** Make a full backup and save a copy off the host before upgrading. This opt-in candidate raises the minimum Core version. Keep your existing scopes, names, entity IDs and unit overrides. Review any copied dashboards and blueprints separately. Notifications stay off until you enable a profile. [Upgrade and restore](docs/upgrading.md)
+**Requires Home Assistant 2026.12.3 or newer.** Make a full backup and save a copy off the host before upgrading. Keep your existing scopes, names, entity IDs and unit overrides. Enable **Trip summaries** in each existing scope where you want the new sensors. Review copied dashboards and blueprints separately. Personal notifications stay off until you enable a profile. [Upgrade and restore](docs/upgrading.md)
 
 ### Plan the drive
 
@@ -26,9 +26,9 @@
 - Move calendar sorting, feed comparisons and report differences to workers. Share the same selection rules between previews and saved trips.
 - Reject stale edits, keep route geometry out of shareable presets and recheck the profile owner’s permissions and destination availability before delivery. [Security and privacy](docs/security.md)
 
-### Field testing
+### After updating
 
-Use a disposable system for this preview. Real Companion app delivery, independent first-use trials and a complete host backup restoration still need verification. [Field checklist](docs/qualification.md)
+Restart Home Assistant if prompted, then refresh your browser or reopen the Companion app to load the new panel and card. Before relying on an alert, use **Preview only** to check the wording and **Send test** to check delivery to your chosen device. [Set up your first alert](docs/notifications.md#set-up-your-first-alert)
 
 ## 1.4.0
 

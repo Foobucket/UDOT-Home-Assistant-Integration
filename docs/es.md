@@ -5,7 +5,7 @@
 [Inicio](../README.md) · **Guía rápida** · [Instalación en inglés](installation.md) · [Notificaciones en inglés](notifications.md)
 
 > [!NOTE]
-> Esta guía describe la versión de prueba 2.0.0-rc.1. La versión estable de Marketplace y HACS es la 1.4.0. Haz una copia de seguridad antes de [instalar la versión de prueba](installation.md#manual-installation) en un sistema aparte.
+> **¿Ya usas UDOT Utah?** Antes de actualizar a la versión 2.0.0, haz una copia de seguridad completa de Home Assistant. Conserva tus viajes y los identificadores de tus entidades. [Cómo actualizar y restaurar una copia de seguridad](upgrading.md)
 
 Consulta los incidentes, cierres y condiciones de las carreteras de Utah desde Home Assistant. Cada **viaje** representa una zona o una ruta que te interesa. Puedes configurar uno para los alrededores de tu casa y otro para el trayecto al trabajo.
 

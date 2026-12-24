@@ -19,7 +19,7 @@ Use a disposable Home Assistant system and your own authorized account. Keep key
 | Accessibility | Try keyboard-only setup, a screen reader, a narrow viewport, reduced motion and both languages. Verify that the list can replace the diagram and labels retain units and qualifiers. |
 | Performance | Repeat the workload below on a desktop and a constrained host. Capture idle and active loop lag, memory, CPU, metadata starts, history writes, eight concurrent camera requests, and errors during reload and recovery. |
 
-Keep a record per trial of the component commit, Core version, host or device class, date, result, any defect and the successful rerun after a fix. Mark unperformed trials as pending. Stable publication also requires a clean archive test and [post-release catalog checks](releasing.md#verify-the-marketplace-update).
+Keep a record per trial of the component commit, Core version, host or device class, date, result, any defect and the successful rerun after a fix. Record optional field trials separately from automated checks and mark any that were skipped. Verify the stable archive before publishing and [check the catalog afterward](releasing.md#verify-the-marketplace-update).
 
 ## Repeatable workloads
 

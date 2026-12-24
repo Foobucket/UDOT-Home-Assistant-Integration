@@ -452,7 +452,7 @@ test("metric scopes, inherited geography and per-feed settings survive review", 
     h.callWS = async (m) => {
       if (m.type.endsWith("/scopes"))
         return {
-          version: "2.0.0-rc.1",
+          version: "2.0.0",
           scopes: [
             {
               entry_id: "0",

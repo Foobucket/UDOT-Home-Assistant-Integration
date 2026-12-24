@@ -346,7 +346,7 @@ class UtahPanel extends HTMLElement {
     try {
       const { scopes, version } = await command<{ scopes: Scope[]; version?: string }>(h, "scopes");
       if (stamp !== this.revision) return;
-      if (version && version !== "2.0.0-rc.1") {
+      if (version && version !== "2.0.0") {
         msg.textContent = t(
           "UDOT Utah was updated. Refresh the browser before editing.",
           "UDOT Utah se actualizó. Recarga el navegador antes de editar.",

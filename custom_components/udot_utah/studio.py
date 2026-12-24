@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from . import UdotConfigEntry
 
 type Data = dict[str, Any]
-_ASSETS = "/udot_utah/2.0.0-rc.1"
+_ASSETS = "/udot_utah/2.0.0"
 _PANEL = "udot-utah"
 _USERS = HassKey[set[str]]("udot_utah.frontend_users")
 _WORKERS = HassKey[asyncio.Semaphore]("udot_utah.editor_capacity")
