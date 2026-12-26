@@ -57,13 +57,14 @@ Keep the previous stable release available while testing a preview. Match the ve
    release, leave **Set as a pre-release** unchecked. [Home Assistant release guidance](https://contributors.home-assistant.io/marketplace/guides/releases/)
 5. Confirm the tag resolves to the verified commit. Check the **Release archive
    smoke test** run triggered by the published release. It tests the tagged
-   archive and checks that the version matches the tag.
+   archive and checks that the version matches the tag. Review **Maintenance**
+   after publication, including advisory warnings and the currently listed catalog version.
 
 ## Check the release archive
 
 | GitHub event | Archive tested |
 | --- | --- |
-| Push to `main` or `release/v2.0.0`, including documentation or artwork | Source ZIP for the exact pushed commit. |
+| Push to `main` or a `release/` branch, including documentation or artwork | Source ZIP for the exact pushed commit. |
 | Published release | Source ZIP for the published tag. |
 | Manual dispatch with a published release tag | Source ZIP for the supplied tag. |
 
@@ -80,6 +81,8 @@ configuration and finishes before it needs a UDOT key.
 > 25,000,000 bytes each, with no more than 500 ZIP entries.
 
 ## Verify the Marketplace update
+
+Open **Actions → Maintenance → Compare the latest release with Marketplace and HACS**. Check the actual version returned for `udot_utah` in the shared feed. A successful job can report a pending update. Review its notices and warnings before declaring a version visible. The release and catalog use separate publication schedules.
 
 Allow several hours for a stable release to appear. HACS generates catalog data
 every four hours, and Home Assistant refreshes it every six hours. Routine releases

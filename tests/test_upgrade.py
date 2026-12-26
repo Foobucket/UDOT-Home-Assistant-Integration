@@ -1,24 +1,32 @@
 # Copyright 2026 - Foobucket
 """Rehearse a v1.4.0 upgrade using its synthetic Home Assistant registry and settings."""
 
+import asyncio
 import json
+import secrets
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from types import MappingProxyType
 from unittest.mock import patch
 
 import pytest
+from homeassistant import backup_restore
+from homeassistant.components.backup.manager import CoreBackupReaderWriter
 from homeassistant.config_entries import ConfigEntry, ConfigEntryDisabler, ConfigEntryState
+from homeassistant.const import __version__ as core_version
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util.yaml import load_yaml_dict
 from test_entity_lifecycle import _refresh
-from test_home_assistant import _TEST_KEY, hass, udot_api
+from test_home_assistant import _TEST_KEY, _add_scope, hass, udot_api
 
 from custom_components.udot_utah import notifications
 from custom_components.udot_utah.config_flow import UdotConfigFlow
 from custom_components.udot_utah.definitions import DOMAIN
+from custom_components.udot_utah.notifications.policy import Profile
 from custom_components.udot_utah.units import unit_preference
 
 __all__ = ["hass", "udot_api"]
@@ -202,3 +210,54 @@ async def test_interrupted_private_write(hass):
             await delivery.store.async_save({"profiles": [{}]})
     recovered = Store(hass, 1, f"{DOMAIN}.notifications", private=True, atomic_writes=True)
     assert await recovered.async_load() == saved
+
+
+async def test_restore_core_configuration(hass, udot_api, tmp_path_factory):
+    """Round-trip a synthetic installation through Core's encrypted backup and restore code."""
+    entry = await _add_scope(hass, "Restore trip", ["events"], record_limit=2)
+    delivery = hass.data[notifications._DELIVERY]
+    profile = Profile("Morning", (entry.entry_id,), "owner", "local", 1)
+    delivery.profiles[profile.id] = profile
+    await delivery.store.async_save(delivery.snapshot())
+    source = Path(hass.config.path())
+    archive = tmp_path_factory.mktemp("archive") / "synthetic.tar"
+    restored = tmp_path_factory.mktemp("restore")
+    writer = CoreBackupReaderWriter(hass)
+    # Flush the registry, entries and asynchronous store writes before taking the snapshot.
+    await hass.async_stop(force=True)
+    await hass.async_block_till_done()
+
+    def round_trip():
+        (source / "configuration.yaml").write_text("homeassistant: {}\n", encoding="utf-8")
+        with closing(sqlite3.connect(source / "home-assistant_v2.db")) as db:
+            db.execute("CREATE TABLE sentinel AS SELECT 42 AS sample")
+            db.commit()
+        password = secrets.token_urlsafe(24)
+        meta = {"compressed": True, "homeassistant": {"version": core_version}, "protected": True}
+        writer._mkdir_and_generate_backup_contents(meta, True, password, archive)
+        # The restore target is a new empty directory. Never point this at a live host.
+        assert not any(restored.iterdir()) and restored != source
+        instruction = {
+            "path": str(archive),
+            "password": password,
+            "restore_database": True,
+            "restore_homeassistant": True,
+            "remove_after_restore": True,
+        }
+        (restored / backup_restore.RESTORE_BACKUP_FILE).write_text(json.dumps(instruction), encoding="utf-8")
+        assert backup_restore.restore_backup(str(restored))
+        assert not archive.exists()
+        for path in (
+            "configuration.yaml",
+            f"custom_components/{DOMAIN}/manifest.json",
+            f"custom_components/{DOMAIN}/www/panel.js",
+            ".storage/core.config_entries",
+            ".storage/core.entity_registry",
+            ".storage/core.device_registry",
+            f".storage/{DOMAIN}.notifications",
+        ):
+            assert (source / path).read_bytes() == (restored / path).read_bytes(), path
+        with closing(sqlite3.connect(restored / "home-assistant_v2.db")) as db:
+            assert db.execute("SELECT sample FROM sentinel").fetchone() == (42,)
+
+    await asyncio.to_thread(round_trip)

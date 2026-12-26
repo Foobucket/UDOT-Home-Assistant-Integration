@@ -62,6 +62,8 @@ For a weekend trip, try **Canyon trip**. This selects road conditions, the forec
 
 ## Check your first results
 
+For a first trip, keep the [weekday walkthrough](recipes.md#weekday-commute) open alongside the setup screen. Check one working feed before adding notification rules or more trips.
+
 > [!NOTE]
 > Your scope appears when its first enabled feed loads. Give the rest a minute or two to fill in. A feed may show **Waiting for the first UDOT update** in its state attributes while it loads.
 

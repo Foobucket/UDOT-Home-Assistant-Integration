@@ -4,7 +4,7 @@
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import chain
 from types import MappingProxyType
 
@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from . import notifications
 from .definitions import DOMAIN
 from .gateway import AuthError, FeedSnapshot
 from .names import LabelKey, selected_labels
@@ -218,7 +219,12 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
             if not self.data:
                 snapshots = await self._initial_snapshots()
             else:
-                snapshots = await self.lease.gateway.async_refresh(self.sources, force=force)
+                departing = self.config_entry is not None and notifications.upcoming_departure(
+                    self.hass, self.config_entry.entry_id, datetime.now(UTC)
+                )
+                snapshots = await self.lease.gateway.async_refresh(
+                    self.sources, force=force, departure=departing
+                )
         except AuthError:
             raise ConfigEntryAuthFailed(translation_domain=DOMAIN, translation_key="invalid_auth") from None
 

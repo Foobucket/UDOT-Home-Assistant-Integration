@@ -21,6 +21,7 @@ import {
   service,
   status,
   task,
+  tripOf,
 } from "./shared.js";
 import type { Hass, Scope, Lang } from "./shared.js";
 import { style } from "./style.js";
@@ -72,7 +73,7 @@ interface Forecast {
 }
 type LayerData = { features: Feature[]; omitted: number; unavailable_feeds: string[] };
 
-function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElement) {
+function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElement, latest: () => Hass) {
   const config_entry_id = scope.entry_id,
     language = h.language.startsWith("es") ? "es" : "en",
     names = feeds(t);
@@ -96,7 +97,7 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
     past_published_window: t("Window elapsed", "Período finalizado"),
     unknown: t("Timing unknown", "Horario desconocido"),
   };
-  const card = (title: string, data: Trip) => {
+  const card = (title: string, data: Trip, unique?: number | null) => {
     const counts = grid();
     const health: Record<string, string> = {
       complete: t("Complete", "Completa"),
@@ -115,6 +116,15 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
       );
     const result = section(
       title,
+      ...(unique !== undefined
+        ? [
+            el(
+              "strong",
+              "difference",
+              t("Only on this trip · ", "Solo en este viaje · ") + (unique ?? t("Unknown", "Desconocido")),
+            ),
+          ]
+        : []),
       el("p", "", data.summary),
       note(
         t("Evaluated for ", "Evaluado para ") +
@@ -174,45 +184,120 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
   const trips = el("div"),
     info = status(),
     out = el("div"),
-    departure = field("", () => {}, "datetime-local");
+    repeated = el("div");
+  // Parse in the device's zone. The browser selects the earlier instant by default
+  // when the clock repeats. Offer both offsets instead of assuming a one-hour shift.
+  let instant: Date | undefined;
+  const departure = field(
+    "",
+    (value) => {
+      repeated.replaceChildren();
+      instant = undefined;
+      if (!value) return;
+      const first = new Date(value);
+      if (
+        first.getHours() !== Number(value.slice(11, 13)) ||
+        first.getMinutes() !== Number(value.slice(14, 16))
+      )
+        return;
+      instant = first;
+      const tomorrow = new Date(first.getTime() + 86400000);
+      const minutes = tomorrow.getTimezoneOffset() - first.getTimezoneOffset();
+      if (minutes <= 0) return;
+      const second = new Date(first.getTime() + minutes * 60000);
+      if (second.getTimezoneOffset() !== tomorrow.getTimezoneOffset()) return;
+      const offset = (date: Date) =>
+        date.toLocaleTimeString(h.language, {
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZoneName: "shortOffset",
+        });
+      repeated.append(
+        label(
+          t("Repeated hour", "Hora repetida"),
+          choice(
+            { first: offset(first), second: offset(second) },
+            "first",
+            (which) => (instant = which === "first" ? first : second),
+          ),
+        ),
+      );
+    },
+    "datetime-local",
+  );
   const choices = Object.fromEntries(
     all.filter((s) => s.entry_id !== config_entry_id).map((s) => [s.entry_id, s.title]),
   );
   let extras: string[] = [];
-  const run = async () => {
+  let applied = "";
+  const query = () => JSON.stringify([extras, departure.value, instant]);
+  const fetchBriefing = async () => {
     if (extras.length > 3) {
       info.textContent = t("Choose up to three other trips.", "Elige hasta tres viajes más.");
       return;
     }
-    const when = departure.value ? { departure: new Date(departure.value).toISOString() } : {};
-    trips.replaceChildren();
+    const selected = query();
+    if (!departure.validity.valid || (departure.value && !instant)) {
+      info.textContent = t("Choose a valid local departure time.", "Elige una hora local de salida válida.");
+      return;
+    }
+    const when = instant ? { departure: instant.toISOString() } : {};
+    const results = document.createDocumentFragment();
     if (!extras.length) {
-      trips.append(
+      results.append(
         card(scope.title, await service<Trip>(h, "get_trip_summary", { config_entry_id, language, ...when })),
       );
     } else {
-      const compared = await service<{ trips: Record<string, Trip>; shared_events: number | null }>(
-        h,
-        "compare_trips",
-        { config_entry_ids: [config_entry_id, ...extras], language, ...when },
-      );
-      trips.append(
+      const compared = await service<{
+        trips: Record<string, Trip>;
+        shared_events: number | null;
+        unique_events: Record<string, number> | null;
+      }>(h, "compare_trips", { config_entry_ids: [config_entry_id, ...extras], language, ...when });
+      results.append(
         note(
           t("Shared incidents · ", "Sucesos comunes · ") +
             (compared.shared_events ?? t("Unknown", "Desconocido")),
         ),
         grid(
           ...Object.entries(compared.trips).map(([id, v]) =>
-            card(all.find((s) => s.entry_id === id)!.title, v),
+            card(all.find((s) => s.entry_id === id)!.title, v, compared.unique_events?.[id] ?? null),
           ),
         ),
       );
     }
+    // Only redraw results. Retain expanded source details and in-progress edits.
+    if (!trips.isConnected || selected !== query()) return;
+    if (applied === selected) {
+      const details = trips.querySelectorAll("details");
+      results.querySelectorAll("details").forEach((item, i) => (item.open = !!details[i]?.open));
+    }
+    applied = selected;
+    trips.replaceChildren(results);
+  };
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await fetchBriefing();
+    } catch (err) {
+      trips.replaceChildren();
+      throw err;
+    } finally {
+      running = false;
+    }
   };
   const refresh = task(t, t("Show briefing", "Mostrar resumen"), info, run, "primary");
+  const automatic = () => {
+    if (!document.hidden && !trips.matches(":focus-within") && !running && applied === query())
+      refresh.click();
+  };
+  const timer = window.setInterval(automatic, 60000);
+  document.addEventListener("visibilitychange", automatic);
   const pick = fold(
     t("Departure and comparison", "Salida y comparación"),
     label(t("Departure in device time", "Salida en hora del dispositivo"), departure),
+    repeated,
     note(
       t("Compare up to three other trips. Times below use ", "Compara con hasta tres viajes. Horario de ") +
         h.config.time_zone,
@@ -245,6 +330,10 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
   });
   let trails = false,
     detours = false;
+  const history = task(t, t("Event trends", "Tendencias de incidentes"), info, async () => {
+    const { historyView } = await import("./history.js");
+    out.replaceChildren(await historyView(latest(), t, config_entry_id));
+  });
   const map = task(t, t("Show map", "Mostrar mapa"), info, async () => {
     const { reportMap } = await import("./map.js");
     const result = await service<LayerData>(h, "get_geojson", {
@@ -260,7 +349,7 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
           ? t("Unavailable · ", "Sin datos · ") + result.unavailable_feeds.map((k) => names[k]).join(", ")
           : "",
       ),
-      reportMap(result.features, t, names),
+      reportMap(result.features, t, names, scope.metric),
     );
   });
   host.replaceChildren(
@@ -271,26 +360,43 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
       check(t("Include plow trails", "Incluir recorridos de quitanieves"), false, (v) => (trails = v)),
       check(t("Include detours", "Incluir desvíos"), false, (v) => (detours = v)),
     ),
-    row(map, ...(scope.options.sources.includes("forecast") ? [forecast] : [])),
+    row(
+      map,
+      ...(scope.options.sources.includes("forecast") ? [forecast] : []),
+      ...(scope.options.sources.includes("events") ? [history] : []),
+    ),
     info,
     out,
   );
   refresh.click();
+  return () => {
+    window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", automatic);
+  };
 }
 
 class UtahPanel extends HTMLElement {
   private root = this.attachShadow({ mode: "open" });
   private current?: Hass;
+  private stopRefresh?: () => void;
   private tab = this.initialTab();
+  private linkedTrip = new URLSearchParams(location.hash.slice(1)).get("trip");
   private initialTab() {
     const search = new URL(location.href).searchParams;
-    return search.has("notifications") ? "alerts" : search.has("routes") ? "routes" : "trip";
+    return search.has("notifications")
+      ? "alerts"
+      : search.has("routes")
+        ? "routes"
+        : search.has("cameras")
+          ? "cameras"
+          : "trip";
   }
   private revision = 0;
   narrow = false;
   set hass(h: Hass) {
     const old = this.current;
     this.current = h;
+    if (!this.isConnected) return;
     // State changes in the house must never reset a draft in progress.
     if (
       !old ||
@@ -299,8 +405,14 @@ class UtahPanel extends HTMLElement {
       old.language !== h.language
     )
       void this.load();
+    else {
+      const gallery = this.root.querySelector<HTMLElement & { hass: Hass }>("udot-utah-trip");
+      if (gallery) gallery.hass = h;
+    }
   }
   disconnectedCallback() {
+    this.stopRefresh?.();
+    this.stopRefresh = undefined;
     this.revision++;
     this.root.replaceChildren();
   }
@@ -308,6 +420,8 @@ class UtahPanel extends HTMLElement {
     if (this.current) void this.load();
   }
   private async load(id = "") {
+    this.stopRefresh?.();
+    this.stopRefresh = undefined;
     const h = this.current!,
       t = lang(h.language),
       stamp = ++this.revision,
@@ -346,7 +460,7 @@ class UtahPanel extends HTMLElement {
     try {
       const { scopes, version } = await command<{ scopes: Scope[]; version?: string }>(h, "scopes");
       if (stamp !== this.revision) return;
-      if (version && version !== "2.0.0") {
+      if (version && version !== "2.1.0") {
         msg.textContent = t(
           "UDOT Utah was updated. Refresh the browser before editing.",
           "UDOT Utah se actualizó. Recarga el navegador antes de editar.",
@@ -354,15 +468,26 @@ class UtahPanel extends HTMLElement {
         main.append(button(t("Refresh", "Recargar"), () => location.reload()));
         return;
       }
-      const scope = id ? scopes.find((s) => s.entry_id === id) : scopes[0];
-      if (id && !scope) {
+      // Resolve a notification link only against trips returned to this admin.
+      // Never substitute the first available route for a missing linked trip.
+      const link = this.linkedTrip;
+      const scope = id
+        ? scopes.find((s) => s.entry_id === id)
+        : link
+          ? scopes.find((s) => s.link_id === link)
+          : (this.tab === "cameras" && scopes.find((s) => s.options.sources.includes("cameras"))) ||
+            scopes[0];
+      if ((id || link) && !scope) {
         msg.textContent = t(
           "Trip still reloading or unavailable. Retry to keep editing this trip.",
           "El viaje sigue cargando o no está disponible. Reintenta para editar este viaje.",
         );
         main.append(
           button(t("Retry", "Reintentar"), () => this.load(id)),
-          button(t("All trips", "Todos los viajes"), () => this.load()),
+          button(t("All trips", "Todos los viajes"), () => {
+            this.linkedTrip = null;
+            void this.load();
+          }),
         );
         return;
       }
@@ -373,6 +498,7 @@ class UtahPanel extends HTMLElement {
         );
         return;
       }
+      this.linkedTrip = null;
       const tabs = row();
       tabs.setAttribute("role", "navigation");
       tabs.setAttribute("aria-label", t("Trip tools", "Herramientas de viaje"));
@@ -380,8 +506,15 @@ class UtahPanel extends HTMLElement {
         trip: t("Briefing", "Resumen"),
         routes: t("Routes", "Rutas"),
         alerts: t("Notifications", "Notificaciones"),
+        cameras: t("Cameras", "Cámaras"),
       };
+      const leave = () =>
+        !host.querySelector("[data-dirty=true]") ||
+        confirm(t("Discard your unsaved changes?", "¿Descartar los cambios sin guardar?"));
       const select = async (key: string) => {
+        if (!leave()) return;
+        this.stopRefresh?.();
+        this.stopRefresh = undefined;
         this.tab = key;
         host.replaceChildren();
         msg.textContent = "";
@@ -390,8 +523,35 @@ class UtahPanel extends HTMLElement {
         const pane = el("div");
         host.append(pane);
         try {
-          if (key === "trip") overview(h, t, scope, scopes, pane);
-          else if (key === "routes")
+          if (key === "trip") this.stopRefresh = overview(h, t, scope, scopes, pane, () => this.current!);
+          else if (key === "cameras") {
+            await import("./loader.js");
+            const card = document.createElement("udot-utah-trip") as HTMLElement & {
+              hass: Hass;
+              setConfig: (options: object) => void;
+            };
+            card.hass = this.current!;
+            const anchor = Object.keys(this.current!.states).find(
+              (id) => tripOf(this.current!, id) === scope.entry_id,
+            );
+            if (anchor) {
+              card.setConfig({
+                title: scope.title,
+                scope_entity: anchor,
+                cameras_only: true,
+                low_data: true,
+              });
+              pane.append(card);
+            }
+            pane.append(
+              note(
+                t(
+                  "Choose a trip with cameras. Pin individual views under Routes → Traffic cameras → Favorites.",
+                  "Elige un viaje con cámaras. Fija las vistas en Rutas → Cámaras de tráfico → Favoritos.",
+                ),
+              ),
+            );
+          } else if (key === "routes")
             (await import("./routes.js")).routes(h, t, scope, pane, async (target) => this.load(target));
           else await (await import("./alerts.js")).notifications(h, t, scopes, pane, scope.entry_id);
         } catch (e) {
@@ -403,14 +563,77 @@ class UtahPanel extends HTMLElement {
         b.dataset.tab = k;
         tabs.append(b);
       }
-      main.append(
-        tabs,
-        label(
-          t("Trip for briefing and route editor", "Viaje para resumen y editor"),
-          choice(Object.fromEntries(scopes.map((s) => [s.entry_id, s.title])), scope.entry_id, (id) =>
-            this.load(id),
+      const choose = choice(
+        Object.fromEntries(scopes.map((s) => [s.entry_id, s.title])),
+        scope.entry_id,
+        (id) => {
+          if (leave()) void this.load(id);
+          else choose.value = scope.entry_id;
+        },
+      );
+      // The guide navigates existing tools. It never saves edits or enables delivery.
+      const guide = fold(t("Start here", "Primeros pasos"));
+      const stages = [
+        [
+          "trip",
+          t(
+            "Check the last complete fetch for your trip. Zero matches are meaningful only when the feed is complete.",
+            "Comprueba la última descarga completa. Cero coincidencias solo es válido si la fuente está completa.",
           ),
-        ),
+        ],
+        [
+          "routes",
+          t(
+            "Adjust the area or draw a corridor. Preview matching reports before saving.",
+            "Ajusta el área o dibuja un corredor. Revisa los informes antes de guardar.",
+          ),
+        ],
+        [
+          "alerts",
+          t(
+            "Preview a notification. Check quiet hours and the destination before enabling delivery.",
+            "Prueba la vista previa. Verifica el horario de silencio y el destino antes de activar los avisos.",
+          ),
+        ],
+        [
+          "trip",
+          t(
+            "Add a UDOT Utah card to your dashboard and select one entity from this trip.",
+            "Añade la tarjeta UDOT Utah a tu panel de control y elige una entidad del viaje.",
+          ),
+        ],
+      ];
+      const body = el("div");
+      guide.append(body);
+      const step = async (index: number, navigate = false) => {
+        const [tab, instruction] = stages[index];
+        if (navigate && tab !== this.tab) {
+          await select(tab);
+          if (this.tab !== tab) return;
+        }
+        const heading = el("strong", "", index + 1 + " / " + stages.length + " · " + scope.title);
+        heading.tabIndex = -1;
+        body.replaceChildren(
+          heading,
+          el("p", "", instruction),
+          row(
+            ...(index ? [button(t("Back", "Atrás"), () => step(index - 1, true))] : []),
+            index < stages.length - 1
+              ? button(t("Next step", "Siguiente paso"), () => step(index + 1, true), "primary")
+              : button(t("Finish guide", "Finalizar guía"), () => {
+                  guide.open = false;
+                  void step(0);
+                  guide.querySelector("summary")!.focus();
+                }),
+          ),
+        );
+        if (navigate) heading.focus();
+      };
+      void step(0);
+      main.append(
+        guide,
+        tabs,
+        label(t("Trip for briefing and route editor", "Viaje para resumen y editor"), choose),
         host,
         note(
           t(

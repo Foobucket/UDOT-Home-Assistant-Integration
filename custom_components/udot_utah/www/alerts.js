@@ -45,6 +45,9 @@ export async function notifications(h, t, scopes, host, activeTrip) {
         feed_recovered: t("Feed recovered", "Fuente recuperada"),
     };
     const reasons = {
+        presence: t("Presence condition not met", "No se cumple la condición de presencia"),
+        restored: t("Pending report verified after restart", "Aviso pendiente verificado tras reiniciar"),
+        storage_failed: t("Could not save delivery status", "No se pudo guardar el estado del envío"),
         eligible: t("Eligible to send", "Puede enviarse"),
         filtered: t("Outside filters", "Filtros no cumplidos"),
         disabled: t("Profile disabled", "Perfil desactivado"),
@@ -79,7 +82,13 @@ export async function notifications(h, t, scopes, host, activeTrip) {
         age: t("Age", "Antigüedad"),
         impact: t("Impact", "Impacto"),
     };
+    // A phone link selects an owner-visible decision. Only an explicit, authenticated
+    // confirmation below can change it. An expired or forwarded link cannot act.
+    const link = new URLSearchParams(location.hash.slice(1));
     const show = (list, selected = "", draft) => {
+        delete host.dataset.dirty;
+        const discard = () => !host.dataset.dirty ||
+            confirm(t("Discard unsaved edits? Cancel to keep editing.", "¿Descartar cambios sin guardar? Cancela para seguir editando."));
         const source = list.profiles.find((p) => p.id === selected);
         const p = draft ??
             (source
@@ -113,6 +122,10 @@ export async function notifications(h, t, scopes, host, activeTrip) {
             digest: t("Household digest", "Resumen familiar"),
         };
         const create = choice(presetNames, "", (key) => {
+            if (!discard()) {
+                create.value = "";
+                return;
+            }
             if (key)
                 show(list, "", {
                     name: presetNames[key],
@@ -128,13 +141,19 @@ export async function notifications(h, t, scopes, host, activeTrip) {
         const msg = status(), preview = el("div"), outer = el("div");
         let revision = 0;
         outer.oninput = () => {
+            host.dataset.dirty = "true";
             revision++;
             preview.replaceChildren();
         };
         const picker = choice({
             "": t("New profile", "Nuevo perfil"),
             ...Object.fromEntries(list.profiles.map((x) => [x.id, x.name])),
-        }, selected, (id) => show(list, id));
+        }, selected, (id) => {
+            if (discard())
+                show(list, id);
+            else
+                picker.value = selected;
+        });
         const entry = (key, title, initial = "", type = "text") => label(title, field(String(p[key] ?? initial), (value) => {
             if (!value && type === "number")
                 delete p[key];
@@ -149,9 +168,24 @@ export async function notifications(h, t, scopes, host, activeTrip) {
         // Never add that stale target to the list offered for other profiles.
         const destinations = Object.fromEntries(list.destinations.map((x) => [x, x]));
         destinations[p.destination] ??= t("Unavailable · ", "No disponible · ") + p.destination;
-        const start = section(t("Who and where", "Persona y destino"), grid(entry("name", t("Profile name", "Perfil")), entry("alias", t("Public trip alias", "Nombre público del viaje"))), choose("destination", t("Destination", "Destino"), destinations), note(t("Choose a device or an existing notification action. Shared screens and speakers may expose trip details.", "Elige un dispositivo o una acción. Las pantallas y altavoces compartidos pueden revelar los detalles del viaje.")), multi(routeNames, p.scopes, (x) => (p.scopes = x)));
-        const what = section(t("Notify me about", "Avísame de"), multi(triggers, p.triggers, (x) => (p.triggers = x)), fold(t("Filters and thresholds", "Filtros y umbrales"), grid(entry("roads", t("Road names, separated by commas", "Vías separadas por comas")), choose("direction", t("Direction", "Sentido"), direction(t), "all"), entry("severity", t("Reported severities", "Gravedades notificadas")), entry("temperature", t("Temperature (°F)", "Temperatura (°F)"), "32", "number"), entry("gust", t("Gust (mph)", "Ráfaga (mph)"), "45", "number"), entry("visibility", t("Visibility (mi)", "Visibilidad (mi)"), "1", "number"), entry("helper", t("Required helper entity ID", "ID de entidad auxiliar")))), fold(t("Report changes", "Cambios de informe"), note(t("Leave all unchecked for every change matching your triggers.", "Deja todas sin marcar para incluir cualquier cambio que coincida con los criterios.")), multi(kinds, p.kinds ?? [], (items) => (p.kinds = items)), check(t("Skip empty digests", "Omitir resúmenes vacíos"), !!p.only_changes, (v) => (p.only_changes = v))));
-        const when = fold(t("Timing and quiet hours", "Horario y silencio"), multi(Object.fromEntries(days.map((d, i) => [String(i), d])), (p.days ?? [0, 1, 2, 3, 4, 5, 6]).map(String), (x) => (p.days = x.map(Number))), grid(entry("start", t("Allow from", "Permitir desde"), "00:00", "time"), entry("end", t("Until", "Hasta"), "00:00", "time"), entry("quiet_start", t("Quiet from", "Silencio desde"), "22:00", "time"), entry("quiet_end", t("Quiet until", "Silencio hasta"), "06:00", "time"), choose("quiet_mode", t("During quiet hours", "Durante el silencio"), { hold: t("Hold", "Retener"), suppress: t("Suppress", "Omitir") }, "hold"), entry("timezone", t("Time zone", "Zona horaria"), h.config.time_zone), entry("digest", t("Digest time (optional)", "Hora del resumen (opcional)"), "", "time"), entry("lead", t("Lead (min)", "Anticipación (min)"), "30", "number"), entry("cooldown", t("Cooldown (min)", "Pausa (min)"), "15", "number"), entry("burst", t("Messages per 10 min", "Mensajes por 10 min"), "3", "number")), note(t("Use equal start and end times to disable a time range.", "Usa horas iguales para desactivar un intervalo.")), check(t("Group overlapping trips", "Agrupar viajes coincidentes"), p.group !== false, (v) => (p.group = v)));
+        const start = section(t("Who and where", "Persona y destino"), grid(entry("name", t("Profile name", "Perfil")), entry("alias", t("Public trip alias", "Nombre público del viaje"))), choose("destination", t("Destination", "Destino"), destinations), note(t("Choose a device or an existing notification action. Shared screens and speakers may expose trip details.", "Elige un dispositivo o una acción. Las pantallas y altavoces compartidos pueden revelar los detalles del viaje.")), multi(routeNames, p.scopes, (x) => (p.scopes = x)), fold(t("Phone and restart options", "Teléfono y reinicios"), choose("mobile_buttons", t("Phone buttons", "Botones del teléfono"), {
+            review: t("Review", "Revisar"),
+            travel: t("Route, cameras and review", "Ruta, cámaras y revisión"),
+            controls: t("Snooze and acknowledge", "Posponer y confirmar"),
+            controls_route: t("Snooze, acknowledge and route", "Posponer, confirmar y ruta"),
+            controls_camera: t("Snooze, acknowledge and cameras", "Posponer, confirmar y cámaras"),
+        }, "review"), note(t("Phone controls open Home Assistant for confirmation.", "Confirma los controles del teléfono en Home Assistant.")), check(t("Trip names in summaries", "Nombres de viajes en resúmenes"), !!p.trip_names, (v) => (p.trip_names = v)), note(t("Names can appear on lock screens unless you select Private.", "Los nombres pueden aparecer en la pantalla bloqueada salvo en modo Privado.")), check(t("Recover pending notices", "Recuperar avisos pendientes"), !!p.recover, (v) => (p.recover = v)), note(t("Save fingerprints for up to 24 hours and verify reports again after a restart.", "Guarda huellas durante 24 horas como máximo y verifica los avisos tras reiniciar."))));
+        const what = section(t("Notify me about", "Avísame de"), multi(triggers, p.triggers, (x) => (p.triggers = x)), fold(t("Filters and thresholds", "Filtros y umbrales"), grid(entry("roads", t("Road names, separated by commas", "Vías separadas por comas")), choose("direction", t("Direction", "Sentido"), direction(t), "all"), entry("severity", t("Reported severities", "Gravedades notificadas")), entry("temperature", t("Temperature (°F)", "Temperatura (°F)"), "32", "number"), entry("gust", t("Gust (mph)", "Ráfaga (mph)"), "45", "number"), entry("visibility", t("Visibility (mi)", "Visibilidad (mi)"), "1", "number"), entry("helper", t("Required helper entity ID", "ID de entidad auxiliar")), entry("presence", t("Presence entity ID", "ID de entidad de presencia")), choose("presence_mode", t("Presence rule", "Regla de presencia"), {
+            home: t("Only at home", "Solo en casa"),
+            away: t("Only away", "Solo fuera de casa"),
+            arrival: t("At home and summarize on arrival", "En casa y resumen al llegar"),
+            departure: t("Away and summarize when leaving", "Fuera y resumen al salir"),
+        }, "home"), choose("escalation", t("Escalations", "Aumentos de prioridad"), {
+            normal: t("Bypass cooldown", "Omitir la pausa"),
+            immediate: t("Bypass cooldown and digest", "Omitir la pausa y el resumen"),
+            cooldown: t("Respect cooldown", "Respetar la pausa"),
+        }, "normal"))), fold(t("Report changes", "Cambios de informe"), note(t("Leave all unchecked for every change matching your triggers.", "Deja todas sin marcar para incluir cualquier cambio que coincida con los criterios.")), multi(kinds, p.kinds ?? [], (items) => (p.kinds = items)), check(t("Skip empty digests", "Omitir resúmenes vacíos"), !!p.only_changes, (v) => (p.only_changes = v))));
+        const when = fold(t("Timing and quiet hours", "Horario y silencio"), multi(Object.fromEntries(days.map((d, i) => [String(i), d])), (p.days ?? [0, 1, 2, 3, 4, 5, 6]).map(String), (x) => (p.days = x.map(Number))), grid(entry("start", t("Allow from", "Permitir desde"), "00:00", "time"), entry("end", t("Until", "Hasta"), "00:00", "time"), entry("quiet_start", t("Quiet from", "Silencio desde"), "22:00", "time"), entry("quiet_end", t("Quiet until", "Silencio hasta"), "06:00", "time"), choose("quiet_mode", t("During quiet hours", "Durante el silencio"), { hold: t("Hold", "Retener"), suppress: t("Suppress", "Omitir") }, "hold"), entry("timezone", t("Time zone", "Zona horaria"), h.config.time_zone), entry("digest", t("Digest time (optional)", "Hora del resumen (opcional)"), "", "time"), label(t("Digest day", "Día del resumen"), choice({ ...Object.fromEntries(days.map((d, i) => [String(i), d])), "7": t("Daily", "Diario") }, String(p.digest_day ?? 7), (s) => (p.digest_day = Number(s)))), entry("departure", t("Upcoming departure", "Próxima salida"), "", "time"), entry("departure_lead", t("Departure lead (min)", "Antelación de salida (min)"), "15", "number"), entry("lead", t("Lead (min)", "Anticipación (min)"), "30", "number"), entry("cooldown", t("Cooldown (min)", "Pausa (min)"), "15", "number"), entry("burst", t("Messages per 10 min", "Mensajes por 10 min"), "3", "number")), note(t("Use equal start and end times to disable a time range.", "Usa horas iguales para desactivar un intervalo.")), check(t("Group overlapping trips", "Agrupar viajes coincidentes"), p.group !== false, (v) => (p.group = v)));
         let scenario = "first";
         const render = (send) => task(t, send ? t("Send test", "Enviar prueba") : t("Preview only", "Vista previa"), msg, async () => {
             if (send &&
@@ -198,7 +232,7 @@ export async function notifications(h, t, scopes, host, activeTrip) {
                 snooze: t("30 minutes", "30 minutos"),
                 ack: t("24 hours", "24 horas"),
             };
-            if (confirm([name, source.name, durations[op]].filter(Boolean).join(" · ") + "?"))
+            if (discard() && confirm([name, source.name, durations[op]].filter(Boolean).join(" · ") + "?"))
                 show(await api(op, { profile_id: selected, ...(incident ? { incident } : {}) }), op === "delete" ? "" : selected);
         });
         const history = fold(t("Recent decisions", "Decisiones recientes"));
@@ -220,9 +254,27 @@ export async function notifications(h, t, scopes, host, activeTrip) {
                         row(control("ack", t("Acknowledge", "Confirmar"), d.incident), control("snooze", t("Snooze", "Posponer"), d.incident)),
                     ]
                     : [])));
+            const review = link.get("review");
+            const intent = link.get("intent");
+            const target = review && list.decisions.find((d) => d.profile_id === selected && d.incident === review);
+            if (target && (intent === "ack" || intent === "snooze")) {
+                const prompt = section(t("Review phone request", "Revisar solicitud del teléfono"), note([
+                    source.name,
+                    describe(target.kind),
+                    new Date(Number(target.at) * 1000).toLocaleString(h.language),
+                ].join(" · ")), control(intent, intent === "ack"
+                    ? t("Acknowledge for 24 hours", "Confirmar por 24 horas")
+                    : t("Snooze for 30 minutes", "Posponer 30 minutos"), review));
+                outer.append(prompt);
+            }
         }
         outer.append(start, what, when, message, check(t("Enable this rule", "Activar esta regla"), p.enabled, (on) => (p.enabled = on)), controls, msg, history);
-        host.replaceChildren(grid(label(t("Notification profile", "Perfil de notificaciones"), picker), label(t("New from preset", "Crear desde plantilla"), create)), note(t("Switching profiles or presets discards unsaved changes. Home Assistant persistent notices always use private text.", "Al cambiar de perfil o plantilla se pierden los cambios sin guardar. Los avisos persistentes siempre usan texto privado.")), outer);
+        host.replaceChildren(grid(label(t("Notification profile", "Perfil de notificaciones"), picker), label(t("New from preset", "Crear desde plantilla"), create)), note(t("Save edits before switching profiles. Home Assistant persistent notices always use private text.", "Guarda los cambios antes de cambiar de perfil. Los avisos persistentes siempre usan texto privado.")), outer);
     };
-    show(await api("list"));
+    const list = await api("list");
+    const review = link.get("review");
+    const selected = review && list.decisions.find((d) => d.incident === review);
+    show(list, selected ? selected.profile_id : "");
+    if (review && !selected)
+        host.prepend(note(t("This request has expired or belongs to another account.", "La solicitud caducó o pertenece a otra cuenta.")));
 }

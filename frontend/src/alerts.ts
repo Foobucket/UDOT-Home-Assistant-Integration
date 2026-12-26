@@ -95,6 +95,9 @@ export async function notifications(
     feed_recovered: t("Feed recovered", "Fuente recuperada"),
   };
   const reasons: Record<string, string> = {
+    presence: t("Presence condition not met", "No se cumple la condición de presencia"),
+    restored: t("Pending report verified after restart", "Aviso pendiente verificado tras reiniciar"),
+    storage_failed: t("Could not save delivery status", "No se pudo guardar el estado del envío"),
     eligible: t("Eligible to send", "Puede enviarse"),
     filtered: t("Outside filters", "Filtros no cumplidos"),
     disabled: t("Profile disabled", "Perfil desactivado"),
@@ -129,7 +132,19 @@ export async function notifications(
     age: t("Age", "Antigüedad"),
     impact: t("Impact", "Impacto"),
   };
+  // A phone link selects an owner-visible decision. Only an explicit, authenticated
+  // confirmation below can change it. An expired or forwarded link cannot act.
+  const link = new URLSearchParams(location.hash.slice(1));
   const show = (list: Profiles, selected = "", draft?: Profile) => {
+    delete host.dataset.dirty;
+    const discard = () =>
+      !host.dataset.dirty ||
+      confirm(
+        t(
+          "Discard unsaved edits? Cancel to keep editing.",
+          "¿Descartar cambios sin guardar? Cancela para seguir editando.",
+        ),
+      );
     const source = list.profiles.find((p) => p.id === selected);
     const p: Profile =
       draft ??
@@ -164,6 +179,10 @@ export async function notifications(
       digest: t("Household digest", "Resumen familiar"),
     };
     const create = choice(presetNames, "", (key) => {
+      if (!discard()) {
+        create.value = "";
+        return;
+      }
       if (key)
         show(list, "", {
           name: presetNames[key],
@@ -181,6 +200,7 @@ export async function notifications(
       outer = el("div");
     let revision = 0;
     outer.oninput = () => {
+      host.dataset.dirty = "true";
       revision++;
       preview.replaceChildren();
     };
@@ -190,7 +210,10 @@ export async function notifications(
         ...Object.fromEntries(list.profiles.map((x) => [x.id, x.name])),
       },
       selected,
-      (id) => show(list, id),
+      (id) => {
+        if (discard()) show(list, id);
+        else picker.value = selected;
+      },
     );
     const entry = (key: string, title: string, initial = "", type = "text") =>
       label(
@@ -230,6 +253,49 @@ export async function notifications(
         ),
       ),
       multi(routeNames, p.scopes, (x) => (p.scopes = x)),
+      fold(
+        t("Phone and restart options", "Teléfono y reinicios"),
+        choose(
+          "mobile_buttons",
+          t("Phone buttons", "Botones del teléfono"),
+          {
+            review: t("Review", "Revisar"),
+            travel: t("Route, cameras and review", "Ruta, cámaras y revisión"),
+            controls: t("Snooze and acknowledge", "Posponer y confirmar"),
+            controls_route: t("Snooze, acknowledge and route", "Posponer, confirmar y ruta"),
+            controls_camera: t("Snooze, acknowledge and cameras", "Posponer, confirmar y cámaras"),
+          },
+          "review",
+        ),
+        note(
+          t(
+            "Phone controls open Home Assistant for confirmation.",
+            "Confirma los controles del teléfono en Home Assistant.",
+          ),
+        ),
+        check(
+          t("Trip names in summaries", "Nombres de viajes en resúmenes"),
+          !!p.trip_names,
+          (v) => (p.trip_names = v),
+        ),
+        note(
+          t(
+            "Names can appear on lock screens unless you select Private.",
+            "Los nombres pueden aparecer en la pantalla bloqueada salvo en modo Privado.",
+          ),
+        ),
+        check(
+          t("Recover pending notices", "Recuperar avisos pendientes"),
+          !!p.recover,
+          (v) => (p.recover = v),
+        ),
+        note(
+          t(
+            "Save fingerprints for up to 24 hours and verify reports again after a restart.",
+            "Guarda huellas durante 24 horas como máximo y verifica los avisos tras reiniciar.",
+          ),
+        ),
+      ),
     );
     const what = section(
       t("Notify me about", "Avísame de"),
@@ -244,6 +310,28 @@ export async function notifications(
           entry("gust", t("Gust (mph)", "Ráfaga (mph)"), "45", "number"),
           entry("visibility", t("Visibility (mi)", "Visibilidad (mi)"), "1", "number"),
           entry("helper", t("Required helper entity ID", "ID de entidad auxiliar")),
+          entry("presence", t("Presence entity ID", "ID de entidad de presencia")),
+          choose(
+            "presence_mode",
+            t("Presence rule", "Regla de presencia"),
+            {
+              home: t("Only at home", "Solo en casa"),
+              away: t("Only away", "Solo fuera de casa"),
+              arrival: t("At home and summarize on arrival", "En casa y resumen al llegar"),
+              departure: t("Away and summarize when leaving", "Fuera y resumen al salir"),
+            },
+            "home",
+          ),
+          choose(
+            "escalation",
+            t("Escalations", "Aumentos de prioridad"),
+            {
+              normal: t("Bypass cooldown", "Omitir la pausa"),
+              immediate: t("Bypass cooldown and digest", "Omitir la pausa y el resumen"),
+              cooldown: t("Respect cooldown", "Respetar la pausa"),
+            },
+            "normal",
+          ),
         ),
       ),
       fold(
@@ -282,6 +370,16 @@ export async function notifications(
         ),
         entry("timezone", t("Time zone", "Zona horaria"), h.config.time_zone),
         entry("digest", t("Digest time (optional)", "Hora del resumen (opcional)"), "", "time"),
+        label(
+          t("Digest day", "Día del resumen"),
+          choice(
+            { ...Object.fromEntries(days.map((d, i) => [String(i), d])), "7": t("Daily", "Diario") },
+            String(p.digest_day ?? 7),
+            (s) => (p.digest_day = Number(s)),
+          ),
+        ),
+        entry("departure", t("Upcoming departure", "Próxima salida"), "", "time"),
+        entry("departure_lead", t("Departure lead (min)", "Antelación de salida (min)"), "15", "number"),
         entry("lead", t("Lead (min)", "Anticipación (min)"), "30", "number"),
         entry("cooldown", t("Cooldown (min)", "Pausa (min)"), "15", "number"),
         entry("burst", t("Messages per 10 min", "Mensajes por 10 min"), "3", "number"),
@@ -394,7 +492,7 @@ export async function notifications(
           snooze: t("30 minutes", "30 minutos"),
           ack: t("24 hours", "24 horas"),
         };
-        if (confirm([name, source!.name, durations[op]].filter(Boolean).join(" · ") + "?"))
+        if (discard() && confirm([name, source!.name, durations[op]].filter(Boolean).join(" · ") + "?"))
           show(
             await api(op, { profile_id: selected, ...(incident ? { incident } : {}) }),
             op === "delete" ? "" : selected,
@@ -433,6 +531,29 @@ export async function notifications(
               : []),
           ),
         );
+      const review = link.get("review");
+      const intent = link.get("intent");
+      const target = review && list.decisions.find((d) => d.profile_id === selected && d.incident === review);
+      if (target && (intent === "ack" || intent === "snooze")) {
+        const prompt = section(
+          t("Review phone request", "Revisar solicitud del teléfono"),
+          note(
+            [
+              source.name,
+              describe(target.kind),
+              new Date(Number(target.at) * 1000).toLocaleString(h.language),
+            ].join(" · "),
+          ),
+          control(
+            intent,
+            intent === "ack"
+              ? t("Acknowledge for 24 hours", "Confirmar por 24 horas")
+              : t("Snooze for 30 minutes", "Posponer 30 minutos"),
+            review,
+          ),
+        );
+        outer.append(prompt);
+      }
     }
     outer.append(
       start,
@@ -451,12 +572,24 @@ export async function notifications(
       ),
       note(
         t(
-          "Switching profiles or presets discards unsaved changes. Home Assistant persistent notices always use private text.",
-          "Al cambiar de perfil o plantilla se pierden los cambios sin guardar. Los avisos persistentes siempre usan texto privado.",
+          "Save edits before switching profiles. Home Assistant persistent notices always use private text.",
+          "Guarda los cambios antes de cambiar de perfil. Los avisos persistentes siempre usan texto privado.",
         ),
       ),
       outer,
     );
   };
-  show(await api("list"));
+  const list = await api("list");
+  const review = link.get("review");
+  const selected = review && list.decisions.find((d) => d.incident === review);
+  show(list, selected ? selected.profile_id : "");
+  if (review && !selected)
+    host.prepend(
+      note(
+        t(
+          "This request has expired or belongs to another account.",
+          "La solicitud caducó o pertenece a otra cuenta.",
+        ),
+      ),
+    );
 }

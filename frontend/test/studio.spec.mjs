@@ -94,6 +94,7 @@ async function setup(page, { admin = true, language = "en", phone = false, query
       const scopes = ["Commute", "Canyon"].map((title, i) => ({
         title,
         entry_id: String(i),
+        link_id: String(i).repeat(24),
         revision: "a",
         metric: false,
         options,
@@ -128,7 +129,7 @@ async function setup(page, { admin = true, language = "en", phone = false, query
         states: {
           "sensor.traffic": {
             state: "3",
-            attributes: { friendly_name: "Reports", traffic_summary: "matching_records" },
+            attributes: { friendly_name: "Reports", traffic_summary: "matching_records", source: "events" },
           },
           "camera.one": {
             state: "idle",
@@ -142,7 +143,11 @@ async function setup(page, { admin = true, language = "en", phone = false, query
             return {
               response: {
                 get_trip_summary: summary,
-                compare_trips: { trips: { 0: summary, 1: summary }, shared_events: 1 },
+                compare_trips: {
+                  trips: { 0: summary, 1: summary },
+                  shared_events: 1,
+                  unique_events: { 0: 2, 1: 2 },
+                },
                 get_forecast: {
                   is_available: true,
                   omitted_segments: 0,
@@ -254,6 +259,7 @@ test("shows typed summaries, forecast and a local map on a phone", async ({ page
   await mode(page, "Canyon").check();
   await click(page, "Show briefing");
   await expect(page.getByText("Shared incidents · 1")).toBeVisible();
+  await expect(page.getByText("Only on this trip · 2")).toHaveCount(2);
   await click(page, "Forecast periods");
   await page.getByText("US-89").click();
   await expect(page.getByText(/Snow/)).toBeVisible();
@@ -331,6 +337,23 @@ test("Spanish navigation and hot permission revocation", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("first trip guide navigates without saving a route or sending a notification", async ({ page }) => {
+  const errors = await setup(page, { phone: true });
+  await page.getByText("Start here", { exact: true }).click();
+  await expect(page.getByText("1 / 4 · Commute")).toBeVisible();
+  await click(page, "Next step");
+  await expect(page.getByRole("combobox", { name: "Coverage", exact: true }).first()).toBeVisible();
+  await click(page, "Back");
+  await expect(page.getByText("1 / 4 · Commute")).toBeVisible();
+  await click(page, "Next step");
+  await click(page, "Next step");
+  await expect(mode(page, "Profile name")).toBeVisible();
+  await click(page, "Next step");
+  await click(page, "Finish guide");
+  await expect(page.getByText("1 / 4 · Commute")).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
 test("illustrated guide uses local synthetic reports and a private card", async ({ page }) => {
   const errors = await setup(page);
   await page.setViewportSize({ width: 880, height: 1200 });
@@ -399,6 +422,43 @@ test("illustrated guide uses local synthetic reports and a private card", async 
   await expect(page.getByText(/One closure is scheduled/)).toBeVisible();
   await page.locator("udot-utah-panel").screenshot({ path: "test-results/udot-briefing.png" });
   await page.locator("udot-utah-trip").screenshot({ path: "test-results/udot-card.png" });
+  await page.evaluate(() => {
+    const h = window.hass,
+      call = h.callWS;
+    const line = [
+      [-111.815, 40.71],
+      [-111.799, 40.712],
+      [-111.787, 40.718],
+      [-111.776, 40.716],
+      [-111.766, 40.713],
+      [-111.752, 40.715],
+      [-111.745, 40.723],
+      [-111.736, 40.724],
+      [-111.72, 40.72],
+      [-111.709, 40.729],
+      [-111.697, 40.734],
+    ];
+    const features = [
+      ["roadconditions", "I-80 · Wet pavement", line],
+      ["events", "I-80 EB · Scheduled roadwork", line.slice(4, 7)],
+      ["weatherstations", "Pavement sensor", line[3]],
+      ["cameras", "West camera", line[1]],
+      ["cameras", "East camera", line[9]],
+    ].map(([source, title, coordinates], i) => ({
+      id: String(i),
+      properties: { source, title },
+      geometry: { type: i < 2 ? "LineString" : "Point", coordinates },
+    }));
+    h.callWS = (m) =>
+      m.service === "get_geojson"
+        ? Promise.resolve({ response: { features, unavailable_feeds: [], omitted: 0 } })
+        : call(m);
+  });
+  await click(page, "Show map");
+  const layers = page.getByText("Combine layers", { exact: true });
+  await layers.click();
+  await expect(page.getByText("Visible features · 5")).toBeVisible();
+  await layers.locator("../..").screenshot({ path: "test-results/udot-layers.png" });
   expect(errors).toEqual([]);
 });
 
@@ -452,7 +512,7 @@ test("metric scopes, inherited geography and per-feed settings survive review", 
     h.callWS = async (m) => {
       if (m.type.endsWith("/scopes"))
         return {
-          version: "2.0.0",
+          version: "2.1.0",
           scopes: [
             {
               entry_id: "0",
@@ -561,10 +621,26 @@ test("visible local pictures and Companion notification links", async ({ page })
   const card = page.locator("udot-utah-trip");
   await card.evaluate((el) => {
     window.hass.states["camera.one"].attributes.entity_picture = "/api/camera_proxy/camera.one?image";
-    el.setConfig({ entities: ["camera.one"], gallery: true, low_data: false });
+    el.setConfig({ entities: ["camera.one", "sensor.traffic"], gallery: true, low_data: false });
   });
   await card.scrollIntoViewIfNeeded();
   await expect(card.getByText(/Loaded at/)).toBeVisible();
+  const untouched = await card.evaluate((element) => {
+    const img = element.shadowRoot.querySelector("img");
+    const h = window.hass;
+    h.states["sensor.traffic"] = { ...h.states["sensor.traffic"], state: "74", last_updated: "new" };
+    element.hass = h;
+    const camera = h.states["camera.one"];
+    h.states["camera.one"] = {
+      ...camera,
+      last_updated: "new",
+      attributes: { ...camera.attributes, last_retrieved: "2026-12-24T18:42:00Z" },
+    };
+    element.hass = h;
+    return img === element.shadowRoot.querySelector("img");
+  });
+  expect(untouched).toBe(true);
+  await expect(card.getByText("74", { exact: true })).toBeVisible();
   await page.evaluate(() => {
     document.querySelector("udot-utah-trip").hass = { ...window.hass, user: { id: "new" }, states: {} };
   });
@@ -576,6 +652,7 @@ test("accessible narrow panels, captions and field labels", async ({ page }) => 
   const errors = await setup(page, { phone: true });
   await page.addScriptTag({ path: require.resolve("axe-core/axe.min.js") });
   for (const tab of ["Briefing", "Routes", "Notifications"]) {
+    if (tab === "Notifications") page.once("dialog", (d) => d.accept());
     await click(page, tab);
     if (tab === "Routes") await select(page, "Coverage", "corridor");
     if (tab === "Notifications") await expect(mode(page, "Profile name")).toBeVisible();
@@ -810,6 +887,21 @@ test("notification presets, schedule filters and delivery controls", async ({ pa
   await mode(page, "Mon").uncheck();
   await mode(page, "Messages per 10 min").fill("5");
   await mode(page, "Cooldown (min)").fill("");
+  await mode(page, "Upcoming departure").fill("08:15");
+  await mode(page, "Departure lead (min)").fill("20");
+  await mode(page, "Digest time (optional)").fill("07:30");
+  await select(page, "Digest day", "2");
+  await page.getByText("Phone and restart options").click();
+  await select(page, "Phone buttons", "controls_camera");
+  await mode(page, "Trip names in summaries").check();
+  await mode(page, "Recover pending notices").check();
+  await page.getByText("Filters and thresholds").click();
+  await mode(page, "Presence entity ID").fill("person.example");
+  await select(page, "Presence rule", "departure");
+  await select(page, "Escalations", "immediate");
+  await page.getByText("Included details").click();
+  await mode(page, "Road").uncheck();
+  await select(page, "Sample scenario", "lost");
   await page.getByText("Report changes").click();
   await mode(page, "Skip empty digests").check();
   await mode(page, "Closure withdrawn").check();
@@ -843,9 +935,92 @@ test("notification presets, schedule filters and delivery controls", async ({ pa
     kinds: ["closure_withdrawn"],
     only_changes: true,
     burst: 5,
+    departure: "08:15",
+    departure_lead: 20,
+    digest_day: 2,
+    digest: "07:30",
+    mobile_buttons: "controls_camera",
+    trip_names: true,
+    recover: true,
+    presence: "person.example",
+    presence_mode: "departure",
+    escalation: "immediate",
   });
   expect(errors).toEqual([]);
 });
+
+test("profile drafts require confirmation before switching and reject empty selections", async ({ page }) => {
+  const errors = await setup(page, { query: "?notifications=1#review=gone&intent=snooze" });
+  await expect(page.getByText(/request has expired/)).toBeVisible();
+  await mode(page, "Profile name").fill("Saved");
+  await click(page, "Save profile");
+  await mode(page, "Profile name").fill("First draft");
+  await select(page, "Notification profile", "");
+  await expect(mode(page, "Profile name")).toHaveValue("First draft");
+  page.once("dialog", (d) => d.accept());
+  await select(page, "Notification profile", "");
+  await mode(page, "Profile name").fill("Other draft");
+  await select(page, "New from preset", "closures");
+  await expect(mode(page, "Profile name")).toHaveValue("Other draft");
+  page.once("dialog", (d) => d.accept());
+  await select(page, "New from preset", "closures");
+  await expect(mode(page, "Profile name")).toHaveValue("Closures only");
+  await page.getByText("Timing and quiet hours").click();
+  for (const d of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) await mode(page, d).uncheck();
+  await click(page, "Save profile");
+  await expect(page.getByText(/at least one day/)).toBeVisible();
+  await click(page, "Briefing");
+  await expect(mode(page, "Profile name")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+for (const intent of ["snooze", "ack"]) {
+  test("phone link requests confirmation before " + intent, async ({ page }) => {
+    const errors = await setup(page, { query: "#review=synthetic&intent=" + intent });
+    await page.evaluate(() => {
+      const h = window.hass,
+        call = h.callWS;
+      h.callWS = async (m) => {
+        if (m.op === "list")
+          return {
+            profiles: [
+              {
+                id: "first",
+                name: "Inbox",
+                scopes: ["0"],
+                destination: "notify.example",
+                enabled: true,
+                style: "private",
+                language: "en",
+                triggers: ["closure"],
+              },
+            ],
+            decisions: [
+              {
+                profile_id: "first",
+                kind: "closure_updated",
+                at: Date.now() / 1000,
+                reason: "accepted",
+                incident: "synthetic",
+              },
+            ],
+            destinations: ["notify.example"],
+          };
+        return call(m);
+      };
+    });
+    await click(page, "Notifications");
+    await expect(page.getByText("Review phone request")).toBeVisible();
+    const action = intent === "ack" ? "Acknowledge for 24 hours" : "Snooze for 30 minutes";
+    await click(page, action);
+    const calls = () => page.evaluate(() => window.calls.filter((c) => c.op));
+    expect(await calls()).toHaveLength(0);
+    page.once("dialog", (d) => d.accept());
+    await click(page, action);
+    expect(await calls()).toMatchObject([{ op: intent, profile_id: "first", incident: "synthetic" }]);
+    expect(errors).toEqual([]);
+  });
+}
 
 test("dashboard editor, visible state changes, failed stills and sensitive links", async ({ page }) => {
   const errors = await setup(page);
@@ -972,5 +1147,184 @@ test("local layers show full lines, clusters, missing states and unknown overlap
   await select(page, "Layer", "events");
   await click(page, "Traffic events · Site 3 · Detour");
   await expect(page.locator('polyline[stroke-dasharray="8 4"]')).toHaveCount(1);
+  await page.getByText("Combine layers").click();
+  await mode(page, "Snowplows").check();
+  await expect(page.getByText("Visible features · 5")).toBeVisible();
+  for (const name of ["Pan north", "Pan east", "Pan south", "Pan west", "Fit"]) await click(page, name);
+  await page.locator("circle.marker").first().click();
+  await expect(page.getByText(/First point/)).toBeVisible();
+  await mode(page, "Snowplows").uncheck();
+  await mode(page, "Traffic events").uncheck();
+  await expect(page.getByText("Visible features · 0")).toBeVisible();
+  await select(page, "Layer", "");
+  await expect(page.getByText("Visible features · 5")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("trip comparison refreshes in place without disturbing edits or hidden tabs", async ({ page }) => {
+  await page.clock.install();
+  const errors = await setup(page);
+  await page.getByText("Start here").click();
+  await expect(page.getByText(/Check the last complete fetch for your trip/)).toBeVisible();
+  await page.getByText("Matching reports and last complete fetch").click();
+  await click(page, "Show briefing");
+  await expect(page.getByText("Traffic events", { exact: true })).toBeVisible();
+  await page.getByText("Departure and comparison").click();
+  await mode(page, "Canyon").check();
+  await click(page, "Show briefing");
+  const total = () => page.evaluate(() => window.calls.filter((c) => c.service === "compare_trips").length);
+  await page.clock.fastForward(61000);
+  await expect.poll(total).toBe(2);
+  await mode(page, "Departure in device time").fill("2026-12-20T09:00");
+  await page.clock.fastForward(62000);
+  expect(await total()).toBe(2);
+  await click(page, "Routes");
+  await mode(page, "Records per feed").fill("8");
+  await click(page, "Briefing");
+  await expect(mode(page, "Records per feed")).toHaveValue("8");
+  await select(page, "Trip for briefing and route editor", "1");
+  await expect(page.getByRole("combobox", { name: "Trip for briefing and route editor" })).toHaveValue("0");
+  page.once("dialog", (d) => d.accept());
+  await click(page, "Briefing");
+  await expect(page.getByText("Two closures")).toBeVisible();
+  await page.evaluate(() => {
+    window.hass.callWS = async () => {
+      throw new Error("hidden");
+    };
+  });
+  await click(page, "Show briefing");
+  await expect(page.getByText("Two closures")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test.describe("departure clock changes", () => {
+  test.use({ timezoneId: "America/Denver" });
+  test("rejects skipped local times and compares both fall offsets in the configured Home Assistant zone", async ({
+    page,
+  }) => {
+    const errors = await setup(page);
+    await page.evaluate(() => {
+      window.hass.config.time_zone = "America/New_York";
+    });
+    await page.getByText("Departure and comparison").click();
+    const field = mode(page, "Departure in device time");
+    await field.fill("2026-03-08T02:30");
+    await click(page, "Show briefing");
+    await expect(page.getByText(/valid local departure time/)).toBeVisible();
+    const requests = () =>
+      page.evaluate(() =>
+        window.calls.filter((c) => c.service === "get_trip_summary").map((c) => c.service_data.departure),
+      );
+    expect(await requests()).toHaveLength(1);
+    await field.fill("2026-11-01T00:30");
+    await expect(page.getByRole("combobox", { name: "Repeated hour" })).toHaveCount(0);
+    await field.fill("2026-11-01T01:30");
+    for (const offset of ["first", "second", "first"]) {
+      await select(page, "Repeated hour", offset);
+      await click(page, "Show briefing");
+    }
+    expect((await requests()).slice(1)).toEqual([
+      "2026-11-01T07:30:00.000Z",
+      "2026-11-01T08:30:00.000Z",
+      "2026-11-01T07:30:00.000Z",
+    ]);
+    await field.fill("");
+    await expect(page.getByRole("combobox", { name: "Repeated hour" })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+test("Recorder trends read one visible trip and leave unknown hours out", async ({ page }) => {
+  const errors = await setup(page);
+  await page.evaluate(() => {
+    const h = window.hass,
+      call = h.callWS;
+    let phase = 0;
+    h.callWS = async (m) => {
+      if (m.type !== "history/history_during_period") return call(m);
+      window.historyQuery = m;
+      if (phase++ === 0) throw Error("private details");
+      if (phase === 2) return {};
+      const start = new Date(m.start_time).getTime() / 1000;
+      return {
+        "sensor.traffic": [
+          { lu: start, s: "unknown" },
+          { lu: start + 3600, s: "3" },
+          { lu: start + 90000, s: "5" },
+          { lu: start + 120000, s: "0" },
+          { lu: start + 155000, s: "unavailable" },
+        ],
+      };
+    };
+  });
+  for (let index = 0; index < 2; index++) {
+    await click(page, "Event trends");
+    await expect(page.getByText(/No count history/)).toBeVisible();
+  }
+  await click(page, "Event trends");
+  await expect(page.getByText(/Traffic events over seven days/)).toBeVisible();
+  await expect(page.getByText(/peak 5/).first()).toBeVisible();
+  expect(await page.evaluate(() => window.historyQuery.entity_ids)).toEqual(["sensor.traffic"]);
+  await page.evaluate(() => delete window.hass.states["sensor.traffic"]);
+  await click(page, "Event trends");
+  await expect(page.getByText(/Enable the Matching events sensor/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("phone links select the right trip and avoid switching to an unrelated route", async ({ page }) => {
+  const errors = await setup(page, { query: "?cameras=1#trip=" + "1".repeat(24) });
+  const panel = page.locator("udot-utah-panel");
+  await expect(panel.getByRole("combobox", { name: "Trip for briefing and route editor" })).toHaveValue("1");
+  await expect(panel.getByText("Exit 33")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("stale links require explicit recovery", async ({ page }) => {
+  const errors = await setup(page, { query: "?routes=1#trip=gone" });
+  await expect(page.getByText(/Trip still reloading/)).toBeVisible();
+  await click(page, "Retry");
+  await expect(page.getByText(/Trip still reloading/)).toBeVisible();
+  await click(page, "All trips");
+  await expect(mode(page, "Records per feed")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("camera landing, favorite order, full screen and user changes", async ({ page }) => {
+  const errors = await setup(page, { query: "?cameras=1", phone: true });
+  const panel = page.locator("udot-utah-panel");
+  await expect(panel.getByText(/Choose a trip with cameras/)).toBeVisible();
+  await expect(panel.getByText("Load visible views")).toBeVisible();
+  await expect(panel.locator("img")).toHaveCount(0);
+  await page.evaluate(() => (document.querySelector("udot-utah-panel").hass = { ...window.hass }));
+  await click(page, "Briefing");
+  const card = page.locator("udot-utah-trip");
+  await card.evaluate((el) => {
+    const h = window.hass;
+    h.states["camera.one"].attributes.entity_picture = "/api/camera_proxy/camera.one?image";
+    h.entities["camera.two"] = { ...h.entities["camera.one"] };
+    h.states["camera.two"] = {
+      state: "idle",
+      attributes: { friendly_name: "West", entity_picture: "/api/camera_proxy/camera.two" },
+    };
+    el.setConfig({
+      entities: ["camera.two", "camera.one", "sensor.traffic"],
+      favorite_cameras: ["camera.hidden", "camera.one"],
+      cameras_only: true,
+      low_data: false,
+      refresh_seconds: 30,
+    });
+  });
+  await card.scrollIntoViewIfNeeded();
+  await expect(card.getByText(/Loaded at/)).toBeVisible();
+  await expect(card.locator(".photo").first()).toContainText("Favorite");
+  await expect(card.locator(".reading")).toHaveCount(0);
+  const expand = card.getByRole("button", { name: "Full screen" }).first();
+  await expand.click();
+  await expect(card.getByRole("dialog")).toBeVisible();
+  await click(page, "Close image");
+  await expect(card.getByRole("dialog")).toHaveCount(0);
+  await expand.click();
+  await card.evaluate((el) => (el.hass = { ...window.hass, states: {} }));
+  await expect(card.getByRole("dialog")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

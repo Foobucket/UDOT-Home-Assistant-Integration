@@ -41,10 +41,11 @@ Edit [src](src) and commit the rebuilt JavaScript with it. The compiler emits mo
 
 | Module | Responsibility |
 | --- | --- |
-| [loader](src/loader.ts) | Register the card, read visible states and request selected camera stills through Home Assistant. |
-| [panel](src/panel.ts) | Load the administrator workspace and request summaries, comparisons, forecasts and maps. |
+| [loader](src/loader.ts) | Register the native card form and card, filter visible states and request selected camera stills through Home Assistant. The enlarged view reuses a loaded image. |
+| [panel](src/panel.ts) | Load the administrator workspace and request summaries, comparisons, forecasts and maps. Stop the briefing timer when the view closes. |
+| [history](src/history.ts) | Sample an existing visible count sensor by local hour on request. Skip unavailable readings and avoid duplicate hours across clock changes. |
 | [routes](src/routes.ts) | Keep a private draft in memory, preview a snapshot and submit the reviewed revision. |
-| [map](src/map.ts) | Render a local SVG diagram and edit WGS84 line geometry. The server makes matching decisions. |
+| [map](src/map.ts) | Render selectable GeoJSON layers and edit WGS84 line geometry locally. The server makes matching decisions. |
 | [alerts](src/alerts.ts) | Edit delivery profiles, preview synthetic messages and confirm test sends. |
 | [shared](src/shared.ts) and [style](src/style.ts) | Define shared controls, request types, languages and theme rules. |
 

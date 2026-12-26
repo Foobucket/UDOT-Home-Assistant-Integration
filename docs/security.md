@@ -55,9 +55,13 @@ An inactive owner, lost administrator access or a missing target can stop automa
 | Notification profiles | Up to 32 per installation in `.storage/udot_utah.notifications`. Profiles retain owner and destination references, preferences and scope IDs. Disabling keeps the profile. Deleting it clears its local history. Removing a scope permanently deletes every profile that includes it. |
 | Recent decisions | Up to 200 across the installation. Each includes a time, profile ID, opaque incident reference, change type, result and temporary action identifier. Entries older than 48 hours are pruned on load and during active minute checks. Complete messages and raw reports are excluded. |
 | Delivery controls | Decision buttons expire after 30 minutes and are single-use. Snooze lasts 30 minutes. Acknowledgment and profile mute last 24 hours. Burst accounting covers ten minutes. Reading fingerprints and daily digest markers expire after 48 hours. |
-| Held messages | Up to 256 pending items in memory. Each expires 24 hours after it was last queued. The integration rechecks current reports before release. Unloading a scope or restarting drops its pending items. |
+| Held messages | Up to 256 pending items. Recovery is off by default. When enabled, the integration stores expiring fingerprints and matching metadata for eligible reports, including scope, source, change type, profile revision and expiry. It checks current data again before delivery. Treat fingerprints as private. They are not anonymous. |
 
 Expiry controls whether the integration can use data. An older copy can remain in the notification file until the next write. Deleting a profile does not recall messages or clear prior backups, screenshots, exported files, script traces or device histories.
+
+Sharing a phone notification can expose trip names, presence patterns or the time you normally leave. Start with **Private**, leave trip names off and use a neutral profile name. Mobile controls open Home Assistant for review. A link alone cannot change a rule. Confirm the action while signed in to the administrator account that owns the rule.
+
+**Event trends** requests one trip’s matching event count from Home Assistant History. The chart is assembled in the browser. Camera retrieval times and the trip reading attributes `updated_at` and `oldest_update` remain available in live states but are excluded from new Recorder attributes. This does not purge existing history.
 
 If you install an older release that cannot read your notification settings, delivery stays off and the newer file is left in place. Restore a compatible release or a matching backup, then restart Home Assistant and review the rules.
 

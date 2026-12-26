@@ -8,6 +8,8 @@ Use a disposable Home Assistant system and your own authorized account. Keep key
 
 ## What to test
 
+The automated suite uses temporary Home Assistant data. It creates an encrypted Core backup, restores it into a new empty directory and compares the integration files, device and entity registries, notification store, config entries and a database test row. It also loads the earlier registry fixture and checks existing entity IDs. A system restore on a separate host is still useful for checking your own apps, hardware and network configuration. Keep the restored copy offline until you have disabled duplicate delivery.
+
 | Scenario | Pass condition |
 | --- | --- |
 | Clean install | Install the candidate’s entire component folder, restart, and open the integration in Devices & services. Verify the panel, dashboard card and one saved trip. Restart again and check for duplicate resources. |
@@ -37,6 +39,8 @@ The endurance tests compare actual writes in a temporary SQLite Recorder databas
 
 ### Interpreting the numbers
 
-A cached trip summary should take less than 250 ms at the 95th percentile, a cached preview less than 500 ms. For five scopes the target is a 95th percentile loop delay under 20 ms with no single delay reaching 100 ms. Investigate post-warmup memory growth above 10%. Check Recorder separately. Activity on the runner and network time affect these measurements, so the ordinary CI gate uses deterministic counts and functional assertions.
+The **Tests** workflow runs `python -m tools.benchmark --check`. Both workloads must return every in-range report and reuse the previous selection for an unchanged feed. At the 95th percentile a cached trip summary must take less than 250 ms and a cached preview less than 500 ms. Repeat a failed measurement on an idle host before investigating the slow step.
+
+For five scopes the target is a 95th percentile loop delay under 20 ms with no single delay reaching 100 ms. A breach raises a warning so you can compare it with the idle control. Run the full benchmark without `--check` for the 20-scope workload. Investigate post-warmup memory growth above 10%. Check Recorder separately.
 
 To review history, take a Recorder backup and inspect a quiet interval with the same reports before and after a refresh. Separate changes in successful download times from unchanged ordinary sensor states. If you need to reduce long-term history, exclude only the high-frequency entities you do not graph. [Recorder configuration](https://www.home-assistant.io/integrations/recorder/)

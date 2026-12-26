@@ -9,17 +9,20 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta
+from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from ..definitions import DOMAIN
+from ..definitions import DOMAIN, FEEDS
 from ..records import TrafficRecord
 from ..reports import get_report_phase, get_report_windows
 from .policy import PERSISTENT, Fact, Profile, schedule_zone
-from .render import render
+from .recovery import Pending, match_pending
+from .render import ScopeRows, digest_text, render
 
 if TYPE_CHECKING:
     from .. import UdotConfigEntry
@@ -60,19 +63,33 @@ def _upcoming(entry_id: str, records: tuple[TrafficRecord, ...], lead: int, now:
     return result
 
 
+def _crossed(target: str, prior: datetime, local: datetime) -> bool:
+    """Fire a skipped spring-forward time on the first observed minute after the gap."""
+    clock = local.strftime("%H:%M")
+    return clock == target or (prior.date() == local.date() and prior.strftime("%H:%M") < target < clock)
+
+
 def next_times(p: Profile, now: datetime) -> list[str]:
     """Find the next three eligible days. Iterate in UTC across repeated or skipped hours."""
     times: list[str] = []
     day = None
     moment = now.replace(second=0, microsecond=0)
     delta = timedelta(minutes=1)
+    local = _local(p, moment)
+    reminder = p.reminder_time
     # This bounded preview runs in a worker. It reads no Home Assistant state.
     for _ in range(23 * 1440):
         moment += delta
-        local = _local(p, moment)
-        if local.date() == day or (p.digest and local.strftime("%H:%M") != p.digest):
+        prior, local = local, _local(p, moment)
+        if local.date() == day:
             continue
-        if p.permitted(local) == "eligible":
+        leaving = _crossed(reminder, prior, local)
+        scheduled = (not p.digest and not p.departure) or (
+            p.digest_on(local) and _crossed(p.digest, prior, local)
+        )
+        if (leaving and p.permitted(local, departure=True) == "eligible") or (
+            scheduled and p.permitted(local) == "eligible"
+        ):
             day = local.date()
             times.append(local.strftime("%Y-%m-%d %H:%M %Z"))
             if len(times) == 3:
@@ -80,27 +97,49 @@ def next_times(p: Profile, now: datetime) -> list[str]:
     return times
 
 
-def _command(destination: str, payload: dict[str, str], thread: str, es: bool) -> tuple[str, str, Object]:
+def trip_link(entry_id: str) -> str:
+    """Local navigation hint only. The destination still requires administrator access."""
+    return sha256(entry_id.encode()).hexdigest()[:24]
+
+
+def _command(
+    destination: str,
+    payload: dict[str, str],
+    thread: str,
+    es: bool,
+    buttons: str = "review",
+    review: str = "",
+    trip: str = "",
+) -> tuple[str, str, Object]:
     """Only allow fixed integrations or a deliberately named local adapter script."""
     domain, service = destination.split(".", 1)
     data: Object = dict(payload)
     if destination == PERSISTENT:
         data["notification_id"] = f"udot_{thread}"
     elif domain == "notify" and service.startswith("mobile_app_"):
-        # A phone button does not establish identity. All mutations happen after
-        # authorization on the panel. Never embed mobile tokens or trip IDs here.
+        # The fragment selects a recent decision. It never grants authorization.
         uri = "/udot-utah?notifications=1"
+        target_trip = f"#trip={trip_link(trip)}" if trip else ""
+        links = []
+        if buttons.startswith("controls") and review:
+            for intent, title in (
+                ("snooze", "Posponer" if es else "Snooze"),
+                ("ack", "Confirmar" if es else "Acknowledge"),
+            ):
+                links.append((title, f"{uri}#review={review}&intent={intent}"))
+        if buttons in {"travel", "controls_route"}:
+            links.append(("Ruta" if es else "Route", "/udot-utah?routes=1" + target_trip))
+        if buttons in {"travel", "controls_camera"}:
+            links.append(("Cámaras" if es else "Cameras", "/udot-utah?cameras=1" + target_trip))
+        if not links or buttons == "travel":
+            links.append(("Revisar" if es else "Review", uri))
         data["data"] = {
             "tag": f"udot_{thread}",
             "url": uri,
             "clickAction": uri,
             "actions": [
-                {
-                    "action": "URI",
-                    "uri": uri,
-                    "title": "Revisar" if es else "Review",
-                    "authenticationRequired": True,
-                }
+                {"action": "URI", "uri": target, "title": title, "authenticationRequired": True}
+                for title, target in links
             ],
         }
     elif domain == "notify":
@@ -133,6 +172,9 @@ class Delivery:
         self.decisions: deque[Object] = deque(maxlen=MAX_HISTORY)
         self.ledger: dict[str, float] = {}
         self.holds: dict[str, tuple[Fact, float]] = {}
+        self.pending: dict[str, Pending] = {}
+        self.presence: dict[str, bool] = {}
+        self.arrivals: dict[str, float] = {}
         self.running: set[str] = set()
         self.reservations: dict[str, list[float]] = {}
         self.readings: dict[str, tuple[str, float]] = {}
@@ -149,6 +191,7 @@ class Delivery:
         self.reservations = data.get("reservations", {})
         self.readings = data.get("readings", {})
         self.decisions.extend(data.get("decisions", []))
+        self.pending = {key: Pending(**row) for key, row in data.get("pending", {}).items()}
         self.prune(dt_util.utcnow().timestamp())
 
     def snapshot(self) -> Object:
@@ -159,6 +202,7 @@ class Delivery:
             "readings": dict(self.readings),
             "reservations": {pid: list(stamps) for pid, stamps in self.reservations.items()},
             "decisions": list(self.decisions),
+            "pending": {key: asdict(row) for key, row in self.pending.items()},
         }
 
     def prune(self, stamp: float) -> None:
@@ -173,6 +217,19 @@ class Delivery:
             if pid in self.profiles
         }
         self.holds = {k: v for k, v in self.holds.items() if v[1] > stamp}
+        self.pending = {k: row for k, row in self.pending.items() if row.expires > stamp}
+
+    def clear_queue(self, pid: str) -> None:
+        """Editing a rule invalidates all unsent notices and presence baselines."""
+        self.holds = {k: v for k, v in self.holds.items() if not k.startswith(pid + ":")}
+        self.pending = {k: v for k, v in self.pending.items() if not k.startswith(pid + ":")}
+        self.presence.pop(pid, None)
+        self.arrivals.pop(pid, None)
+        for suffix in (":waiting", ":leaving", ":overflow"):
+            self.ledger.pop(pid + suffix, None)
+        for row in self.decisions:
+            if row["profile_id"] == pid:
+                row["action"] = ""
 
     def purge(self, pid: str) -> None:
         """Clear pending work when a profile is revoked or replaced."""
@@ -180,7 +237,7 @@ class Delivery:
         self.reservations.pop(pid, None)
         self.readings = {k: v for k, v in self.readings.items() if not k.startswith(pid + ":")}
         self.ledger = {k: t for k, t in self.ledger.items() if not k.startswith(pid + ":")}
-        self.holds = {k: v for k, v in self.holds.items() if not k.startswith(pid + ":")}
+        self.clear_queue(pid)
         self.decisions = deque((d for d in self.decisions if d["profile_id"] != pid), maxlen=MAX_HISTORY)
 
     def destinations(self) -> list[str]:
@@ -209,6 +266,13 @@ class Delivery:
         )
         self.store.async_delay_save(self.snapshot, 5)
 
+    def _home(self, p: Profile) -> bool | None:
+        """Ignore unavailable states, and keep only the last home/away bit in memory."""
+        state = self.hass.states.get(p.presence)
+        if state is None or state.state in {"unavailable", "unknown"}:
+            return None
+        return state.state in {"on", "home"}
+
     def reason(self, p: Profile, f: Fact, now: datetime) -> str:
         """The same decision path drives previews, initial and deferred deliveries."""
         if not p.enabled:
@@ -220,7 +284,9 @@ class Delivery:
             return "snoozed"
         if p.helper and not self.hass.states.is_state(p.helper, "on"):
             return "helper_off"
-        return p.permitted(_local(p, now))
+        if p.presence and self._home(p) is not (p.presence_mode in {"home", "arrival"}):
+            return "presence"
+        return p.permitted(_local(p, now), departure=f.source == "departure")
 
     @callback
     def receive(self, fact: Fact, now: datetime) -> None:
@@ -229,6 +295,7 @@ class Delivery:
             if not p.enabled or fact.scope not in p.scopes:
                 continue
             key = f"{p.id}:{fact.identity(p)}"
+            self.pending.pop(key, None)
             if key in self.readings and self.readings[key][0] != fact.measurement():
                 self.readings.pop(key)
             if fact.kind in {"removed", "left_scope", "closure_withdrawn", "window_ended"}:
@@ -239,6 +306,8 @@ class Delivery:
                     self.ledger.pop(f"{key}:kind:{kind}", None)
             if p.matches(fact):
                 self.offer(p, fact, now)
+            elif fact.priority:
+                self._decision(p, fact.identity(p), now.timestamp(), "filtered", fact.kind)
 
     def evaluate(self, p: Profile, f: Fact, now: datetime, *, deferred: bool = False) -> str:
         """Shared side-effect-free policy for dispatch, delayed checks and preview."""
@@ -270,15 +339,25 @@ class Delivery:
             return "unchanged"
         if (
             self.ledger.get(key, 0) > stamp
-            and not f.priority
-            and f.kind not in {"removed", "left_scope", "closure_withdrawn"}
+            and (not f.priority or p.escalation == "cooldown")
+            # Every constituent already passed its own incident cooldown.
+            # A second batch can contain entirely different reports.
+            and f.kind not in {"digest", "removed", "left_scope", "closure_withdrawn"}
         ):
             return "cooldown"
-        if p.digest and f.kind != "digest":
+        if p.digest and f.kind != "digest" and not (f.priority and p.escalation == "immediate"):
             return "digest"
         if p.destination in self.running or self._burst(p, stamp):
             return "queued"
         return "eligible"
+
+    async def _checkpoint(self, p: Profile, key: str, f: Fact, expires: float) -> None:
+        """Hash large geometry off the event loop. A newer notice or edit wins the race."""
+        row = await self.hass.async_add_executor_job(Pending.capture, f, p.revision, expires)
+        hold = self.holds.get(key)
+        if row and hold and hold[0] is f and hold[1] == expires:
+            self.pending[key] = row
+            self.store.async_delay_save(self.snapshot, 5)
 
     def offer(self, p: Profile, f: Fact, now: datetime, *, deferred: bool = False) -> None:
         """Reserve the destination before starting a service call outside the coordinator."""
@@ -287,8 +366,16 @@ class Delivery:
         key = f"{p.id}:{incident}"
         reason = self.evaluate(p, f, now, deferred=deferred)
         if reason in {"queued", "quiet_hold", "digest"}:
-            if len(self.holds) < MAX_HOLDS or key in self.holds:
+            if (
+                len(self.holds) + len(self.pending) < MAX_HOLDS
+                or key in self.holds
+                or len(self.holds.keys() | self.pending.keys()) < MAX_HOLDS
+            ):
                 self.holds[key] = (f, stamp + 86400)
+                if p.recover:
+                    self.hass.async_create_task(
+                        self._checkpoint(p, key, f, stamp + 86400), "UDOT notification checkpoint"
+                    )
             else:
                 self.ledger[p.id + ":overflow"] = stamp + 86400
                 reason = "overflow"
@@ -299,6 +386,7 @@ class Delivery:
                     self._decision(p, incident, stamp, "capacity")
                     return
             self.holds.pop(key, None)
+            self.pending.pop(key, None)
             self.ledger[key] = stamp + p.cooldown * 60
             self.ledger[f"{key}:kind:{f.kind}"] = stamp + 30
             if signature := f.measurement():
@@ -308,7 +396,8 @@ class Delivery:
             # Log the reservation first. Home Assistant may run an eager
             # service task to completion before async_create_task returns.
             self._decision(p, incident, stamp, reason, f.kind)
-            self.hass.async_create_task(self._dispatch(p, f, incident, now), "UDOT notification")
+            token = self.decisions[-1]["action"]
+            self.hass.async_create_task(self._dispatch(p, f, incident, now, token), "UDOT notification")
             return
         self._decision(p, incident, stamp, reason, f.kind)
 
@@ -324,23 +413,71 @@ class Delivery:
             >= p.burst
         )
 
-    async def _dispatch(self, p: Profile, f: Fact, incident: str, now: datetime) -> None:
+    def _digest_rows(self, p: Profile) -> ScopeRows:
+        """Capture immutable matches and explicit gaps for every subscribed trip."""
+        rows: ScopeRows = []
+        for scope in p.scopes:
+            entry = self.entries.get(scope)
+            records = None
+            if (
+                entry
+                and entry.runtime_data.last_update_success
+                and (feed := entry.runtime_data.get_feed("events"))
+                and feed.is_available
+            ):
+                records = feed.matches
+            label = getattr(entry, "title", "") if p.trip_names else ""
+            rows.append((label, records))
+        return rows
+
+    async def _summary(self, p: Profile, f: Fact, now: datetime) -> Fact | None:
+        """Rebuild the batch after permission checks, including skipped and withdrawn changes."""
+        indexes: Indexes = {}
+        count = sum(
+            self.reason(p, change, now) == "eligible" and self._current(change, now, indexes) is not None
+            for change in f.changes
+        )
+        if (p.only_changes or f.changes) and not count and not f.overflow:
+            return None
+        if p.style == "private" or p.destination == PERSISTENT:
+            return f
+        rows = self._digest_rows(p)
+        message = await self.hass.async_add_executor_job(digest_text, p, rows, count, f.overflow)
+        # The coordinator can publish again while computing large per-trip totals.
+        if any(old is not new for (_, old), (_, new) in zip(rows, self._digest_rows(p), strict=True)):
+            return None
+        return replace(f, source=message)
+
+    async def _dispatch(self, p: Profile, f: Fact, incident: str, now: datetime, review: str = "") -> None:
         """Use the currently authorized identity, handling slow targets independently."""
         try:
+            if p.recover:
+                # Commit the reservation and checkpoint removal before a service
+                # can observe it. Never replay an ambiguous delivery after restart.
+                try:
+                    async with self.lock:
+                        await self.store.async_save(self.snapshot())
+                except OSError, HomeAssistantError:
+                    self._decision(p, incident, now.timestamp(), "storage_failed", f.kind)
+                    return
             user = await self.hass.auth.async_get_user(p.owner)
             entry = self.entries.get(f.scope)
             if self.profiles.get(p.id) != p or entry is None:
                 return
             reason = "revoked"
-            if (
-                user
-                and user.is_active
-                and user.is_admin
-                and self.reason(p, f, dt_util.utcnow()) == "eligible"
-            ):
+            checked = dt_util.utcnow()
+            if user and user.is_active and user.is_admin:
+                reason = self.reason(p, f, checked)
+            if reason == "eligible":
                 # Both a large change batch and authorization can yield. A newer
                 # refresh may have withdrawn this report while we were waiting.
-                current = f if f.kind == "digest" else self._current(f, dt_util.utcnow(), None)
+                current = (
+                    await self._summary(p, f, checked)
+                    if f.kind == "digest"
+                    else self._current(f, checked, None)
+                )
+                if self.profiles.get(p.id) != p or self.entries.get(f.scope) is not entry:
+                    return
                 if current is None:
                     reason = "superseded"
                     # Nothing reached the destination. Do not charge a newer
@@ -352,18 +489,30 @@ class Delivery:
                     # Only one dispatch can own the destination at a time.
                     self.reservations[p.id] = self.reservations.get(p.id, [])[:-1]
                 else:
-                    payload = render(p, current, _local(p, now), entry.runtime_data.uses_metric)
-                    reason = await self.send(p, payload, incident)
+                    reason = self.reason(p, f, dt_util.utcnow())
+                    if reason == "eligible":
+                        payload = render(p, current, _local(p, checked), entry.runtime_data.uses_metric)
+                        trip = "" if f.kind == "digest" and len(p.scopes) > 1 else f.scope
+                        reason = await self.send(p, payload, incident, review, trip)
             if self.profiles.get(p.id) == p:
                 self._decision(p, incident, dt_util.utcnow().timestamp(), reason, f.kind)
         finally:
             self.running.discard(p.destination)
 
-    async def send(self, p: Profile, payload: dict[str, str], thread: str) -> str:
+    async def send(
+        self, p: Profile, payload: dict[str, str], thread: str, review: str = "", trip: str = ""
+    ) -> str:
         """An accepted service call is not a receipt. Never retry an uncertain send."""
         if p.destination not in self.destinations():
             return "target_missing"
-        domain, service, data = _command(p.destination, payload, thread, p.language == "es")
+        buttons = p.mobile_buttons
+        if not trip or p.style == "private":
+            # A test or household summary has no unique trip. Private messages
+            # must not carry a stable, trip-specific navigation hint.
+            buttons = "controls" if buttons.startswith("controls") else "review"
+        domain, service, data = _command(
+            p.destination, payload, thread, p.language == "es", buttons, review, trip
+        )
         try:
             async with asyncio.timeout(10):
                 await self.hass.services.async_call(
@@ -376,28 +525,31 @@ class Delivery:
             return "failed"
         return "accepted"
 
-    def _digest(self, p: Profile, now: datetime) -> None:
+    def _digest(self, p: Profile, now: datetime, *, departure: bool = False) -> None:
         """Use a local date key so a repeated hour cannot send two summaries."""
         local = _local(p, now)
-        due = f"{p.id}:digest:{local.date()}"
-        clock = local.strftime("%H:%M")
+        kind = "departure" if departure else "digest"
+        target = p.reminder_time if departure else p.digest
+        due = f"{p.id}:{kind}:{local.date()}"
         prior = _local(p, self.last_tick) if self.last_tick else local
         # Crossing a spring-forward gap advances a skipped time once. A
         # restart at noon does not send the morning digest retroactively.
-        passed = prior.date() == local.date() and prior.strftime("%H:%M") < p.digest < clock
-        wait = p.id + ":waiting"
-        if due in self.ledger or not (clock == p.digest or passed or wait in self.ledger):
+        wait = p.id + (":leaving" if departure else ":waiting")
+        if due in self.ledger or not (
+            _crossed(target, prior, local) and (departure or p.digest_on(local)) or wait in self.ledger
+        ):
             return
         if (
-            p.permitted(local) == "quiet_hold"
+            p.permitted(local, departure=departure) == "quiet_hold"
             or p.destination in self.running
             or self._burst(p, now.timestamp())
         ):
-            self.ledger.setdefault(wait, now.timestamp() + 86400)
+            lifetime = p.departure_lead * 60 if departure else 86400
+            self.ledger.setdefault(wait, now.timestamp() + lifetime)
             return
         self.ledger.pop(wait, None)
         self.ledger[due] = now.timestamp() + RETENTION
-        self._release(p, now, True)
+        self._release(p, now, True, departure=departure)
 
     def _current(self, f: Fact, now: datetime, indexes: Indexes | None) -> Fact | None:
         """Refresh heartbeat fields and remove obsolete transitions from a pending batch."""
@@ -440,49 +592,101 @@ class Delivery:
             return None
         return replace(f, record=current, phase=phase)
 
-    def _release(self, p: Profile, now: datetime, digest: bool = False) -> None:
+    def _release(self, p: Profile, now: datetime, digest: bool = False, *, departure: bool = False) -> None:
         """Reconcile held notifications against fresh reports before releasing them."""
         pending = []
         indexes: Indexes = {}
         for key, (fact, _) in tuple(self.holds.items()):
             if not key.startswith(p.id + ":"):
                 continue
+            if p.digest and not digest and not fact.priority:
+                # Only immediate escalations can leave a daily or weekly digest early.
+                continue
             reason = self.reason(p, fact, now)
             if reason == "quiet_hold":
                 continue
             self.holds.pop(key)
+            self.pending.pop(key, None)
             if reason == "eligible" and (valid := self._current(fact, now, indexes)):
                 pending.append(valid)
-        overflow = self.ledger.pop(p.id + ":overflow", None)
+            else:
+                reason = "superseded" if reason == "eligible" else reason
+                self._decision(p, fact.identity(p), now.timestamp(), reason, fact.kind)
+        overflow = None if p.digest and not digest else self.ledger.pop(p.id + ":overflow", None)
         if digest and p.only_changes and not pending and not overflow:
             return
         if digest or overflow or len(pending) > 1:
-            count = len(pending)
-            message = f"{count} cambios" if p.language == "es" else f"{count} changes"
-            if overflow:
-                message += " +"
-            # Use current complete counts, even when there were no changes.
             scopes = [self.entries[s] for s in p.scopes if s in self.entries]
             if not scopes:
                 return
-            for entry in scopes:
-                feed = entry.runtime_data.get_feed("events")
-                if feed and feed.is_available:
-                    total = str(len(feed.matches))
-                else:
-                    total = "sin datos" if p.language == "es" else "unavailable"
-                message += (" · Eventos " if p.language == "es" else " · Events ") + total
-            if closed := sum(f.is_closed for f in pending if f.category == "closure"):
-                message += (
-                    " · Cierres reportados " if p.language == "es" else " · Reported closures "
-                ) + str(closed)
-            self.offer(p, Fact(scopes[0].entry_id, message, None, "digest"), now, deferred=True)
+            fact = Fact(
+                scopes[0].entry_id,
+                "departure" if departure else "digest",
+                None,
+                "digest",
+                changes=tuple(pending),
+                overflow=bool(overflow),
+            )
+            self.offer(p, fact, now, deferred=True)
         elif pending:
             self.offer(p, pending[0], now, deferred=True)
+
+    async def _restore(self, now: datetime) -> None:
+        """Restore only still-matching, unsent notices from recent complete feeds."""
+        groups: dict[tuple[str, str], dict[str, Pending]] = {}
+        for key in self.pending.keys() - self.holds.keys():
+            row = self.pending[key]
+            groups.setdefault((row.scope, row.source), {})[key] = row
+        for (scope, source), waiting in groups.items():
+            entry = self.entries.get(scope)
+            if (
+                not entry
+                or not entry.runtime_data.last_update_success
+                or not (feed := entry.runtime_data.get_feed(source))
+                or not feed.is_available
+                or not (stamp := feed.snapshot.last_success)
+                or not 0 <= (now - stamp).total_seconds() <= FEEDS[source].interval + 60
+            ):
+                continue
+            matches = await self.hass.async_add_executor_job(match_pending, feed.matches, waiting)
+            if self.entries.get(scope) is not entry or entry.runtime_data.get_feed(source) is not feed:
+                continue
+            for key, row in waiting.items():
+                if self.pending.get(key) is not row:
+                    continue
+                pid, _, incident = key.partition(":")
+                p = self.profiles.get(pid)
+                fact = matches.get(key)
+                if (
+                    p
+                    and p.enabled
+                    and p.recover
+                    and p.revision == row.revision
+                    and fact
+                    and p.matches(fact)
+                    and fact.identity(p) == incident
+                    and self.ledger.get(f"{key}:kind:{row.kind}", 0) <= now.timestamp()
+                ):
+                    self.holds[key] = (fact, row.expires)
+                    self._decision(p, incident, now.timestamp(), "restored", row.kind)
+                else:
+                    self.pending.pop(key)
+
+    def _presence_changed(self, p: Profile) -> bool:
+        """A known transition can trigger a briefing. Startup and unavailable states cannot."""
+        if not p.presence or p.presence_mode not in {"arrival", "departure"}:
+            return False
+        current = self._home(p)
+        previous = self.presence.pop(p.id, None)
+        if current is None:
+            return False
+        self.presence[p.id] = current
+        return previous is not None and current != previous and current == (p.presence_mode == "arrival")
 
     async def tick(self, now: datetime) -> None:
         """Evaluate current reminders and outstanding work at local minute boundaries."""
         self.prune(now.timestamp())
+        await self._restore(now)
         if self.last_tick and now - self.last_tick > timedelta(minutes=2):
             self.last_tick = None
         for p in tuple(self.profiles.values()):
@@ -490,8 +694,28 @@ class Delivery:
                 continue
             if p.digest:
                 self._digest(p, now)
-            elif p.destination not in self.running and not self._burst(p, now.timestamp()):
-                self._release(p, now)
+            if p.departure and not (
+                p.reminder_time == p.digest
+                and p.digest_on(_local(p, now))
+                and p.permitted(_local(p, now)) == "eligible"
+            ):
+                self._digest(p, now, departure=True)
+            # Remember a transition through quiet hours or a busy destination, never
+            # across a restart. A later change of presence cancels the request.
+            if self._presence_changed(p):
+                self.arrivals[p.id] = now.timestamp() + 86400
+            moved = self.arrivals.get(p.id, 0) > now.timestamp()
+            if moved and self.presence.get(p.id) is not (p.presence_mode == "arrival"):
+                self.arrivals.pop(p.id)
+                moved = False
+            if (
+                (moved or not p.digest or p.escalation == "immediate")
+                and p.destination not in self.running
+                and not self._burst(p, now.timestamp())
+                and p.permitted(_local(p, now)) != "quiet_hold"
+            ):
+                self.arrivals.pop(p.id, None)
+                self._release(p, now, moved)
             if "scheduled" not in p.triggers or not p.lead:
                 continue
             for scope in p.scopes:

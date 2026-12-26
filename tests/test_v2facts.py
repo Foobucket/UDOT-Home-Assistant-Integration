@@ -24,7 +24,14 @@ from custom_components.udot_utah import actions, changes, records, reports
 from custom_components.udot_utah.definitions import DOMAIN
 from custom_components.udot_utah.records import normalize_records
 from custom_components.udot_utah.scope import Scope
-from custom_components.udot_utah.summaries import Trip, closures, forecast, trip_summary, winter
+from custom_components.udot_utah.summaries import (
+    Trip,
+    closures,
+    compare_trips,
+    forecast,
+    trip_summary,
+    winter,
+)
 
 __all__ = ["hass", "udot_api"]
 
@@ -37,6 +44,21 @@ def _trip(**rows):
     scope = Mock(mode="corridor", rules={})
     scope.distance_km.return_value = 1.609344
     return Trip({s: _feed(normalize_records(s, values)) for s, values in rows.items()}, scope, {}, False)
+
+
+def test_compare_unique_events():
+    """Count each distinct overlap once and suppress differences when coverage is missing."""
+    trips = {
+        "west": _trip(events=[{"Id": 1}, {"Id": 2}, {"Id": 3}]),
+        "east": _trip(events=[{"Id": 1}, {"Id": 2}, {"Id": 4}]),
+        "spur": _trip(events=[{"Id": 1}]),
+    }
+    result = compare_trips(trips, _NOW, _NOW, "en")
+    assert result["shared_events"] == 2
+    assert result["unique_events"] == {"west": 1, "east": 1, "spur": 0}
+    trips["north"] = _trip(alerts=[])
+    incomplete = compare_trips(trips, _NOW, _NOW, "es")
+    assert incomplete["shared_events"] is None and incomplete["unique_events"] is None
 
 
 def test_all_matches_and_schedule():

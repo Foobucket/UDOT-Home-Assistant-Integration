@@ -104,6 +104,16 @@ class Profile:
     temperature: float = 32
     gust: float = 45
     visibility: float = 1
+    # Optional 2.1 settings retain the original behavior when loading older profiles.
+    recover: bool = False
+    trip_names: bool = False
+    digest_day: int = 7
+    departure: str = ""
+    departure_lead: int = 15
+    escalation: str = "normal"
+    presence: str = ""
+    presence_mode: str = "home"
+    mobile_buttons: str = "review"
 
     def __post_init__(self) -> None:
         """Validate stored and newly submitted policies against the same limits."""
@@ -117,11 +127,11 @@ class Profile:
                 else:
                     _require(all(isinstance(s, str) and 0 < len(s) <= 128 for s in value))
                 object.__setattr__(self, field.name, tuple(dict.fromkeys(value)))
-            elif field.name in {"enabled", "group", "only_changes"}:
+            elif field.name in {"enabled", "group", "only_changes", "recover", "trip_names"}:
                 _require(type(value) is bool)
             elif field.name in {"temperature", "gust", "visibility"}:
                 _require(type(value) in (int, float) and -1000 <= value <= 1000 and isfinite(value))
-            elif field.name in {"cooldown", "lead", "burst", "revision"}:
+            elif field.name in {"cooldown", "lead", "burst", "revision", "digest_day", "departure_lead"}:
                 _require(type(value) is int and 0 <= value <= 100000000)
             else:
                 _require(isinstance(value, str) and len(value) <= 256 and value.isprintable())
@@ -133,6 +143,17 @@ class Profile:
         _require(1 <= self.burst <= 10 and self.cooldown <= 1440 and self.lead <= 1440)
         _require(self.gust >= 0 and self.visibility >= 0 and -160 <= self.temperature <= 200)
         _require(not self.helper or _ID.fullmatch(self.helper) is not None)
+        _require(self.digest_day <= 7 and self.departure_lead <= 180)
+        _require(self.escalation in {"normal", "immediate", "cooldown"})
+        _require(self.mobile_buttons in {"review", "travel", "controls", "controls_route", "controls_camera"})
+        _require(self.presence_mode in {"home", "away", "arrival", "departure"})
+        _require(
+            not self.presence
+            or (
+                self.presence.startswith(("person.", "device_tracker.", "binary_sensor.", "input_boolean."))
+                and _ID.fullmatch(self.presence) is not None
+            )
+        )
         _require(
             self.destination == PERSISTENT
             or (
@@ -140,7 +161,14 @@ class Profile:
                 and bool(_ID.fullmatch(self.destination))
             )
         )
-        for clock in (self.start, self.end, self.quiet_start, self.quiet_end, self.digest or _DEFAULT):
+        for clock in (
+            self.start,
+            self.end,
+            self.quiet_start,
+            self.quiet_end,
+            self.digest or _DEFAULT,
+            self.departure or _DEFAULT,
+        ):
             _require(bool(_DAY.fullmatch(clock)))
         if self.timezone:
             try:
@@ -148,11 +176,26 @@ class Profile:
             except ZoneInfoNotFoundError:
                 raise ValueError("Invalid time zone") from None
 
-    def permitted(self, now: datetime) -> str:
-        """Apply an overnight shift to the weekday it began on."""
+    @property
+    def reminder_time(self) -> str:
+        """Use wall time for the reminder, including when lead time crosses midnight."""
+        if not self.departure:
+            return ""
+        hour, minute = map(int, self.departure.split(":"))
+        hour, minute = divmod((hour * 60 + minute - self.departure_lead) % 1440, 60)
+        return f"{hour:02}:{minute:02}"
+
+    def digest_on(self, now: datetime) -> bool:
+        """A daily digest uses all allowed days. Weekly schedules pick one of those days."""
+        return self.digest_day in (7, now.weekday())
+
+    def permitted(self, now: datetime, *, departure: bool = False) -> str:
+        """Apply quiet hours at send time, and trip reminders to the day of departure."""
         current = now.strftime("%H:%M")
         overnight = self.start > self.end and current < self.end
-        if (now.weekday() - overnight) % 7 not in self.days or (
+        next_day = departure and self.departure < self.reminder_time <= current
+        day = now.weekday() + next_day if departure else now.weekday() - overnight
+        if day % 7 not in self.days or (
             self.start != self.end and not _inside(current, self.start, self.end)
         ):
             return "outside_schedule"
@@ -229,6 +272,9 @@ class Fact:
     kind: str
     phase: str = "unknown"
     after_gap: bool = False
+    # A summary stays structured until authorization finishes and every fact is rechecked.
+    changes: tuple[Fact, ...] = ()
+    overflow: bool = False
 
     @property
     def category(self) -> str:

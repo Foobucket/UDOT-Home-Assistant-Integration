@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import secrets
 from dataclasses import asdict, replace
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import probatio
@@ -41,6 +42,24 @@ async def async_setup_notifications(hass: HomeAssistant) -> None:
         return
     hass.data[_DELIVERY] = delivery
     websocket_api.async_register_command(hass, _command)
+
+
+@callback
+def upcoming_departure(hass: HomeAssistant, entry_id: str, now: datetime) -> bool:
+    """Prioritize existing requests during a trip's configured departure window."""
+    delivery = hass.data.get(_DELIVERY)
+    if not delivery:
+        return False
+    for profile in delivery.profiles.values():
+        if not profile.enabled or not profile.departure or entry_id not in profile.scopes:
+            continue
+        local = _local(profile, now)
+        hours, minutes = map(int, profile.departure.split(":"))
+        delta = (hours - local.hour) * 60 + minutes - local.minute
+        reminder = Fact(entry_id, "departure", None, "digest")
+        if delta % 1440 <= profile.departure_lead and delivery.reason(profile, reminder, now) == "eligible":
+            return True
+    return False
 
 
 @callback
@@ -175,8 +194,18 @@ async def _request(engine: Delivery, owner: str, msg: Object) -> Object:
             raise ValueError("Profile limit")
         # A failed write must never enable a draft for the current session.
         saved = [asdict(old) for old in engine.profiles.values() if old.id != p.id]
-        await engine.store.async_save({**engine.snapshot(), "profiles": [*saved, asdict(p)]})
-        engine.holds = {k: v for k, v in engine.holds.items() if not k.startswith(p.id + ":")}
+        snapshot = engine.snapshot()
+        snapshot["profiles"] = [*saved, asdict(p)]
+        snapshot["pending"] = {
+            key: row for key, row in snapshot["pending"].items() if not key.startswith(p.id + ":")
+        }
+        snapshot["decisions"] = [
+            {**row, "action": ""} if row["profile_id"] == p.id else row for row in snapshot["decisions"]
+        ]
+        for suffix in (":waiting", ":leaving", ":overflow"):
+            snapshot["ledger"].pop(p.id + suffix, None)
+        await engine.store.async_save(snapshot)
+        engine.clear_queue(p.id)
         engine.profiles[p.id] = p
         return _listing(engine, owner)
     else:
@@ -206,6 +235,7 @@ async def _request(engine: Delivery, owner: str, msg: Object) -> Object:
                     d["action"] = ""
             engine.ledger[f"{p.id}:snooze:{key}"] = stamp + (1800 if op == "snooze" else 86400)
             engine.holds.pop(f"{p.id}:{key}", None)
+            engine.pending.pop(f"{p.id}:{key}", None)
         else:
             raise ValueError("Unknown operation")
     await engine.store.async_save(engine.snapshot())

@@ -357,15 +357,19 @@ def trip_summary(trip: Trip, now: datetime, departure: datetime, language: str) 
 
 def compare_trips(trips: Mapping[str, Trip], now: datetime, departure: datetime, language: str) -> Details:
     """Count distinct events shared by at least two trips at the same evaluation instant."""
-    counts = Counter(
-        r.identifier
-        for trip in trips.values()
-        if (feed := trip.feeds.get("events")) is not None and feed.is_available
-        for r in feed.matches
-    )
+    # A missing source can turn a shared incident into an apparent route-specific
+    # one. Withhold both comparisons until every participating source is complete.
+    shared = None
+    unique = None
+    if all("events" in trip.feeds and trip.feeds["events"].is_available for trip in trips.values()):
+        counts = Counter(r.identifier for trip in trips.values() for r in trip.feeds["events"].matches)
+        shared = sum(n > 1 for n in counts.values())
+        unique = {
+            key: sum(counts[r.identifier] == 1 for r in trip.feeds["events"].matches)
+            for key, trip in trips.items()
+        }
     return {
         "trips": {key: trip_summary(trip, now, departure, language) for key, trip in trips.items()},
-        "shared_events": sum(n > 1 for n in counts.values())
-        if all("events" in trip.feeds and trip.feeds["events"].is_available for trip in trips.values())
-        else None,
+        "shared_events": shared,
+        "unique_events": unique,
     }

@@ -55,7 +55,9 @@ data:
 response_variable: comparison
 ```
 
-Read `comparison.trips[entry_id]` for each summary. Each scope keeps its own units. `shared_events` counts each event ID found on at least two trips once. It is null when any trip lacks complete Traffic events coverage. Compare reported conditions directly. The integration does not estimate travel time or rank route safety.
+Read `comparison.trips[entry_id]` for each summary. Each scope keeps its own units. `shared_events` counts each event ID found on at least two trips once. `unique_events[entry_id]` counts IDs found only on that trip. Both fields are null when any trip lacks complete **Traffic events** coverage.
+
+If two trips share a construction report and only the first trip has a crash, the shared count is one. The unique counts are one for the first trip and zero for the second. With three or four trips, a shared event can affect just two of them. Compare the reports themselves before choosing a route. The integration does not estimate travel time or rank route safety. [Automation example](recipes.md#compare-routes-in-an-automation)
 
 ## Get a road forecast
 

@@ -4,6 +4,28 @@
 
 [Overview](README.md) · [Installation](docs/installation.md) · [All releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
 
+## 2.1.0
+
+**Requires Home Assistant 2026.12.3 or newer.** Make a full backup, update the existing installation, restart Home Assistant and refresh open dashboards. Keep your scopes and entity IDs. If you need to roll back, restore the pre-update backup so the code and notification settings match. [Upgrade instructions](docs/upgrading.md)
+
+### Before you leave
+
+- Compare events shared by at least two routes and events unique to each route. Both results are unknown if any trip lacks complete event coverage. [Trip comparisons](docs/actions.md#compare-trips)
+- Open the trip map, choose traffic layers and review a week of event counts from Recorder. Briefings refresh while open. The history view uses existing data and adds no recorder database. [Dashboard guide](docs/dashboards.md)
+- Edit the dashboard card visually, select favorite camera views, set a refresh interval and enlarge a still. [Camera settings](docs/cameras.md)
+
+### Notifications
+
+- Choose departure reminders, daily or weekly summaries, presence conditions and escalation behavior. Add trip names to detailed messages only when the destination is private enough.
+- Review a report on your phone, open routes or cameras, and confirm snooze or acknowledgment while signed in. Check the decision history when a rule stays quiet.
+- Digests recheck the latest data before dispatch. Optional recovery rechecks held reports after a restart. New delivery features require configuration. [Set up personal alerts](docs/notifications.md)
+
+### Reliability and maintenance
+
+- Give due road reports priority before a planned departure while keeping the same shared request budget. Inspect download size, timing and cache use in diagnostics.
+- Keep changing retrieval and observation timestamps visible without storing those attributes in Recorder. Reject ambiguous JSON fields and retain the previous snapshot when a feed cannot be verified.
+- Exercise encrypted Core configuration restore and monitor dependency advisories, compatibility, catalog updates, build size and performance. [Development checks](docs/development.md)
+
 ## 2.0.0
 
 **Requires Home Assistant 2026.12.3 or newer.** Make a full backup and save a copy off the host before upgrading. Keep your existing scopes, names, entity IDs and unit overrides. Enable **Trip summaries** in each existing scope where you want the new sensors. Review copied dashboards and blueprints separately. Personal notifications stay off until you enable a profile. [Upgrade and restore](docs/upgrading.md)

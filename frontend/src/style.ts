@@ -275,6 +275,69 @@ ha-card {
   border-radius: 6px;
   margin-bottom: 8px;
 }
+.photo {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.viewer {
+  inset: 0;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));
+  background: var(--surface);
+  color: var(--text);
+  border: none;
+}
+.viewer[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0,1fr) auto;
+  justify-items: center;
+  gap: 6px;
+}
+.viewer button {
+  justify-self: end;
+}
+.viewer img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.difference {
+  display: inline-block;
+  padding: 6px 10px;
+  background: var(--wash);
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+.pattern {
+  display: grid;
+  grid-template-columns: auto minmax(28px,1fr) minmax(0,1.3fr);
+  gap: 10px;
+  align-items: center;
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.pattern meter { width: 100%; }
+.marker { cursor: pointer; }
+.marker:hover { stroke: var(--text); }
+.grid > *, .choices > * { min-width: 0; }
+.wrap {
+  padding-bottom: env(safe-area-inset-bottom);
+  scrollbar-gutter: stable;
+}
+@media (forced-colors: active) {
+  button[aria-pressed="true"], .tile, .difference {
+    border: 2px solid Highlight;
+  }
+  .marker {
+    stroke: CanvasText;
+  }
+}
 svg {
   width: 100%;
   display: block;
@@ -318,6 +381,16 @@ svg {
   }
   .bar {
     padding: 0 6px;
+  }
+  .pattern {
+    font-size: .86rem;
+  }
+  .row[role="navigation"] {
+    display:grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+  .row[role="navigation"] button {
+    padding-inline: 6px;
   }
 }
 `;

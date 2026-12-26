@@ -1,0 +1,13 @@
+#!/bin/sh
+# Copyright 2026 - Foobucket
+# Only list paths. A match must never print the key into a workflow or terminal log.
+set -eu
+pattern='(^|[^[:alnum:]_])[0-9a-f]{32}([^[:alnum:]_]|$)|gh[pousr]_[a-z0-9]{30,}|github_pat_[a-z0-9_]{40,}|-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----|Bearer[[:space:]]+eyJ[a-z0-9_.-]{30,}'
+if git grep --cached -I -i -l -E -e "$pattern" --; then
+    echo "Possible credential in staged text. Remove it and rotate any exposed key." >&2
+    exit 1
+else
+    # An empty result is expected. Propagate Git errors instead of passing silently.
+    status=$?
+    test "$status" = 1 || exit "$status"
+fi

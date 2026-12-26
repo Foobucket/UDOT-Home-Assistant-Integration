@@ -9,7 +9,7 @@ from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHE
 from homeassistant.components.blueprint.models import Blueprint, BlueprintInputs
 from homeassistant.helpers.icon import async_get_icons
 from homeassistant.helpers.template import Template
-from homeassistant.util.yaml import load_yaml_dict
+from homeassistant.util.yaml import load_yaml_dict, parse_yaml
 from test_home_assistant import _add_scope, _entity, hass, udot_api
 
 from custom_components.udot_utah.definitions import DOMAIN
@@ -36,6 +36,19 @@ async def test_automation_examples(hass, filename, inputs):
     instance.validate()
     automation = instance.async_substitute()
     assert await async_validate_config_item(hass, "automation", automation) is not None
+
+
+async def test_commute_recipe(hass):
+    """Validate the published YAML and render both coverage states with the HA template engine."""
+    text = (_ROOT / "docs/recipes.md").read_text(encoding="utf-8")
+    recipe = parse_yaml(text.split("```yaml\n", 1)[1].split("```", 1)[0])
+    message = Template(recipe["actions"][-1]["data"]["message"], hass)
+    assert "unavailable" in message.async_render()
+    assert "unavailable" in message.async_render({"routes": {"unique_events": None}})
+    result = {"unique_events": {"n": 1, "s": 0}, "shared_events": 2}
+    rendered = message.async_render({"routes": result, "first": "n", "second": "s"})
+    assert "share 2 reports" in rendered and "first has 1" in rendered and "second has 0" in rendered
+    assert await async_validate_config_item(hass, "automation", recipe) is not None
 
 
 async def test_dashboard_shows_unavailable_rows(hass, udot_api):

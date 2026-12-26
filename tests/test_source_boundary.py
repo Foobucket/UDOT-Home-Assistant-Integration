@@ -155,6 +155,54 @@ class _Session:
         return self.responses.popleft()
 
 
+async def test_departure_priorities_respect_cache_and_provider_pause(monkeypatch):
+    """A departure promotes due feeds only, with no extra fetches or provider bypass."""
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0.002)
+    names = ("cameras", "weatherstations", "messagesigns", "events")
+    session = _Session(*(_Response() for _ in names))
+    client = gateway_module.TrafficGateway(session, "synthetic-key")
+    await client.async_refresh(names, departure=True)
+    assert [url for _, url, _ in session.calls] == [
+        definitions.API_ORIGIN + definitions.FEEDS[name].path
+        for name in ("events", "weatherstations", "messagesigns", "cameras")
+    ]
+    await client.async_refresh(names, departure=True)
+    health = client.diagnostics(names)
+    for slot in health["sources"].values():
+        assert slot["http_starts"] == slot["cache_hits"] == 1
+        assert slot["last_body_bytes"] == 2 and slot["last_download_ms"] >= 0
+    assert "synthetic-key" not in json.dumps(health)
+    client._budget.pause(90)
+    paused = await client.async_refresh(("alerts",), departure=True)
+    assert paused["alerts"].error == gateway_module.RATE_PAUSED
+    assert len(session.calls) == len(names)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'[{"Id":1,"IsFullClosure":true,"IsFullClosure":false}]',
+        b'[{"Id":1,"Nested":{"Id":1,"Id":2}}]',
+        b'{"error":"Invalid API key","error":"Too many requests"}',
+        b'[{"Id":1,"nested":' + b"[" * 1500 + b"]" * 1500 + b"}]",
+        b'[{"Id":1,"RoadwayName":"\\ud800"}]',
+        b'[{"Id":1,"WindSpeed":1e999}]',
+        b'[{"Id":' + b"9" * 5000 + b"}]",
+    ],
+)
+async def test_bad_metadata_preserves_the_previous_snapshot(monkeypatch, body):
+    """Reject ambiguous or unrepresentable payloads without misreporting a reopening."""
+    monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0)
+    monkeypatch.setattr(gateway_module, "MIN_FORCED_AGE_SECONDS", 0)
+    session = _Session(_Response(payload=[{"Id": 7, "IsFullClosure": True}]), _Response(body=body))
+    client = gateway_module.TrafficGateway(session, "synthetic-key")
+    good = (await client.async_refresh(("events",)))["events"]
+    bad = (await client.async_refresh(("events",), force=True))["events"]
+    assert good.is_available and not bad.is_available
+    assert bad.records is good.records and bad.last_success == good.last_success
+    assert bad.error and "synthetic-key" not in bad.error
+
+
 def test_shared_budget_coalesces_a_concurrent_forced_refresh(monkeypatch):
     """Never duplicate a same-feed request or skip the slot between HTTP starts."""
     monkeypatch.setattr(gateway_module, "REQUEST_SPACING_SECONDS", 0.01)

@@ -4,7 +4,7 @@ name: Release archive smoke test
 
 on:
   push:
-    branches: [main, release/v2.0.0]
+    branches: [main, 'release/**']
   release:
     types: [published]
   workflow_dispatch:
@@ -128,6 +128,10 @@ jobs:
               assert AwesomeVersion("2026.12.2") < AwesomeVersion(metadata["homeassistant"])
               assert archive.read(f"{component_path}/www/panel.js")
               assert archive.read(f"{component_path}/www/loader.js")
+          if AwesomeVersion(project_version) >= AwesomeVersion("2.1.0"):
+              # These modules load on demand after setup and must travel with the panel.
+              assert archive.read(f"{component_path}/www/history.js")
+              assert archive.read(f"{component_path}/notifications/recovery.py")
           archive.extract_directory(component_path, str(component))
           _check_loadable_manifest(component, domain)
           manifest = json.loads((component / "manifest.json").read_text(encoding="utf-8"))

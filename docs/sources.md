@@ -16,6 +16,8 @@ The [MIT license](../LICENSE) covers the integration code. UDOT supplies the rep
 
 The integration reads JSON over HTTPS from `www.udottraffic.utah.gov`. The interval is the normal local cache lifetime. An outage, provider pause or another pending feed can delay a request. The source update time can be much older than the most recent download.
 
+During a departure reminder window, due event, alert, road condition, weather, pass and forecast requests can start ahead of other feeds on the same key. The normal intervals and shared request limit still apply. A duplicate field in a JSON object makes that response unusable because one value could silently replace another. Check **Feed available** before interpreting a count.
+
 | Provider documentation | Key and request path | Cache | Fields and limitations |
 | --- | --- | --- | --- |
 | [Events](https://udottraffic.utah.gov/help/endpoint/event) | `events`<br>`/api/v2/get/event` | 2 min | `IsFullClosure` is separate from lanes, severity and posted times. Explicit dated traffic restrictions take priority. Unresolved recurrence stays unknown. `MPStart` and `MPEnd` are posted references. |

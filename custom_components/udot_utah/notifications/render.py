@@ -8,7 +8,13 @@ from datetime import datetime
 from typing import Any
 
 from ..records import TrafficRecord
-from ..reports import get_public_value, get_report_instant, get_report_windows, public_readings
+from ..reports import (
+    get_public_value,
+    get_report_instant,
+    get_report_windows,
+    get_source_flag,
+    public_readings,
+)
 from .policy import PERSISTENT, Fact, Profile
 
 _TITLES = {
@@ -49,6 +55,36 @@ _TEXT = re.compile(
 def _plain(value: Any) -> str:
     """Never send markup, query parameters, controls or dynamic action URIs."""
     return " ".join(_TEXT.sub(" ", get_public_value(str(value or ""))).split())[:72]
+
+
+type ScopeRows = list[tuple[str, tuple[TrafficRecord, ...] | None]]
+
+
+def digest_text(profile: Profile, rows: ScopeRows, count: int, overflow: bool) -> str:
+    """Count only explicit closures. A partial feed or unknown flag cannot signal an all-clear."""
+    es = profile.language == "es"
+    lines = [f"{count} cambios" if es else f"{count} changes"]
+    if overflow:
+        lines[0] += " +"
+    for index, (label, records) in enumerate(rows[:6], start=1):
+        prefix = _plain(label) if profile.trip_names else ""
+        prefix = prefix or (f"Viaje {index}" if es else f"Trip {index}")
+        if records is None:
+            lines.append(f"{prefix} · " + ("sin datos" if es else "unavailable"))
+            continue
+        flags = [get_source_flag(r.attributes.get("is_full_closure")) for r in records]
+        closed = flags.count(True)
+        counts = (
+            f"Eventos {len(records)} · Cierres reportados {closed}"
+            if es
+            else f"Events {len(records)} · Reported closures {closed}"
+        )
+        if None in flags:
+            counts += " · Sin confirmar" if es else " · Some flags unknown"
+        lines.append(f"{prefix} · {counts}")
+    if len(rows) > 6:
+        lines.append(f"+{len(rows) - 6} " + ("viajes" if es else "trips"))
+    return "\n".join(lines)
 
 
 def _details(profile: Profile, fact: Fact, now: datetime, metric: bool) -> str:

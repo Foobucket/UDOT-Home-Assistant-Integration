@@ -1,6 +1,7 @@
 # Copyright 2026 - Foobucket
 """Repeatable, network-free traffic workloads. Run with python -m tools.benchmark."""
 
+import argparse
 import asyncio
 import json
 import os
@@ -47,7 +48,7 @@ async def measure(func, runs):
     return times(results)
 
 
-async def scenario(size):
+async def scenario(size, check=False):
     """Use a repeatable route with events on and off its centerline."""
     payload = [
         {
@@ -77,6 +78,12 @@ async def scenario(size):
         return coordinator._project(selection, snapshots, {})
 
     view = project()
+    if check:
+        # Never accept a fast empty result or repeated projection of an unchanged feed.
+        if len(view["events"].matches) != size:
+            raise SystemExit("Synthetic corridor dropped an in-range event.")
+        if coordinator._project(selection, snapshots, view)["events"] is not view["events"]:
+            raise SystemExit("Unchanged feed was projected again.")
     runs = 50 if size <= 100 else 25
     lag = []
 
@@ -94,7 +101,7 @@ async def scenario(size):
         report["normalize"] = await measure(lambda: records.normalize_records("events", payload), runs)
         report["projection"] = await measure(project, runs)
         report["reuse"] = await measure(lambda: coordinator._project(selection, snapshots, view), runs)
-        for count in (1, 5, 20):
+        for count in (1, 5) if check else (1, 5, 20):
 
             def batch(n=count):
                 return [project() for _ in range(n)]
@@ -102,6 +109,8 @@ async def scenario(size):
             lag.clear()
             report[f"scopes_{count}"] = await measure(batch, 10)
             if count == 5:
+                if not lag:
+                    await asyncio.sleep(0.01)
                 report["lag_5"] = times(lag)
         if VERSION.startswith("2."):
             trip = summaries.Trip(view, selection, settings, False)
@@ -113,21 +122,38 @@ async def scenario(size):
     return report
 
 
-async def main():
-    """Print only synthetic measurements. Keep dated results separate from CI thresholds."""
+def enforce(scenarios):
+    """Gate repeatable request budgets and flag scheduling jitter for investigation."""
+    for result in scenarios:
+        size = result["size"]
+        for operation, limit in (("trip", 250), ("preview", 500)):
+            elapsed = result[operation]["p95"]
+            if elapsed >= limit:
+                raise SystemExit(f"{size} records: {operation} p95 was {elapsed} ms (budget {limit} ms).")
+        lag = result["lag_5"]
+        if lag["p95"] >= 20 or lag["p100"] >= 100:
+            print(f"::warning::Check five-scope scheduling delay for {size} records against idle delay.")
+
+
+async def main(check=False):
+    """Report both workloads before evaluating the release budgets."""
     cpu = process_time()
     result = {
         "version": VERSION,
         "os": platform.system(),
         "python": platform.python_version(),
-        "scenarios": [await scenario(size) for size in (50, 2000)],
+        "scenarios": [await scenario(size, check) for size in (50, 2000)],
     }
     result.update(
         cpu_seconds=round(process_time() - cpu, 2),
         resident_mib=round(psutil.Process().memory_info().rss / 1024**2, 2),
     )
     print(json.dumps(result, indent=2))
+    if check:
+        enforce(result["scenarios"])
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Check current release performance budgets")
+    asyncio.run(main(parser.parse_args().check))

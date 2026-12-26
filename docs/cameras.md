@@ -8,6 +8,8 @@ Open a camera entity to see a larger still. Home Assistant checks for a new imag
 
 ## Keep the same views
 
+In a dashboard, edit the **UDOT Utah** card. Enable **Camera gallery** and choose **Favorite cameras first** from the views on that card. Set **Refresh stills every (seconds)** from 30 to 600. Try 120 seconds for a wall display. If **Load images on request only** is selected, request images first. Select **Full screen** to check the location and time. Your card preferences apply to this display. To control which camera entities exist for a trip, pin them in the route editor.
+
 In **UDOT Utah → Routes**, expand **Traffic cameras**. Search for the location, select the views you need and choose **Pin selection**. Preview and save. A camera with two views can create two entities but takes one favorite slot. The camera’s direction describes where it points.
 
 Where a weather station supplies a camera reference, the picker can associate the station with a camera using the agency and source ID together. Duplicate or incomplete references do not identify a camera. Look through nearby locations manually in that case.

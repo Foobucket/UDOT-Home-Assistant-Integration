@@ -33,6 +33,16 @@ MAX_RETRY_SECONDS = 300
 MAX_PROVIDER_PAUSE_SECONDS = 7 * 86400
 KEY_TRUST_SECONDS = 600
 MIN_FORCED_AGE_SECONDS = 30
+# A shorter scheduling deadline moves driving conditions ahead of less
+# time-sensitive feeds. It never changes expiry, rate limits or retry policy.
+_DEPARTURE_PRIORITY = {
+    "events": 0,
+    "alerts": 1,
+    "roadconditions": 2,
+    "weatherstations": 3,
+    "mountainpasses": 4,
+    "forecast": 5,
+}
 
 AUTH_REJECTED = "UDOT rejected the developer API key"
 RATE_PAUSED = "UDOT paused metadata requests"
@@ -116,6 +126,10 @@ class _FeedSlot:
     attempts_failed: int = 0
     completed_at: float = -1.0
     due_at: float = -1.0
+    requests_started: int = 0
+    cache_hits: int = 0
+    response_bytes: int | None = None
+    response_ms: int | None = None
 
     def merged(self, parsed: ParsedFeed) -> tuple[TrafficRecord, ...]:
         """Compare large immutable tuples and merge partial observations off the loop."""
@@ -199,6 +213,14 @@ def _invalid_json_number(_: str) -> Never:
     raise ValueError("nonstandard JSON number")
 
 
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """A repeated field could silently replace a closure flag, ID or time window."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return fields
+
+
 def _error_message(payload: object) -> str | None:
     """Find a recognized message field in the provider's JSON error envelope."""
     if isinstance(payload, dict):
@@ -225,7 +247,7 @@ def _read_error_body(body: bytearray) -> str | None:
     if (match := _XML_ERROR.fullmatch(body)) and (message := _XML_MESSAGE.search(match[1])):
         return (message[1] or message[2]).decode("utf-8", errors="replace")
     try:
-        return _error_message(json.loads(body))
+        return _error_message(json.loads(body, object_pairs_hook=_unique_fields))
     except ValueError, RecursionError:
         return None
 
@@ -245,7 +267,7 @@ async def _async_bounded_body(response: aiohttp.ClientResponse, limit: int) -> b
 def _parse_feed(source: str, body: bytearray, retry_after: str | None) -> ParsedFeed:
     """Decode and validate one bounded response outside Home Assistant's loop."""
     try:
-        payload = json.loads(body, parse_constant=_invalid_json_number)
+        payload = json.loads(body, parse_constant=_invalid_json_number, object_pairs_hook=_unique_fields)
         if not isinstance(payload, list) and len(body) <= MAX_ERROR_BYTES:
             _raise_provider_error(_error_message(payload), retry_after)
         return normalize_feed(source, payload)
@@ -366,6 +388,10 @@ class TrafficGateway:
                 name: {
                     "attempts_failed": slot.attempts_failed,
                     "due_in_s": max(0, round(slot.due_at - now, 1)),
+                    "http_starts": slot.requests_started,
+                    "cache_hits": slot.cache_hits,
+                    "last_body_bytes": slot.response_bytes,
+                    "last_download_ms": slot.response_ms,
                 }
                 for name in sources
                 if (slot := self._slots.get(name)) is not None
@@ -381,7 +407,9 @@ class TrafficGateway:
         if self._key_confirmed_at is None or started - self._key_confirmed_at >= KEY_TRUST_SECONDS:
             raise FeedError(snapshot.error or "UDOT did not return an available feed")
 
-    async def async_refresh(self, sources: Iterable[str], *, force: bool = False) -> dict[str, FeedSnapshot]:
+    async def async_refresh(
+        self, sources: Iterable[str], *, force: bool = False, departure: bool = False
+    ) -> dict[str, FeedSnapshot]:
         """Update due feeds while coalescing overlapping callers for each source.
 
         Parallel workers share one start-time limiter. Slow HTTP responses and
@@ -394,11 +422,16 @@ class TrafficGateway:
         if self._is_key_rejected:
             raise AuthError(AUTH_REJECTED)
 
+        if departure:
+            # Sort before starting tasks so the first free slot also honors the priority.
+            names = tuple(sorted(names, key=lambda source: _DEPARTURE_PRIORITY.get(source, 60)))
         started = asyncio.get_running_loop().time()
         try:
             async with asyncio.TaskGroup() as batch:
                 pending = {
-                    name: batch.create_task(self._async_get_feed(name, started, is_forced=force))
+                    name: batch.create_task(
+                        self._async_get_feed(name, started, is_forced=force, departure=departure)
+                    )
                     for name in names
                 }
         except* AuthError:
@@ -412,6 +445,7 @@ class TrafficGateway:
         *,
         is_forced: bool,
         is_key_check: bool = False,
+        departure: bool = False,
     ) -> FeedSnapshot:
         """Acquire a per-feed slot and replace its snapshot only after validation."""
         loop = asyncio.get_running_loop()
@@ -425,9 +459,10 @@ class TrafficGateway:
                 and now < slot.due_at
                 and (not is_forced or now - slot.completed_at < MIN_FORCED_AGE_SECONDS)
             ):
+                slot.cache_hits += 1
                 return slot.snapshot
             try:
-                parsed = await self._async_read(name, is_key_check=is_key_check)
+                parsed = await self._async_read(name, is_key_check=is_key_check, departure=departure)
                 records = await asyncio.to_thread(slot.merged, parsed)
             except AuthError:
                 self._reject_key()
@@ -455,16 +490,23 @@ class TrafficGateway:
             slot.snapshot = replace(slot.snapshot, is_available=False, error=AUTH_REJECTED)
             slot.due_at = -1.0
 
-    async def _async_read(self, name: str, *, is_key_check: bool) -> ParsedFeed:
+    async def _async_read(self, name: str, *, is_key_check: bool, departure: bool = False) -> ParsedFeed:
         """Retry transient HTTP failures and remember any pause immediately."""
+        priority = min(60, FEEDS[name].interval // 10)
+        if departure:
+            priority = _DEPARTURE_PRIORITY.get(name, priority)
+        slot = self._slots[name]
+        loop = asyncio.get_running_loop()
         for attempt in range(MAX_ATTEMPTS):
             try:
-                await self._budget.async_reserve(
-                    is_key_check=is_key_check, owner=self, priority=min(60, FEEDS[name].interval // 10)
-                )
+                await self._budget.async_reserve(is_key_check=is_key_check, owner=self, priority=priority)
                 if self._is_key_rejected and not is_key_check:
                     raise AuthError(AUTH_REJECTED)
+                started = loop.time()
+                slot.requests_started += 1
                 body, retry_after = await self._async_request(name)
+                slot.response_ms = round((loop.time() - started) * 1000)
+                slot.response_bytes = len(body)
                 return await asyncio.to_thread(_parse_feed, name, body, retry_after)
             except _ProviderPause:
                 if attempt:

@@ -13,6 +13,7 @@ export interface Hass {
 }
 export interface Scope {
   entry_id: string;
+  link_id?: string;
   title: string;
   revision: string;
   metric: boolean;
@@ -58,6 +59,15 @@ export type Lang = (en: string, es: string) => string;
 export const lang = (code: string): Lang => (code.startsWith("es") ? (_, es) => es : (en) => en);
 export const command = <T>(h: Hass, type: string, data: object = {}) =>
   h.callWS<T>({ ...data, type: "udot_utah/" + type });
+/** Older frontend registries expose the entry via its device. */
+export function registryTrip(h: Hass, id: string) {
+  const entry = h.entities[id];
+  if (entry?.platform === "udot_utah")
+    return entry.config_entry_id ?? h.devices?.[entry.device_id ?? ""]?.config_entries?.[0];
+}
+export function tripOf(h: Hass, id: string) {
+  return h.states[id] && registryTrip(h, id);
+}
 export function service<T>(h: Hass, name: string, data: object) {
   return h
     .callWS<{ response: T }>({

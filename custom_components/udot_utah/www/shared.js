@@ -1,6 +1,15 @@
 // Copyright 2026 - Foobucket
 export const lang = (code) => (code.startsWith("es") ? (_, es) => es : (en) => en);
 export const command = (h, type, data = {}) => h.callWS({ ...data, type: "udot_utah/" + type });
+/** Older frontend registries expose the entry via its device. */
+export function registryTrip(h, id) {
+    const entry = h.entities[id];
+    if (entry?.platform === "udot_utah")
+        return entry.config_entry_id ?? h.devices?.[entry.device_id ?? ""]?.config_entries?.[0];
+}
+export function tripOf(h, id) {
+    return h.states[id] && registryTrip(h, id);
+}
 export function service(h, name, data) {
     return h
         .callWS({

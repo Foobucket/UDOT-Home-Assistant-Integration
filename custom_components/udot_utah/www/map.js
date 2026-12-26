@@ -1,6 +1,6 @@
 // Copyright 2026 - Foobucket
 /** Local schematic. Coordinates never leave Home Assistant for a basemap. */
-import { button, choice, el, field, fold, grid, label, note, row, status } from "./shared.js";
+import { button, check, choice, el, field, fold, grid, label, note, row, status } from "./shared.js";
 /** Keep compact visual icons, and name each action for assistive technology. */
 function mapButton(t, symbol, run) {
     const names = {
@@ -56,7 +56,7 @@ function geometry(s) {
     return lines;
 }
 /** Centered equirectangular display only. The backend owns actual matching. */
-function frame(points, zoom, center, base) {
+function frame(points, zoom, metric, center, base) {
     const valid = points.length
         ? points
         : [
@@ -133,11 +133,12 @@ function frame(points, zoom, center, base) {
         }
     }
     const km = scale / 111.2;
-    text(15, 324, "≈ " + (80 / km / 1.609344).toPrecision(2) + " mi · " + (80 / km).toPrecision(2) + " km");
+    const lengthKm = 80 / km;
+    text(15, 324, "≈ " + (metric ? lengthKm.toPrecision(2) + " km" : (lengthKm / 1.609344).toPrecision(2) + " mi"));
     svg.append(shape("line", { x1: 14, x2: 94, y1: 304, y2: 304, stroke: "currentColor", "stroke-width": 2 }));
     return { svg, xy, path, dot, coords, km, center: [x, y], scale, aspect };
 }
-export function routeEditor(t, raw, padding, change) {
+export function routeEditor(t, metric, raw, padding, change) {
     const host = el("div"), view = el("div"), msg = status(), area = el("textarea");
     area.maxLength = 200000;
     area.value = raw;
@@ -175,7 +176,7 @@ export function routeEditor(t, raw, padding, change) {
         part = Math.min(lines.length - 1, part);
         const line = lines[part];
         index = Math.max(0, Math.min(index, line.length - 1));
-        const f = frame(lines.flat(), zoom, center, base);
+        const f = frame(lines.flat(), zoom, metric, center, base);
         center = f.center;
         base = f.scale / zoom;
         f.svg.setAttribute("class", "edit");
@@ -327,20 +328,51 @@ export function routeEditor(t, raw, padding, change) {
     return host;
 }
 /** Keep all records accessible through the list, even when markers overlap. */
-export function reportMap(features, t, names) {
+export function reportMap(features, t, names, metric) {
     const host = el("div"), view = el("div"), list = el("div", "list");
     const order = Array.from(new Set(features.map((f) => f.properties.source)));
-    let source = "", listed, focus = "", zoom = 1;
+    const active = new Set(order);
+    const palette = [
+        "#247db3",
+        "#cd5c24",
+        "#18866a",
+        "#885eb5",
+        "#a85474",
+        "#52852b",
+        "#ae7228",
+        "#238292",
+        "#777dcb",
+        "#9d6378",
+    ];
+    const colorOf = (source) => palette[order.indexOf(source)];
+    let center, scale = 1, aspect = 1, listed, focus = "", zoom = 1;
     const draw = () => {
-        const selected = features.filter((f) => !source || f.properties.source === source);
+        const selected = features.filter((f) => active.has(f.properties.source));
         const paths = selected.map((item) => item.geometry.type === "Point"
             ? [[item.geometry.coordinates]]
             : item.geometry.type === "LineString"
                 ? [item.geometry.coordinates]
                 : item.geometry.coordinates);
-        const idx = selected.findIndex((i) => i.id === focus), f = frame(paths.flat(2), zoom, paths[idx]?.[0][0]);
+        const idx = selected.findIndex((i) => i.id === focus), f = frame(paths.flat(2), zoom, metric, center ?? paths[idx]?.[0][0]);
+        center = f.center;
+        scale = f.scale;
+        aspect = f.aspect;
         f.svg.setAttribute("aria-label", t("Reported locations. Full list below.", "Ubicaciones notificadas. Lista completa debajo."));
         const clusters = new Map();
+        const locate = (i) => {
+            focus = selected[i].id;
+            center = undefined;
+            draw();
+            list.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
+        };
+        // The same locations are reachable by keyboard through the list.
+        const selectShape = (node, i) => {
+            node.addEventListener("click", () => locate(i));
+            node.classList.add("marker");
+            const hint = shape("title", {});
+            hint.textContent = selected[i].properties.title;
+            node.append(hint);
+        };
         paths.forEach((lines, i) => {
             const role = selected[i].properties.geometry_role;
             const color = i === idx
@@ -349,10 +381,12 @@ export function reportMap(features, t, names) {
                     ? "#d98b26"
                     : role === "reported_trail"
                         ? "#147fb2"
-                        : "var(--accent)";
+                        : colorOf(selected[i].properties.source);
             for (const l of lines) {
-                if (l.length > 1)
+                if (l.length > 1) {
                     f.path(l, color, i === idx ? 7 : 4, 0.86, role === "reported_detour" ? "8 4" : role === "reported_trail" ? "2 7" : "");
+                    selectShape(f.svg.lastElementChild, i);
+                }
                 else if (i === idx)
                     f.dot(l[0], color, 11);
                 else {
@@ -364,12 +398,13 @@ export function reportMap(features, t, names) {
                     if (cluster)
                         cluster.count++;
                     else
-                        clusters.set(key, { point: l[0], count: 1 });
+                        clusters.set(key, { point: l[0], count: 1, first: i });
                 }
             }
         });
-        for (const { point, count } of clusters.values()) {
-            f.dot(point, "var(--accent)", count > 1 ? 14 : 5);
+        for (const { point, count, first } of clusters.values()) {
+            const marker = f.dot(point, count > 1 ? "var(--text)" : colorOf(selected[first].properties.source), count > 1 ? 14 : 7);
+            selectShape(marker, first);
             if (count > 1) {
                 const [x, y] = f.xy(point), num = shape("text", {
                     x,
@@ -377,12 +412,13 @@ export function reportMap(features, t, names) {
                     fill: "var(--surface)",
                     "text-anchor": "middle",
                     "font-size": 12,
+                    "pointer-events": "none",
                 });
                 num.textContent = String(count);
                 f.svg.append(num);
             }
         }
-        view.replaceChildren(f.svg, note(t("Dots show positions. Dashed lines mark detours, dotted lines show past plow trails.", "Los puntos indican posiciones. Las líneas discontinuas indican desvíos y las punteadas, recorridos anteriores.")));
+        view.replaceChildren(f.svg, note(t("Visible features · ", "Elementos visibles · ") + selected.length), note(t("Dots show positions. Dashed lines mark detours, dotted lines show past plow trails.", "Los puntos indican posiciones. Las líneas discontinuas indican desvíos y las punteadas, recorridos anteriores.")));
         if (idx !== -1)
             view.append(note(selected[idx].properties.title +
                 " · " +
@@ -391,13 +427,14 @@ export function reportMap(features, t, names) {
                 paths[idx][0][0].join(", ")));
         // Keep the list and its keyboard focus stable across zoom and selection.
         // Only a layer change requires rebuilding up to 1,500 record controls.
-        if (listed === source) {
+        const key = [...active].join(",");
+        if (listed === key) {
             list.querySelector("[aria-pressed=true]")?.setAttribute("aria-pressed", "false");
             list.children[idx]?.setAttribute("aria-pressed", "true");
             return;
         }
-        listed = source;
-        list.replaceChildren(...selected.map((item) => {
+        listed = key;
+        list.replaceChildren(...selected.map((item, i) => {
             const role = item.properties.geometry_role;
             const b = button((names[item.properties.source] ?? item.properties.source) +
                 " · " +
@@ -406,33 +443,56 @@ export function reportMap(features, t, names) {
                     ? t(" · Detour", " · Desvío")
                     : role === "reported_trail"
                         ? t(" · Trail", " · Recorrido")
-                        : ""), () => {
-                focus = item.id;
-                draw();
-                list.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
-            }, "reading");
+                        : ""), () => locate(i), "reading");
             b.setAttribute("aria-pressed", String(focus === item.id));
             return b;
         }));
     };
-    draw();
-    host.append(row(label(t("Layer", "Capa"), choice({
+    const reset = () => {
+        zoom = 1;
+        focus = "";
+        center = undefined;
+        draw();
+    };
+    const pan = (x, y) => {
+        center = [center[0] + x / scale / aspect, center[1] + y / scale];
+        draw();
+    };
+    const layers = choice({
         "": t("All layers", "Todas las capas"),
         ...Object.fromEntries(order.map((k) => [k, names[k] ?? k])),
-    }, source, (v) => {
-        source = v;
-        focus = "";
-        draw();
-    })), mapButton(t, "+", () => {
+        selected: t("Custom layers", "Capas elegidas"),
+    }, "", (value) => {
+        active.clear();
+        keys.forEach((control, i) => {
+            const enabled = !value || value === order[i];
+            control.querySelector("input").checked = enabled;
+            if (enabled)
+                active.add(order[i]);
+        });
+        reset();
+    });
+    layers.querySelector('option[value="selected"]').disabled = true;
+    const keys = order.map((source) => {
+        const control = check(names[source] ?? source, true, (enabled) => {
+            if (enabled)
+                active.add(source);
+            else
+                active.delete(source);
+            layers.value = active.size === order.length ? "" : active.size === 1 ? [...active][0] : "selected";
+            reset();
+        });
+        control.style.borderInlineStart = "5px solid " + colorOf(source);
+        control.style.paddingInlineStart = "8px";
+        return control;
+    });
+    draw();
+    host.append(fold(t("Combine layers", "Combinar capas"), grid(...keys)), row(label(t("Layer", "Capa"), layers), mapButton(t, "+", () => {
         zoom = Math.min(64, zoom * 2);
         draw();
     }), mapButton(t, "−", () => {
         zoom = Math.max(1, zoom / 2);
         draw();
-    }), button(t("Fit", "Ajustar"), () => {
-        zoom = 1;
-        focus = "";
-        draw();
-    })), view, list);
+    }), mapButton(t, "←", () => pan(-120, 0)), mapButton(t, "→", () => pan(120, 0)), mapButton(t, "↑", () => pan(0, 70)), mapButton(t, "↓", () => pan(0, -70)), button(t("Fit", "Ajustar"), reset)), view, list);
     return host;
 }

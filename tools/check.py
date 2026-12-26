@@ -5,16 +5,123 @@ import argparse
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = Path("custom_components/udot_utah/www")
+PREFIX = "udot-check-"
+MARKER = ".udot-check.lock"
+STALE_SECONDS = 24 * 60 * 60
+SKIP_WORKSPACE = (OSError, ValueError)
 
 
-def check_python(work: Path, env: dict[str, str]) -> None:
+def _regular(path: Path, kind: int) -> bool:
+    """Reject links, including Windows directory junctions and other reparse points."""
+    mode = path.lstat()
+    return stat.S_IFMT(mode.st_mode) == kind and not (
+        getattr(mode, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+@contextmanager
+def _lease(work: Path, *, create: bool):
+    """Hold an exclusive lock until the check exits, even when it runs for over a day."""
+    marker = work / MARKER
+    identity = f"UDOT Utah checks v1 {work.name}\n".encode()
+    if not create and (not _regular(marker, stat.S_IFREG) or marker.stat().st_nlink != 1):
+        raise ValueError("Unexpected workspace marker")
+    with marker.open("x+b" if create else "r+b") as stream:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if create:
+            stream.write(identity)
+            stream.flush()
+        elif stream.read(len(identity) + 1) != identity:
+            raise ValueError("Unrecognized workspace marker")
+        yield
+
+
+def clean_abandoned(parent: Path) -> None:
+    """Reclaim only marked, private, idle check directories after a forced shutdown."""
+    cutoff = time.time() - STALE_SECONDS
+    for work in parent.glob(f"{PREFIX}*"):
+        try:
+            if not _regular(work, stat.S_IFDIR):
+                continue
+            info = work.stat()
+            if os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+                continue
+            with _lease(work, create=False):
+                if (work / MARKER).stat().st_mtime > cutoff:
+                    continue
+            # Windows requires the handle closed before removal. Active checks never
+            # reuse a workspace, so concurrent cleaners can only race to reclaim it.
+            if _regular(work, stat.S_IFDIR) and os.path.samestat(info, work.stat()):
+                shutil.rmtree(work)
+                print("Removed an abandoned UDOT check directory.", flush=True)
+        except SKIP_WORKSPACE:
+            # A locked, unmarked, inaccessible or already reclaimed directory is fine.
+            continue
+
+
+def _logical_size(work: Path) -> int:
+    """Count logical file bytes, including hard-linked copies, without following links."""
+    total = 0
+    pending = [work]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for item in entries:
+                    info = item.stat(follow_symlinks=False)
+                    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                        continue
+                    if stat.S_ISREG(info.st_mode):
+                        total += info.st_size
+                    elif stat.S_ISDIR(info.st_mode):
+                        pending.append(item.path)
+        except OSError:
+            continue  # A package manager may already have removed a file or directory.
+    return total
+
+
+@contextmanager
+def _measure_disk(work: Path):
+    """Sample while children run and once more before their workspace is released."""
+    stop = threading.Event()
+    peak = 0
+
+    def sample() -> None:
+        nonlocal peak
+        while not stop.wait(5):
+            peak = max(peak, _logical_size(work))
+
+    monitor = threading.Thread(target=sample, daemon=True)
+    monitor.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        monitor.join()
+        peak = max(peak, _logical_size(work))
+        print(f"Peak sampled workspace size: {peak / 1024**2:.1f} MiB", flush=True)
+        if peak > 3 * 1024**3:
+            print("::warning::The temporary workspace exceeded 3 GiB. Review installed dependencies.")
+
+
+def check_python(work: Path, env: dict[str, str], *, maintenance: bool = False) -> None:
     """Install the pinned test group in a private environment and enforce full coverage."""
     venv = work / "venv"
     python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -26,6 +133,14 @@ def check_python(work: Path, env: dict[str, str]) -> None:
 
     run(sys.executable, "-m", "venv", venv)
     run(python, "-m", "pip", "install", "--no-cache-dir", "--group", "test")
+    if maintenance:
+        # Audit the actual support-floor packages before changing the environment.
+        run(python, "tools/maintenance.py", "audit")
+        run(python, "-m", "pip", "install", "--no-cache-dir", "--upgrade", "homeassistant")
+        run(python, "-m", "pip", "check")
+        run(python, "-m", "pip", "show", "homeassistant")
+        run(python, "-m", "pytest", "-p", "no:cacheprovider", "--basetemp", work / "pytest")
+        return
     run(python, "-m", "ruff", "check", "--no-cache", ".")
     run(python, "-m", "ruff", "format", "--no-cache", "--check", ".")
     run(python, "-m", "mypy", "--cache-dir", work / "mypy")
@@ -46,6 +161,7 @@ def check_python(work: Path, env: dict[str, str]) -> None:
     totals = json.loads(report.read_text(encoding="utf-8"))["totals"]
     if totals["missing_lines"] or totals["missing_branches"]:
         raise SystemExit("Coverage must have zero missing statements and branches.")
+    run(python, "-m", "tools.benchmark", "--check")
 
 
 def check_assets(built: Path, packaged: Path) -> None:
@@ -102,8 +218,12 @@ def check_frontend(work: Path, env: dict[str, str], with_deps: bool) -> None:
 
 def check(suite: str, *, with_deps: bool = False) -> None:
     """Each invocation owns exactly one directory, even during concurrent checks."""
-    with TemporaryDirectory(prefix="udot-check-") as directory:
-        work = Path(directory)
+    clean_abandoned(Path(gettempdir()))
+    with (
+        TemporaryDirectory(prefix=PREFIX) as directory,
+        _lease(work := Path(directory), create=True),
+        _measure_disk(work),
+    ):
         env = dict(
             os.environ,
             TEMP=directory,
@@ -115,15 +235,21 @@ def check(suite: str, *, with_deps: bool = False) -> None:
             XDG_CACHE_HOME=str(work / "cache"),
             npm_config_cache=str(work / "npm"),
         )
+        # Inherited paths could load packages outside the environment under test.
+        env.pop("PYTHONPATH", None)
         if suite in ("python", "all"):
             check_python(work, env)
         if suite in ("frontend", "all"):
             check_frontend(work, env, with_deps)
+        if suite == "maintenance":
+            check_python(work, env, maintenance=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", nargs="?", choices=("python", "frontend", "all"), default="all")
+    parser.add_argument(
+        "suite", nargs="?", choices=("python", "frontend", "all", "maintenance"), default="all"
+    )
     parser.add_argument("--with-deps", action="store_true", help="Install Linux browser system dependencies")
     args = parser.parse_args()
     try:

@@ -323,6 +323,8 @@ class TrafficCamera(SelectedRecordEntity, Camera):
 
     _attr_brand = "UDOT"
     _attr_model = "Traffic camera view"
+    # The UI needs retrieval time, but every successful download advances it.
+    _unrecorded_attributes = frozenset({"last_retrieved"})
 
     def __init__(
         self,

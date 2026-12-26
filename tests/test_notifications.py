@@ -551,3 +551,307 @@ async def test_weather_and_burst(delivery):
     assert not engine.next_times(
         replace(BASE, days=(4,), quiet_start="00:01", quiet_end="00:00", digest="13:20"), NOW
     )
+
+
+def test_trip_summary_controls():
+    """Reject arbitrary action links, invalid clocks, and out-of-range wake times."""
+    for bad in (
+        {"mobile_buttons": "https://invalid.example"},
+        {"departure": "25:00"},
+        {"departure_lead": 181},
+        {"presence": "sensor.key"},
+        {"presence_mode": "always"},
+        {"digest_day": -1},
+        {"digest_day": 8},
+        {"escalation": "override"},
+        {"recover": "yes"},
+    ):
+        with pytest.raises(ValueError):
+            replace(BASE, **bad)
+    for buttons in ("travel", "controls", "controls_camera", "controls_route"):
+        data = _command("notify.mobile_app_phone", {}, "key", False, buttons, "review-id")[2]["data"]
+        links = data["actions"]
+        assert all(item["authenticationRequired"] and item["action"] == "URI" for item in links)
+        assert len(links) <= 3 and all(item["uri"].startswith("/udot-utah?") for item in links)
+        if buttons == "travel":
+            assert "cameras=1" in str(links) and "routes=1" in str(links)
+        else:
+            assert "#review=review-id&intent=snooze" in str(links)
+            assert "#review=review-id&intent=ack" in str(links)
+    missing = replace(FIRST.record, attributes={})
+    rows = [("Morning", (missing, FIRST.record)), ("Evening", None)] * 4
+    text = engine.digest_text(BASE, rows, 1, False)
+    assert "Morning" not in text and "Trip 2" in text and "Some flags unknown" in text and "+2 trips" in text
+    text = engine.digest_text(replace(BASE, language="es", trip_names=True), rows, 2, True)
+    assert "Morning" in text and "sin datos" in text and "Cierres reportados 1" in text
+    assert replace(BASE, departure="00:10").reminder_time == "23:55"
+    assert engine.Pending.capture(replace(FIRST, kind="removed"), 1, 10) is None
+
+
+async def test_departure_windows(delivery):
+    """Time the pre-departure briefing and scope priority without changing other schedules."""
+    hub, sent, _ = delivery
+    assert not api.upcoming_departure(SimpleNamespace(data={}), "trip", NOW)
+    assert not api.upcoming_departure(hub.hass, "trip", NOW)
+    p = replace(BASE, departure="12:15", trip_names=True, scopes=("trip", "other"))
+    hub.profiles[p.id] = p
+    hub.entries["trip"].title = "Morning trip"
+    assert not api.upcoming_departure(hub.hass, "trip", NOW - timedelta(seconds=1))
+    assert api.upcoming_departure(hub.hass, "trip", NOW)
+    assert not api.upcoming_departure(hub.hass, "other-trip", NOW)
+    assert engine.next_times(p, NOW - timedelta(minutes=1))[0] == "2027-01-04 12:00 UTC"
+    for _ in range(2):
+        await hub.tick(NOW)
+        await hub.hass.async_block_till_done()
+    assert len(sent) == 1 and "Morning trip" in sent[0]["message"] and "unavailable" in sent[0]["message"]
+    weekly = replace(BASE, digest="12:00", digest_day=1)
+    assert engine.next_times(weekly, NOW)[0].startswith("2027-01-05")
+    hub._digest(weekly, NOW)
+    assert not any(":digest:" in key for key in hub.ledger)
+
+
+async def test_presence_and_escalation(delivery):
+    """Changing from unknown never triggers a synthetic arrival or departure."""
+    hub, sent, _ = delivery
+    p = replace(BASE, presence="person.traveler", presence_mode="arrival")
+    hub.profiles[p.id] = p
+    assert hub.reason(p, FIRST, NOW) == "presence"
+    await hub.tick(NOW)
+    for state in ("home", "not_home", "home", "home"):
+        hub.hass.states.async_set(p.presence, state)
+        await hub.tick(NOW)
+        await hub.hass.async_block_till_done()
+    assert len(sent) == 1 and sent[0]["title"] == "Trip summary"
+    hub.hass.states.async_set(p.presence, "unavailable")
+    assert hub.reason(p, SECOND, NOW) == "presence"
+    p = replace(BASE, roads="I-80", digest="14:00")
+    hub.profiles[p.id] = p
+    hub.receive(FIRST, NOW)
+    assert hub.decisions[-1]["reason"] == "filtered"
+    assert hub.evaluate(p, SECOND, NOW) == "digest"
+    assert hub.evaluate(replace(p, escalation="immediate"), SECOND, NOW) == "eligible"
+    hub.ledger[f"{p.id}:{SECOND.identity(p)}"] = NOW.timestamp() + 60
+    assert hub.evaluate(replace(p, escalation="cooldown"), SECOND, NOW) == "cooldown"
+
+
+async def test_recovery_after_restart(delivery):
+    """Reload through the real storage API and remove reservations before delivery."""
+    hub, sent, _ = delivery
+    p = replace(BASE, recover=True)
+    hub.profiles[p.id] = p
+    hub.running.add(p.destination)
+    hub.receive(FIRST, NOW)
+    hub.receive(SECOND, NOW)
+    await hub.hass.async_block_till_done()
+    assert len(hub.pending) == 2
+    snapshot = hub.snapshot()
+    for sensitive in ("I-15", FIRST.record.identifier, "Exit 282"):
+        assert sensitive not in str(snapshot["pending"])
+    await hub.store.async_save(snapshot)
+    restarted = Delivery(hub.hass)
+    await restarted.load()
+    restarted.entries = hub.entries
+    feed = hub.entries["trip"].runtime_data.get_feed("events")
+    feed.snapshot.last_success = NOW - timedelta(minutes=30)
+    await restarted.tick(NOW)
+    assert not sent and len(restarted.pending) == 2
+    feed.snapshot.last_success = NOW
+    feed.matches = (FIRST.record, replace(SECOND.record, title="Different"))
+    await restarted.tick(NOW)
+    await hub.hass.async_block_till_done()
+    assert len(sent) == 1 and "I-15" in sent[0]["message"] and not restarted.pending
+    assert any(row["reason"] == "restored" for row in restarted.decisions)
+    again = Delivery(hub.hass)
+    await again.load()
+    assert not again.pending
+    assert again.ledger.get(f"{p.id}:{FIRST.identity(p)}")
+
+
+async def test_recovery_conflicts(delivery, monkeypatch):
+    """A stale worker cannot recreate a canceled or superseded request."""
+    hub, sent, _ = delivery
+    p = replace(BASE, recover=True)
+    hub.profiles[p.id] = p
+    hub.running.add(p.destination)
+    hub.receive(FIRST, NOW)
+    await hub.hass.async_block_till_done()
+    hub.holds.clear()
+    feed = hub.entries["trip"].runtime_data.get_feed("events")
+    feed.snapshot.last_success = NOW
+    entry = hub.entries["trip"]
+    with monkeypatch.context() as scoped:
+
+        async def change_scope(*_args):
+            hub.entries.clear()
+            return {}
+
+        scoped.setattr(hub.hass, "async_add_executor_job", change_scope)
+        await hub._restore(NOW)
+        assert hub.pending and not hub.holds
+        hub.entries["trip"] = entry
+
+        async def cancel(*_args):
+            hub.pending.clear()
+            return {}
+
+        scoped.setattr(hub.hass, "async_add_executor_job", cancel)
+        await hub._restore(NOW)
+        assert not hub.pending and not hub.holds
+    monkeypatch.setattr(hub.store, "async_save", AsyncMock(side_effect=OSError()))
+    await hub._dispatch(p, FIRST, "incident", NOW)
+    assert hub.decisions[-1]["reason"] == "storage_failed" and not sent
+
+
+async def test_digest_authorization_window(delivery, monkeypatch):
+    """Fresh authorization does not validate an old report or a removed profile."""
+    hub, sent, user = delivery
+    feed = hub.entries["trip"].runtime_data.get_feed("events")
+    summary = Fact("trip", "digest", None, "digest", changes=(FIRST,))
+    assert await hub._summary(replace(BASE, style="private"), summary, NOW) == summary
+
+    async def withdraw(_owner):
+        feed.matches = ()
+        return user
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(hub.hass.auth, "async_get_user", withdraw)
+        await hub._dispatch(BASE, summary, "incident", NOW)
+        assert not sent and hub.decisions[-1]["reason"] == "superseded"
+        feed.matches = (FIRST.record,)
+
+    async def reroute(*_args):
+        feed.matches = ()
+        return "outdated"
+
+    monkeypatch.setattr(hub.hass, "async_add_executor_job", reroute)
+    await hub._dispatch(BASE, summary, "incident", NOW)
+    assert not sent
+
+    async def pause(*_args):
+        hub.ledger[BASE.id + ":mute"] = NOW.timestamp() + 600
+        return "muted"
+
+    monkeypatch.setattr(hub.hass, "async_add_executor_job", pause)
+    await hub._dispatch(BASE, replace(summary, changes=()), "incident", NOW)
+    assert not sent and hub.decisions[-1]["reason"] == "muted"
+    hub.ledger.clear()
+
+    async def revoke(*_args):
+        hub.purge(BASE.id)
+        return "revoked"
+
+    monkeypatch.setattr(hub.hass, "async_add_executor_job", revoke)
+    await hub._dispatch(BASE, replace(summary, changes=()), "incident", NOW)
+    assert not sent and not hub.decisions
+
+
+async def test_departure_crosses_midnight(delivery, monkeypatch):
+    """A Monday departure can wake a Sunday reminder, subject to actual quiet hours."""
+    hub, sent, _ = delivery
+    reminder = NOW - timedelta(hours=12, minutes=5)
+    p = replace(BASE, departure="00:10", days=(0,))
+    hub.profiles[p.id] = p
+    assert p.permitted(reminder) == "outside_schedule"
+    assert p.permitted(reminder, departure=True) == "eligible"
+    assert p.permitted(reminder + timedelta(minutes=6), departure=True) == "eligible"
+    assert api.upcoming_departure(hub.hass, "trip", reminder)
+    assert not api.upcoming_departure(hub.hass, "trip", reminder + timedelta(days=1))
+    assert engine.next_times(p, reminder - timedelta(minutes=1))[0] == "2027-01-03 23:55 UTC"
+    monkeypatch.setattr(engine.dt_util, "utcnow", lambda: reminder)
+    await hub.tick(reminder)
+    await hub.hass.async_block_till_done()
+    assert len(sent) == 1
+    hub.profiles[p.id] = replace(p, quiet_start="22:00", quiet_end="06:00")
+    assert not api.upcoming_departure(hub.hass, "trip", reminder)
+
+
+async def test_dst_spring_and_fall(delivery, monkeypatch):
+    """Skip a nonexistent local minute once, and never duplicate a repeated one."""
+    hub, sent, _ = delivery
+    spring = datetime(2027, 3, 14, 9, tzinfo=UTC)
+    fall = datetime(2027, 11, 7, 7, 30, tzinfo=UTC)
+    for point, clock in ((spring, "02:30"), (fall, "01:30")):
+        p = replace(BASE, digest=clock, timezone="America/Denver")
+        hub.profiles[p.id] = p
+        before = point - timedelta(minutes=1)
+        assert engine.next_times(p, before)[0] == engine._local(p, point).strftime("%Y-%m-%d %H:%M %Z")
+        monkeypatch.setattr(engine.dt_util, "utcnow", lambda instant=point: instant)
+        await hub.tick(before)
+        await hub.tick(point)
+        await hub.hass.async_block_till_done()
+    assert len(sent) == 2
+    second = fall + timedelta(hours=1)
+    assert engine._local(p, second).fold == 1
+    monkeypatch.setattr(engine.dt_util, "utcnow", lambda: second)
+    await hub.tick(second)
+    await hub.hass.async_block_till_done()
+    assert len(sent) == 2
+
+
+async def test_pending_draft_changes(delivery):
+    """A completed worker cannot bring back a removed notice. Edits revoke old controls."""
+    hub, _, _ = delivery
+    profile = replace(BASE, recover=True)
+    hub.profiles[profile.id] = profile
+    key = FIRST.identity(profile)
+    await hub._checkpoint(profile, f"{profile.id}:{key}", FIRST, NOW.timestamp() + 5)
+    assert not hub.pending
+    hub._decision(profile, key, NOW.timestamp(), "accepted")
+    result = api._listing(hub, OWNER)
+    old = result["decisions"][0]["incident"]
+    other = replace(profile, id="another")
+    hub._decision(other, "another", NOW.timestamp(), "accepted")
+    await api._request(hub, OWNER, {"op": "save", "profile": result["profiles"][0]})
+    assert hub.decisions[-1]["action"]
+    with pytest.raises(ValueError, match="Expired action"):
+        await api._request(hub, OWNER, {"op": "ack", "profile_id": profile.id, "incident": old})
+    info = _command("notify.mobile_app_demo", {}, "key", True, "travel", "", "sensitive-id")[2]["data"]
+    assert "#trip=" in str(info) and "sensitive-id" not in str(info)
+
+
+async def test_held_urgent_reports(delivery):
+    """A busy phone can delay an escalation without holding it for the daily digest."""
+    hub, sent, _ = delivery
+    p = replace(BASE, digest="17:00", escalation="immediate", quiet_start="11:00", quiet_end="13:00")
+    hub.profiles[p.id] = p
+    hub.receive(FIRST, NOW)
+    hub._release(p, NOW)
+    assert hub.holds and not sent
+    p = replace(p, quiet_start="00:00", quiet_end="00:00")
+    hub.profiles[p.id] = p
+    hub.receive(replace(SECOND, kind="updated"), NOW)
+    await hub.tick(NOW)
+    await hub.hass.async_block_till_done()
+    assert len(sent) == 1 and "I-15" in sent[0]["message"]
+    assert list(hub.holds.values())[0][0].record == SECOND.record
+
+
+async def test_quiet_presence_cancellation(delivery):
+    """Departure through a quiet period must not send a briefing after returning home."""
+    hub, sent, _ = delivery
+    p = replace(
+        BASE, presence="person.driver", presence_mode="departure", quiet_start="11:00", quiet_end="13:00"
+    )
+    hub.profiles[p.id] = p
+    for state in ("home", "not_home", "home"):
+        hub.hass.states.async_set(p.presence, state)
+        await hub.tick(NOW)
+        assert bool(hub.arrivals) == (state == "not_home")
+    assert not sent
+
+
+async def test_independent_groups_share_only_the_destination_limit(delivery):
+    """A previous grouped send cannot suppress fresh incidents during its cooldown."""
+    hub, sent, _ = delivery
+    feed = hub.entries["trip"].runtime_data.get_feed("events")
+    for batch in range(2):
+        records = tuple(replace(FIRST.record, identifier=f"event-{batch}-{n}") for n in range(2))
+        feed.matches = records
+        hub.running.add(BASE.destination)
+        for record in records:
+            hub.receive(replace(FIRST, record=record), NOW)
+        hub.running.clear()
+        await hub.tick(NOW + timedelta(minutes=batch))
+        await hub.hass.async_block_till_done()
+    assert len(sent) == 2 and all("Reported closures 2" in item["message"] for item in sent)
+    assert len(hub.reservations[BASE.id]) == 2

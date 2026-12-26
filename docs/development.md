@@ -5,7 +5,7 @@
 UDOT Utah targets Python 3.14.2 or newer in the 3.14 series and Home Assistant
 Core 2026.12.3 or newer. The integration uses packages supplied by Home Assistant.
 
-[Source map](#source-map) · [Contribution conventions](#contribution-conventions) · [Tests and release checks](#tests-and-release-checks) · [Repository file limit](#repository-file-limit)
+[Source map](#source-map) · [Tests and release checks](#tests-and-release-checks) · [Credential checks](#credential-checks) · [Maintenance](#maintenance) · [Repository file limit](#repository-file-limit)
 
 ## Source map
 
@@ -94,14 +94,21 @@ It builds the frontend in a separate folder and compares it with the shipped Jav
 Each run downloads its own dependencies and removes its temporary environment,
 package store, test output and coverage data on exit, including failed checks
 and Ctrl+C. Existing virtual environments and manual frontend builds stay intact.
-If the computer loses power, a folder starting with `udot-check-` may remain
-in the system temporary directory. Only remove it after confirming its run has stopped.
+After a power loss, the next check can reclaim a marked `udot-check-` folder in
+the system temporary directory once its marker is 24 hours old. The cleaner skips
+active locks, links and unrecognized folders.
+
+The final line reports the largest workspace size sampled every five seconds
+and at exit. It counts logical file sizes, so a package stored under two hard
+links counts twice. Short-lived files may fall between samples. A reading over
+3 GiB triggers a warning to review dependency growth.
 
 | Check | Coverage |
 | --- | --- |
-| Ruff | Lint the integration and tests. |
+| Ruff | Check formatting and lint the integration and tests. |
 | mypy | Strict checking of every Python module under `custom_components/udot_utah`, including the entity platforms, configuration flows, and service handlers. |
 | pytest | Home Assistant 2026.12.3 with synthetic UDOT responses, including config flows, registries, service permissions, entity platforms, and failure behavior. Every measured Python statement in `custom_components/udot_utah` must run during the full suite. |
+| Benchmark | Test 50 and 2,000 reports. Verify corridor membership, reuse of unchanged results and the [response time budgets](qualification.md#interpreting-the-numbers). |
 
 In the **Tests** workflow's coverage table, **Miss**
 counts unexecuted statements and **Missing** lists their line numbers and untested paths. A single
@@ -121,6 +128,49 @@ opened. Keep credentials and private scope details out of fixtures and reports.
 
 For a release, verify **hassfest** and **HACS** against the intended commit.
 [Test workflow](../.github/workflows/tests.yml) · [Release checklist](releasing.md)
+
+## Credential checks
+
+The [pre-commit check](../.github/hooks/pre-commit) scans staged text for likely
+UDOT keys, GitHub tokens, private key headers and bearer tokens. It lists
+affected paths without printing the matched text. **Tests** runs the same
+check after checkout. A server-side check runs after a push, so enable the
+local check before working on a branch.
+
+First check `git config --get core.hooksPath` and look for an existing
+`.git/hooks/pre-commit`. If you already use hooks, call
+`sh .github/hooks/pre-commit` from your existing pre-commit script.
+For a checkout without other hooks, run the following once.
+
+```sh
+git config --local core.hooksPath .github/hooks
+```
+
+This enables the repository's hooks in this checkout only. To undo that setting,
+run `git config --local --unset core.hooksPath`. Review staged files yourself,
+including images and screenshots. A pattern check cannot recognize every secret.
+Follow the [security guide](../SECURITY.md) if a real key was exposed.
+
+## Maintenance
+
+The [Maintenance workflow](../.github/workflows/maintenance.yml) checks the
+shared Marketplace and HACS catalog daily and on publication. A notice shows
+the currently listed version while the catalog catches up. A mismatch after
+48 hours produces a warning. Review the [catalog entry](https://github.com/hacs/default)
+and the latest stable release before changing a tag.
+
+Once a week and on publication the workflow also checks dependencies and reruns
+the Python tests against the newest stable Core installable with the runner's
+Python version. A push to the 2.1 release branch runs both jobs. To rerun them,
+choose **Actions → Maintenance → Run workflow**. To reproduce just the dependency
+and compatibility checks on Linux, run `python3.14 tools/check.py maintenance`.
+
+The disposable test environment submits public package names, versions and
+ecosystems to [OSV](https://osv.dev/) for the pinned Python environment and the
+frontend lockfile. Look up each reported advisory, check affected usage and
+track upstream Core fixes. The warnings do not change any pins. An unsuccessful
+lookup or failed compatibility test fails the job. [Dependabot](../.github/dependabot.yml)
+proposes weekly updates to GitHub Actions references for review.
 
 ## GitHub Actions storage
 
@@ -142,6 +192,10 @@ remain available.
 ## Repository file limit
 
 Every file intended for version control must be **smaller than 50,000,000 bytes**.
-Check proposed assets and generated deliverables against this limit before
-publishing. The release smoke test also checks the size of the complete source
-archive. [Release archive checks](releasing.md#check-the-release-archive)
+The [distribution check](../tools/distribution.py) applies smaller project budgets
+to the entire staged tree. Allow at most 5,000,000 bytes of source, 3,000,000
+bytes for its ZIP, and 500 archive entries including folders. It checks an
+in-memory archive and rejects nested archives, duplicate images and unlinked
+documentation assets, dashboards or blueprints. Link new examples from a guide.
+The [release smoke test](releasing.md#check-the-release-archive) checks the
+actual archive delivered by GitHub.

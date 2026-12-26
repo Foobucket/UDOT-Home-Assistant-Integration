@@ -138,6 +138,10 @@ These intervals apply to Home Assistant downloads. UDOT publishes its reports on
 
 ## Troubleshooting
 
+Start with the [step-by-step checks](recipes.md#find-the-problem). If you download diagnostics, `gateway.sources` includes per-feed HTTP starts and cache hits for the current shared connection. `last_body_bytes` and `last_download_ms` refer to the last full response body received. A fast download can still contain an old observation. Check the source timestamp separately.
+
+When a departure reminder is approaching, due closure, alert, weather and road feeds can move ahead of camera metadata and other less urgent requests. A reminder never forces an early download or bypasses a provider pause.
+
 - **Missing sidebar or card.** Enable the panel in the scope’s options, then refresh the browser. The sidebar is for administrators. [Fix a missing card](dashboards.md#when-a-card-is-missing)
 - **Cannot save a trip.** Refresh the editor after someone else saves changes. Check that the favorite count fits the record limit and numeric mileposts specify a single road. [Route editor](routes.md)
 - **Zone unavailable.** Check **Settings → System → Repairs**. Restore the zone or edit the scope and choose a working zone or a fixed center. Reload the entry.

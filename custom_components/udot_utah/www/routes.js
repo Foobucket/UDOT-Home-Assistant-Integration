@@ -84,7 +84,7 @@ function coverage(h, t, v, metric, change, override = false) {
         box.append(label((radius ? t("Radius", "Radio") : t("Buffer each side", "Margen a cada lado")) +
             (key === si ? " (km)" : " (mi)"), distance));
         if (!radius) {
-            const editor = routeEditor(t, v.corridor ?? "", () => Number(v[key]) * (key === si ? 1 : 1.609344), (line) => {
+            const editor = routeEditor(t, key === si, v.corridor ?? "", () => Number(v[key]) * (key === si ? 1 : 1.609344), (line) => {
                 v.corridor = line;
                 change();
             });
@@ -133,7 +133,9 @@ export function routes(h, t, scope, host, reload, draft) {
     const v = structuredClone(draft ?? scope.options), entry_id = scope.entry_id;
     const preview = el("div"), msg = status(), sourceBox = el("div"), names = feeds(t);
     let generation = 0;
+    delete host.dataset.dirty;
     const change = () => {
+        host.dataset.dirty = "true";
         generation++;
         preview.replaceChildren();
         msg.textContent = t("Unsaved draft. Preview before saving.", "Borrador sin guardar. Revisa antes de guardar.");

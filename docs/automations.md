@@ -6,6 +6,8 @@
 
 ## Choose a starting point
 
+For a weekday comparison using two trips, see [Compare routes in an automation](recipes.md#compare-routes-in-an-automation). For arrival or departure reminders, try a [personal profile](notifications.md) before setting up a separate automation.
+
 | I want to… | Use this blueprint |
 | --- | --- |
 | Run actions for each new closure, a schedule boundary or a feed outage | [Closure, condition or feed change](../blueprints/automation/udot_utah/traffic-change.yaml) |

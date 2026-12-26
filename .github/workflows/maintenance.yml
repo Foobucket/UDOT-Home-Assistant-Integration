@@ -1,0 +1,46 @@
+# Copyright 2026 - Foobucket
+
+name: Maintenance
+
+on:
+  push:
+    branches: [release/v2.1.0]
+  release:
+    types: [published]
+  schedule:
+    - cron: "41 8 * * *"
+    - cron: "19 9 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    name: Compare the latest release with Marketplace and HACS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Compare stable versions
+        shell: bash
+        run: |
+          GH_TOKEN="${{ github.token }}" gh api repos/Foobucket/UDOT-Home-Assistant-Integration/releases/latest \
+            | python3 -B tools/maintenance.py catalog
+
+  compatibility:
+    name: Review advisories and test the newest compatible Core
+    if: github.event.schedule != '41 8 * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: '3.14.2'
+      - name: Audit locked frontend and installed Python packages, then upgrade Core for this run
+        run: python -B tools/check.py maintenance

@@ -1,0 +1,10 @@
+# Copyright 2026 - Foobucket
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

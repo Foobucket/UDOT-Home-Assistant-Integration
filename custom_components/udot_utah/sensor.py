@@ -199,6 +199,9 @@ def _async_update_station_unit_defaults(
 class _TripReading(FeedEntity, SensorEntity):
     """Publish shared worker results, keeping native units stable for Recorder."""
 
+    # Keep freshness metadata live without storing every provider heartbeat.
+    _unrecorded_attributes = frozenset({"updated_at", "oldest_update"})
+
     def __init__(
         self, entry: UdotConfigEntry, key: str, source: str, kind: SensorDeviceClass | None, unit: str | None
     ) -> None:

@@ -19,7 +19,14 @@ Check I-15 before work, compare two canyon routes, or get a quiet reminder about
 [Quick start](docs/installation.md) · [Español](docs/es.md) · [Routes](docs/routes.md) · [Personal alerts](docs/notifications.md) · [Dashboards](docs/dashboards.md) · [Compare with The 511](docs/utah-comparison.md)
 
 > [!IMPORTANT]
-> **Upgrading to 2.0.0?** Back up Home Assistant first. Keep your existing scopes and entity IDs. Enable **Trip summaries** in the settings for each route where you want the new readings. [Upgrade and restore](docs/upgrading.md) · [What’s new in 2.0](CHANGELOG.md#200)
+> **Upgrading to 2.1.0?** Back up Home Assistant first. Keep your existing scopes, entity IDs and alert profiles. Refresh the browser after restarting. Review your saved rules before enabling new delivery options. [Upgrade and restore](docs/upgrading.md) · [What’s new in 2.1](CHANGELOG.md#210)
+
+| In 2.1 | Try it |
+| --- | --- |
+| **Compare the drive** | Open **Briefing**, add a second trip and check which events occur on only one route. [Read a comparison](docs/actions.md#compare-trips) |
+| **See a pattern** | Choose **Event trends** to review a week of hourly counts from your existing history. [Dashboard guide](docs/dashboards.md) |
+| **Know when to leave** | Set a departure reminder or a weekly digest. Choose which trip names can appear on your phone. [Personal alerts](docs/notifications.md) |
+| **Keep an eye on the canyon** | Put favorite cameras first in the visual card editor and choose how often to request stills. [Camera guide](docs/cameras.md) |
 
 ## Start with one route
 
@@ -62,6 +69,8 @@ Use **UDOT Utah → Notifications** to set up a morning alert, a Spanish digest 
 [Set up a first alert](docs/notifications.md#set-up-your-first-alert) · [Two people, one road](docs/notifications.md#two-people-one-road) · [Automations and voice](docs/automations.md)
 
 ## Make it useful at home
+
+[Weekday commute](docs/recipes.md#weekday-commute) · [Two drivers](docs/recipes.md#two-drivers) · [Winter driving](docs/winter.md) · [Advanced automations](docs/recipes.md#compare-routes-in-an-automation) · [Troubleshooting](docs/recipes.md#find-the-problem)
 
 | Build | Start here |
 | --- | --- |

@@ -169,6 +169,7 @@ function coverage(h: Hass, t: Lang, v: Location, metric: boolean, change: () => 
     if (!radius) {
       const editor = routeEditor(
         t,
+        key === si,
         v.corridor ?? "",
         () => Number(v[key]) * (key === si ? 1 : 1.609344),
         (line) => {
@@ -266,7 +267,9 @@ export function routes(
     sourceBox = el("div"),
     names = feeds(t);
   let generation = 0;
+  delete host.dataset.dirty;
   const change = () => {
+    host.dataset.dirty = "true";
     generation++;
     preview.replaceChildren();
     msg.textContent = t(

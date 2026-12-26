@@ -178,6 +178,7 @@ async def test_real_editor_commands_and_conflicts(hass, udot_api):
         studio._handle(hass, Mock(user=None), {})
     listing = await _command(hass, "scopes")
     [item] = listing["scopes"]
+    assert len(item["link_id"]) == 24 and item["link_id"] != item["entry_id"]
     assert "api_key" not in json.dumps(listing)
     base = {"entry_id": entry.entry_id}
     current = {**base, "options": item["options"], "revision": item["revision"]}

@@ -20,6 +20,7 @@ from .definitions import DOMAIN, FEEDS
 from .gateway import FeedSnapshot
 from .inventory import entity_count
 from .names import record_label
+from .notifications.engine import trip_link
 from .options import ALLOWED, export_settings, import_settings, validate_options
 from .records import TrafficRecord
 from .reports import get_public_value
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from . import UdotConfigEntry
 
 type Data = dict[str, Any]
-_ASSETS = "/udot_utah/2.0.0"
+_ASSETS = "/udot_utah/2.1.0"
 _PANEL = "udot-utah"
 _USERS = HassKey[set[str]]("udot_utah.frontend_users")
 _WORKERS = HassKey[asyncio.Semaphore]("udot_utah.editor_capacity")
@@ -160,6 +161,7 @@ async def execute(hass: HomeAssistant, msg: Data) -> Data:
         scopes = [
             {
                 "entry_id": e.entry_id,
+                "link_id": trip_link(e.entry_id),
                 "title": e.title,
                 "revision": e.modified_at.isoformat(),
                 "metric": uses_metric(hass, e.options),
