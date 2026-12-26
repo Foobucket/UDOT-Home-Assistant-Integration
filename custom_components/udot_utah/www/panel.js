@@ -1,6 +1,6 @@
 // Copyright 2026 - Foobucket
 /** Administrator workspace. Drafts exist only in memory for the current page. */
-import { button, check, choice, command, el, feeds, field, fold, grid, label, lang, message, multi, note, row, section, service, status, task, tripOf, } from "./shared.js";
+import { button, canDiscard, check, choice, command, el, feeds, field, fold, grid, label, lang, message, multi, note, row, section, service, status, task, } from "./shared.js";
 import { style } from "./style.js";
 function overview(h, t, scope, all, host, latest) {
     const config_entry_id = scope.entry_id, language = h.language.startsWith("es") ? "es" : "en", names = feeds(t);
@@ -87,8 +87,8 @@ function overview(h, t, scope, all, host, latest) {
     }, "datetime-local");
     const choices = Object.fromEntries(all.filter((s) => s.entry_id !== config_entry_id).map((s) => [s.entry_id, s.title]));
     let extras = [];
-    let applied = "";
     const query = () => JSON.stringify([extras, departure.value, instant]);
+    let applied = query();
     const fetchBriefing = async () => {
         if (extras.length > 3) {
             info.textContent = t("Choose up to three other trips.", "Elige hasta tres viajes más.");
@@ -123,11 +123,14 @@ function overview(h, t, scope, all, host, latest) {
     const run = async () => {
         if (running)
             return;
+        const selected = query();
         running = true;
         try {
             await fetchBriefing();
         }
         catch (err) {
+            if (!trips.isConnected || selected !== query())
+                return;
             trips.replaceChildren();
             throw err;
         }
@@ -146,29 +149,41 @@ function overview(h, t, scope, all, host, latest) {
         h.config.time_zone), multi(choices, extras, (v) => {
         extras = v;
     }));
-    const forecast = task(t, t("Forecast periods", "Períodos del pronóstico"), info, async () => {
+    // Give each view its own result and status so a late reply can't replace a newer choice.
+    const detail = (title, draw) => {
+        const msg = status();
+        return task(t, title, msg, async () => {
+            const target = el("div");
+            out.replaceChildren(msg, target);
+            await draw(target);
+        });
+    };
+    const forecast = detail(t("Forecast periods", "Períodos del pronóstico"), async (target) => {
         const f = await service(h, "get_forecast", { config_entry_id });
-        out.replaceChildren(note(f.is_available
+        target.append(note(f.is_available
             ? t("Periods as published. Additional segments · ", "Períodos publicados. Tramos adicionales · ") +
                 f.omitted_segments
             : t("Forecast unavailable", "Pronóstico no disponible")));
         for (const s of f.segments)
-            out.append(fold(s.roadway || t("Segment", "Tramo"), note(time(s.updated_at)), ...s.periods.map((p) => el("div", "item", [p.timeframe, p.condition, p.condition_reason].filter(Boolean).join(" · "))), note(t("Additional periods · ", "Períodos adicionales · ") + s.omitted_periods)));
+            target.append(fold(s.roadway || t("Segment", "Tramo"), note(time(s.updated_at)), ...s.periods.map((p) => el("div", "item", [p.timeframe, p.condition, p.condition_reason].filter(Boolean).join(" · "))), note(t("Additional periods · ", "Períodos adicionales · ") + s.omitted_periods)));
     });
     let trails = false, detours = false;
-    const history = task(t, t("Event trends", "Tendencias de incidentes"), info, async () => {
+    const history = detail(t("Event trends", "Tendencias de incidentes"), async (target) => {
         const { historyView } = await import("./history.js");
-        out.replaceChildren(await historyView(latest(), t, config_entry_id));
+        if (target.isConnected)
+            target.append(await historyView(latest(), t, config_entry_id));
     });
-    const map = task(t, t("Show map", "Mostrar mapa"), info, async () => {
-        const { reportMap } = await import("./map.js");
+    const map = detail(t("Show map", "Mostrar mapa"), async (target) => {
         const result = await service(h, "get_geojson", {
             config_entry_id,
             include_plow_trails: trails,
             include_detours: detours,
             limit: 1500,
         });
-        out.replaceChildren(note(t("Omitted features · ", "Elementos omitidos · ") + result.omitted), note(result.unavailable_feeds.length
+        if (!target.isConnected)
+            return;
+        const { reportMap } = await import("./map.js");
+        target.append(note(t("Omitted features · ", "Elementos omitidos · ") + result.omitted), note(result.unavailable_feeds.length
             ? t("Unavailable · ", "Sin datos · ") + result.unavailable_feeds.map((k) => names[k]).join(", ")
             : ""), reportMap(result.features, t, names, scope.metric));
     });
@@ -277,8 +292,7 @@ class UtahPanel extends HTMLElement {
                 alerts: t("Notifications", "Notificaciones"),
                 cameras: t("Cameras", "Cámaras"),
             };
-            const leave = () => !host.querySelector("[data-dirty=true]") ||
-                confirm(t("Discard your unsaved changes?", "¿Descartar los cambios sin guardar?"));
+            const leave = () => canDiscard(host, t);
             const select = async (key) => {
                 if (!leave())
                     return;
@@ -296,24 +310,24 @@ class UtahPanel extends HTMLElement {
                         this.stopRefresh = overview(h, t, scope, scopes, pane, () => this.current);
                     else if (key === "cameras") {
                         await import("./loader.js");
+                        if (!pane.isConnected)
+                            return;
                         const card = document.createElement("udot-utah-trip");
                         card.hass = this.current;
-                        const anchor = Object.keys(this.current.states).find((id) => tripOf(this.current, id) === scope.entry_id);
-                        if (anchor) {
-                            card.setConfig({
-                                title: scope.title,
-                                scope_entity: anchor,
-                                cameras_only: true,
-                                low_data: true,
-                            });
-                            pane.append(card);
-                        }
+                        card.showCameras(scope.entry_id, scope.title);
+                        pane.append(card);
                         pane.append(note(t("Choose a trip with cameras. Pin individual views under Routes → Traffic cameras → Favorites.", "Elige un viaje con cámaras. Fija las vistas en Rutas → Cámaras de tráfico → Favoritos.")));
                     }
-                    else if (key === "routes")
-                        (await import("./routes.js")).routes(h, t, scope, pane, async (target) => this.load(target));
-                    else
-                        await (await import("./alerts.js")).notifications(h, t, scopes, pane, scope.entry_id);
+                    else if (key === "routes") {
+                        const { routes } = await import("./routes.js");
+                        if (pane.isConnected)
+                            routes(this.current, t, scope, pane, (target) => this.load(target));
+                    }
+                    else {
+                        const { notifications } = await import("./alerts.js");
+                        if (pane.isConnected)
+                            await notifications(this.current, t, scopes, pane, scope.entry_id);
+                    }
                 }
                 catch (e) {
                     pane.append(note(message(t, e)));

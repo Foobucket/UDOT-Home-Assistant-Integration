@@ -261,7 +261,9 @@ class Delivery:
                 "at": stamp,
                 "reason": reason,
                 "kind": kind,
-                "action": secrets.token_hex(16),
+                # A summary may describe unrelated incidents. It has no single
+                # incident whose acknowledgement could safely affect later batches.
+                "action": "" if kind == "digest" else secrets.token_hex(16),
             }
         )
         self.store.async_delay_save(self.snapshot, 5)
@@ -280,7 +282,7 @@ class Delivery:
         stamp = now.timestamp()
         if self.ledger.get(p.id + ":mute", 0) > stamp:
             return "muted"
-        if self.ledger.get(f"{p.id}:snooze:{f.identity(p)}", 0) > stamp:
+        if f.kind != "digest" and self.ledger.get(f"{p.id}:snooze:{f.identity(p)}", 0) > stamp:
             return "snoozed"
         if p.helper and not self.hass.states.is_state(p.helper, "on"):
             return "helper_off"
@@ -293,6 +295,21 @@ class Delivery:
         """Handle material changes before the blueprint's entity or briefing limits."""
         for p in self.profiles.values():
             if not p.enabled or fact.scope not in p.scopes:
+                continue
+            if (
+                p.group
+                and fact.kind == "left_scope"
+                and fact.record
+                and any(
+                    scope != fact.scope
+                    and (other := self.entries.get(scope))
+                    and (feed := other.runtime_data.get_feed(fact.source))
+                    and fact.record.identifier in (feed.baseline or {})
+                    for scope in p.scopes
+                )
+            ):
+                # Grouped reports leave the subscription only when they leave
+                # the last matching trip. Use the existing complete-feed indexes.
                 continue
             key = f"{p.id}:{fact.identity(p)}"
             self.pending.pop(key, None)
@@ -383,7 +400,7 @@ class Delivery:
             if len(self.ledger) > 4090:
                 self.prune(stamp)
                 if len(self.ledger) > 4090:
-                    self._decision(p, incident, stamp, "capacity")
+                    self._decision(p, incident, stamp, "capacity", f.kind)
                     return
             self.holds.pop(key, None)
             self.pending.pop(key, None)
@@ -430,13 +447,19 @@ class Delivery:
             rows.append((label, records))
         return rows
 
+    def _eligible_changes(self, p: Profile, f: Fact, now: datetime) -> tuple[int, ...]:
+        """Track which changes still count, including reports outside the events feed."""
+        indexes: Indexes = {}
+        return tuple(
+            i
+            for i, change in enumerate(f.changes)
+            if self.reason(p, change, now) == "eligible" and self._current(change, now, indexes) is not None
+        )
+
     async def _summary(self, p: Profile, f: Fact, now: datetime) -> Fact | None:
         """Rebuild the batch after permission checks, including skipped and withdrawn changes."""
-        indexes: Indexes = {}
-        count = sum(
-            self.reason(p, change, now) == "eligible" and self._current(change, now, indexes) is not None
-            for change in f.changes
-        )
+        eligible = self._eligible_changes(p, f, now)
+        count = len(eligible)
         if (p.only_changes or f.changes) and not count and not f.overflow:
             return None
         if p.style == "private" or p.destination == PERSISTENT:
@@ -445,6 +468,8 @@ class Delivery:
         message = await self.hass.async_add_executor_job(digest_text, p, rows, count, f.overflow)
         # The coordinator can publish again while computing large per-trip totals.
         if any(old is not new for (_, old), (_, new) in zip(rows, self._digest_rows(p), strict=True)):
+            return None
+        if eligible != self._eligible_changes(p, f, dt_util.utcnow()):
             return None
         return replace(f, source=message)
 
@@ -535,20 +560,25 @@ class Delivery:
         # Crossing a spring-forward gap advances a skipped time once. A
         # restart at noon does not send the morning digest retroactively.
         wait = p.id + (":leaving" if departure else ":waiting")
-        if due in self.ledger or not (
-            _crossed(target, prior, local) and (departure or p.digest_on(local)) or wait in self.ledger
-        ):
-            return
-        if (
-            p.permitted(local, departure=departure) == "quiet_hold"
-            or p.destination in self.running
-            or self._burst(p, now.timestamp())
+        if wait not in self.ledger:
+            if due in self.ledger or not (
+                _crossed(target, prior, local) and (departure or p.digest_on(local))
+            ):
+                return
+            # Claim the scheduled date now. Delivery after midnight must not
+            # consume the following night's reminder or repeat a folded hour.
+            self.ledger[due] = now.timestamp() + RETENTION
+            self.store.async_delay_save(self.snapshot, 5)
+        allowed = self.reason(p, Fact(p.scopes[0], kind, None, "digest"), now)
+        # A busy phone can delay an eligible summary, never a suppressed one.
+        if allowed == "quiet_hold" or (
+            allowed == "eligible" and (p.destination in self.running or self._burst(p, now.timestamp()))
         ):
             lifetime = p.departure_lead * 60 if departure else 86400
             self.ledger.setdefault(wait, now.timestamp() + lifetime)
             return
-        self.ledger.pop(wait, None)
-        self.ledger[due] = now.timestamp() + RETENTION
+        if self.ledger.pop(wait, None) is not None:
+            self.store.async_delay_save(self.snapshot, 5)
         self._release(p, now, True, departure=departure)
 
     def _current(self, f: Fact, now: datetime, indexes: Indexes | None) -> Fact | None:
@@ -705,7 +735,11 @@ class Delivery:
             if self._presence_changed(p):
                 self.arrivals[p.id] = now.timestamp() + 86400
             moved = self.arrivals.get(p.id, 0) > now.timestamp()
-            if moved and self.presence.get(p.id) is not (p.presence_mode == "arrival"):
+            if moved and (
+                self.presence.get(p.id) is not (p.presence_mode == "arrival")
+                or self.reason(p, Fact(p.scopes[0], "digest", None, "digest"), now)
+                not in {"eligible", "quiet_hold"}
+            ):
                 self.arrivals.pop(p.id)
                 moved = False
             if (

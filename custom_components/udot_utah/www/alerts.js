@@ -1,6 +1,6 @@
 // Copyright 2026 - Foobucket
 /** Keep drafts in memory. Preview never enables delivery or sends a message. */
-import { button, check, choice, command, direction, el, field, fold, grid, label, multi, note, row, section, status, task, } from "./shared.js";
+import { button, canDiscard, check, choice, command, direction, el, field, fold, grid, label, multi, note, row, section, status, task, updateEditor, } from "./shared.js";
 export async function notifications(h, t, scopes, host, activeTrip) {
     const api = (op, args = {}) => command(h, "notifications", { op, ...args });
     const scenarios = {
@@ -87,8 +87,7 @@ export async function notifications(h, t, scopes, host, activeTrip) {
     const link = new URLSearchParams(location.hash.slice(1));
     const show = (list, selected = "", draft) => {
         delete host.dataset.dirty;
-        const discard = () => !host.dataset.dirty ||
-            confirm(t("Discard unsaved edits? Cancel to keep editing.", "¿Descartar cambios sin guardar? Cancela para seguir editando."));
+        const discard = () => canDiscard(host, t);
         const source = list.profiles.find((p) => p.id === selected);
         const p = draft ??
             (source
@@ -223,8 +222,10 @@ export async function notifications(h, t, scopes, host, activeTrip) {
             }
             if (p.enabled && !confirm(t("Enable delivery to ", "¿Activar el envío a ") + p.destination + "?"))
                 return;
-            const updated = await api("save", { profile: p });
-            show(updated, p.id ?? updated.profiles.find((x) => !list.profiles.some((y) => x.id === y.id))?.id);
+            await updateEditor(host, () => api("save", { profile: p }), (updated) => {
+                const added = updated.profiles.filter((x) => !list.profiles.some((y) => x.id === y.id));
+                show(updated, updated.saved_id ?? p.id ?? (added.length === 1 ? added[0].id : ""));
+            });
         }, "primary"));
         const control = (op, name, incident) => task(t, name, msg, async () => {
             const durations = {
@@ -233,7 +234,7 @@ export async function notifications(h, t, scopes, host, activeTrip) {
                 ack: t("24 hours", "24 horas"),
             };
             if (discard() && confirm([name, source.name, durations[op]].filter(Boolean).join(" · ") + "?"))
-                show(await api(op, { profile_id: selected, ...(incident ? { incident } : {}) }), op === "delete" ? "" : selected);
+                await updateEditor(host, () => api(op, { profile_id: selected, ...(incident ? { incident } : {}) }), (updated) => show(updated, op === "delete" ? "" : selected));
         });
         const history = fold(t("Recent decisions", "Decisiones recientes"));
         if (source) {
@@ -244,6 +245,7 @@ export async function notifications(h, t, scopes, host, activeTrip) {
                 delete copy.revision;
                 delete copy.muted_until;
                 show(list, "", copy);
+                host.dataset.dirty = "true";
             }), muted ? control("unmute", t("Unmute", "Reanudar")) : control("mute", t("Mute", "Silenciar")), control("delete", t("Delete", "Eliminar")));
             for (const d of list.decisions.filter((v) => v.profile_id === selected))
                 history.append(el("div", "item", new Date(Number(d.at) * 1000).toLocaleString(h.language) +

@@ -876,6 +876,72 @@ test("transfer controls protect private exports and never save imports", async (
   expect(errors).toEqual([]);
 });
 
+test("a dirty route survives cancelled transfers and a late save cannot reopen it", async ({ page }) => {
+  const errors = await setup(page, { query: "?routes=1" });
+  await mode(page, "Records per feed").fill("9");
+  await page.getByText("Copy or transfer saved settings").click();
+  await mode(page, "JSON file").setInputFiles({
+    name: "preset.json",
+    mimeType: "application/json",
+    buffer: Buffer.from("{}"),
+  });
+  const dialogs = [];
+  const cancel = (dialog) => {
+    dialogs.push(dialog.type());
+    return dialog.dismiss();
+  };
+  page.on("dialog", cancel);
+  await click(page, "Import draft");
+  await click(page, "Duplicate");
+  page.off("dialog", cancel);
+  expect(dialogs).toEqual(["confirm", "confirm"]);
+  await expect(mode(page, "Records per feed")).toHaveValue("9");
+  expect(await page.evaluate(() => window.calls.some((x) => /\/(import|duplicate)$/.test(x.type)))).toBe(
+    false,
+  );
+  await page.evaluate(() => {
+    const call = window.hass.callWS;
+    window.hass.callWS = (m) =>
+      m.type.endsWith("/apply") ? new Promise((resolve) => (window.finishSave = resolve)) : call(m);
+  });
+  await click(page, "Preview changes");
+  page.once("dialog", (d) => d.accept());
+  await click(page, "Save trip");
+  await expect(page.locator("[inert]")).toHaveCount(1);
+  page.once("dialog", (d) => d.accept());
+  await click(page, "Notifications");
+  await mode(page, "Profile name").fill("New draft");
+  await page.evaluate(() => window.finishSave({}));
+  await expect(mode(page, "Profile name")).toHaveValue("New draft");
+  expect(await page.evaluate(() => window.calls.filter((m) => m.type.endsWith("/scopes")))).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("a saved profile stays selected when another session added a profile", async ({ page }) => {
+  const errors = await setup(page, { query: "?notifications=1" });
+  await mode(page, "Profile name").fill("Mine");
+  await page.evaluate(() => {
+    const call = window.hass.callWS;
+    window.hass.callWS = async (m) => {
+      const result = await call(m);
+      if (m.op === "save") {
+        result.saved_id = "saved";
+        result.profiles.unshift({ ...result.profiles[0], id: "other", name: "Other session" });
+      }
+      return result;
+    };
+  });
+  await click(page, "Save profile");
+  await expect(page.getByRole("combobox", { name: "Notification profile", exact: true })).toHaveValue(
+    "saved",
+  );
+  await expect(mode(page, "Profile name")).toHaveValue("Mine");
+  await click(page, "Duplicate");
+  await select(page, "Notification profile", "other");
+  await expect(mode(page, "Profile name")).toHaveValue("Mine (2)");
+  expect(errors).toEqual([]);
+});
+
 test("notification presets, schedule filters and delivery controls", async ({ page }) => {
   const errors = await setup(page);
   await click(page, "Notifications");
@@ -1197,6 +1263,25 @@ test("trip comparison refreshes in place without disturbing edits or hidden tabs
   expect(errors).toEqual([]);
 });
 
+test("the latest detail view wins when a forecast arrives after the map", async ({ page }) => {
+  const errors = await setup(page);
+  await page.evaluate(() => {
+    const call = window.hass.callWS;
+    window.hass.callWS = async (m) => {
+      if (m.service === "get_forecast") await new Promise((resolve) => (window.finishForecast = resolve));
+      return call(m);
+    };
+  });
+  await click(page, "Forecast periods");
+  await click(page, "Show map");
+  await expect(page.getByText("Traffic events · Detour")).toBeVisible();
+  await page.evaluate(() => window.finishForecast());
+  await expect(page.getByRole("button", { name: "Forecast periods" })).toBeEnabled();
+  await expect(page.getByText("Traffic events · Detour")).toBeVisible();
+  await expect(page.getByText("US-89")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test.describe("departure clock changes", () => {
   test.use({ timezoneId: "America/Denver" });
   test("rejects skipped local times and compares both fall offsets in the configured Home Assistant zone", async ({
@@ -1271,6 +1356,26 @@ test("Recorder trends read one visible trip and leave unknown hours out", async 
   expect(errors).toEqual([]);
 });
 
+test("trends keep the highest reading across both occurrences of a local hour", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-11-01T09:10:00Z"));
+  const errors = await setup(page);
+  await page.evaluate(() => {
+    const call = window.hass.callWS;
+    window.hass.callWS = async (m) =>
+      m.type === "history/history_during_period"
+        ? {
+            "sensor.traffic": [
+              { lu: Date.parse("2026-11-01T07:00:00Z") / 1000, s: "4" },
+              { lu: Date.parse("2026-11-01T08:00:00Z") / 1000, s: "0" },
+            ],
+          }
+        : call(m);
+  });
+  await click(page, "Event trends");
+  await expect(page.locator(".pattern").filter({ hasText: "01:00" })).toContainText("1/1 days · peak 4");
+  expect(errors).toEqual([]);
+});
+
 test("phone links select the right trip and avoid switching to an unrelated route", async ({ page }) => {
   const errors = await setup(page, { query: "?cameras=1#trip=" + "1".repeat(24) });
   const panel = page.locator("udot-utah-panel");
@@ -1286,6 +1391,26 @@ test("stale links require explicit recovery", async ({ page }) => {
   await expect(page.getByText(/Trip still reloading/)).toBeVisible();
   await click(page, "All trips");
   await expect(mode(page, "Records per feed")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("the panel gallery follows late camera states and revoked visibility", async ({ page }) => {
+  const errors = await setup(page);
+  const panel = page.locator("udot-utah-panel");
+  const visible = (show) =>
+    panel.evaluate((el, include) => {
+      const h = window.hass;
+      el.hass = { ...h, states: include ? { "camera.one": h.states["camera.one"] } : {} };
+    }, show);
+  await visible(false);
+  await click(page, "Cameras");
+  await expect(panel.getByText(/No cameras are visible/)).toBeVisible();
+  await visible(true);
+  await expect(panel.getByText("Load visible views")).toBeVisible();
+  await expect(panel.locator("img")).toHaveCount(0);
+  await visible(false);
+  await expect(panel.getByText(/No cameras are visible/)).toBeVisible();
+  await expect(panel.getByText("Load visible views")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

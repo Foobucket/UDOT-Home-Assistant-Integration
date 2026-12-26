@@ -3,11 +3,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 
 from ..records import TrafficRecord
 from .policy import Fact
+
+
+def _ordered(value: object) -> object:
+    """JSON objects have no significant order. Paths and forecast sequences do."""
+    if isinstance(value, Mapping):
+        return {key: _ordered(value[key]) for key in sorted(value)}
+    if isinstance(value, tuple):
+        return tuple(map(_ordered, value))
+    return value
 
 
 def _fingerprint(record: TrafficRecord) -> str:
@@ -26,8 +36,8 @@ def _fingerprint(record: TrafficRecord) -> str:
         record.geometry,
         record.roadway,
         record.direction,
-        attributes,
-        record.measurement_units,
+        _ordered(attributes),
+        _ordered(record.measurement_units),
     )
     return sha256(repr(material).encode()).hexdigest()
 

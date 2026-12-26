@@ -4,6 +4,7 @@
 import { routeEditor } from "./map.js";
 import {
   button,
+  canDiscard,
   check,
   choice,
   command,
@@ -20,6 +21,7 @@ import {
   section,
   status,
   task,
+  updateEditor,
 } from "./shared.js";
 import type { Hass, Lang, Options, Scope, Location, Overrides } from "./shared.js";
 
@@ -521,8 +523,11 @@ export function routes(
             !confirm(t("Apply changes to ", "¿Guardar cambios en ") + scope.title + "?")
           )
             return;
-          await command(h, "apply", payload);
-          await reload(entry_id);
+          await updateEditor(
+            host,
+            () => command(h, "apply", payload),
+            () => reload(entry_id),
+          );
         },
         "primary",
       );
@@ -567,6 +572,7 @@ export function routes(
         )
           return;
         const preset = await command(h, "export", { entry_id, private: privateRoute });
+        if (!msg.isConnected) return;
         const link = el("a");
         link.href = URL.createObjectURL(new Blob([JSON.stringify(preset)], { type: "application/json" }));
         link.download = privateRoute ? "private-route.json" : "udot-preset.json";
@@ -589,10 +595,14 @@ export function routes(
       download(false),
       download(true),
       task(t, t("Duplicate", "Duplicar"), msg, async () => {
+        if (!canDiscard(host, t)) return;
         const title = prompt(t("New trip name", "Nombre del nuevo viaje"));
         if (title) {
-          const result = await command<{ entry_id: string }>(h, "duplicate", { entry_id, title });
-          await reload(result.entry_id);
+          await updateEditor(
+            host,
+            () => command<{ entry_id: string }>(h, "duplicate", { entry_id, title }),
+            (result) => reload(result.entry_id),
+          );
         }
       }),
     ),
@@ -600,11 +610,17 @@ export function routes(
     task(t, t("Import draft", "Importar borrador"), msg, async () => {
       const f = file.files?.[0];
       if (!f || f.size > 1000000) throw new Error();
-      const result = await command<{ options: Options }>(h, "import", {
-        entry_id,
-        preset: JSON.parse(await f.text()),
-      });
-      routes(h, t, scope, host, reload, result.options);
+      if (!canDiscard(host, t)) return;
+      await updateEditor(
+        host,
+        async () => {
+          const preset = JSON.parse(await f.text());
+          if (file.isConnected) return command<{ options: Options }>(h, "import", { entry_id, preset });
+        },
+        (result) => {
+          if (result) routes(h, t, scope, host, reload, result.options);
+        },
+      );
     }),
   );
   host.replaceChildren(
