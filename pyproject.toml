@@ -46,5 +46,6 @@ precision = 2
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+tmp_path_retention_policy = "none"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

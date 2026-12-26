@@ -1,0 +1,29 @@
+# Copyright 2026 - Foobucket
+
+name: Clean up Actions caches
+
+on:
+  workflow_run:
+    workflows: ["Tests"]
+    types: [completed]
+  schedule:
+    - cron: "37 7 * * *"
+  workflow_dispatch:
+
+# Old branches can still save dependency caches. Never check out or execute
+# their code in this workflow, which needs permission to delete caches.
+permissions:
+  actions: write
+
+concurrency:
+  group: udot-actions-cache-cleanup
+
+jobs:
+  clear-caches:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Clear disposable dependency caches across branches and tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh cache delete --all --succeed-on-no-caches --repo "$GITHUB_REPOSITORY"

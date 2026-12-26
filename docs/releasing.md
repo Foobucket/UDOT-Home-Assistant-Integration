@@ -45,7 +45,8 @@ Keep the previous stable release available while testing a preview. Match the ve
    description and topics such as `home-assistant`, `hacs`, `traffic`, `udot`, and
    `utah`.
 2. On the intended `main` commit, verify **Tests**, **Marketplace validation**
-   (both **hassfest** and **HACS**), and **Release archive smoke test**. The HACS
+   (both **hassfest** and **HACS**), **Release archive smoke test**, and
+   [**Clean up Actions caches**](development.md#github-actions-storage). The HACS
    job runs for the `integration` category with all checks enabled.
    [Tests workflow](../.github/workflows/tests.yml) · [Marketplace workflow](../.github/workflows/marketplace.yml) · [Marketplace validation checks](https://contributors.home-assistant.io/marketplace/reference/validation/)
 3. Create an annotated version tag on the verified commit and push it. Check the

@@ -6,7 +6,24 @@ The integration serves the compiled ES modules from [www](../custom_components/u
 
 ## Build and test
 
-Use Node.js 24 and the pnpm version pinned in [package.json](package.json). Run these commands from this directory.
+Use Node.js 24 and the pnpm version pinned in [package.json](package.json).
+For a one-time check, run this from the repository root with Python 3.14.
+
+```sh
+python tools/check.py frontend
+```
+
+The check builds a temporary copy, compares the JavaScript with the files in
+`www`, and runs the browser tests. Stage any new source files first. The copy,
+dependencies, downloaded browser and screenshots are removed when the check exits.
+Set `CHROME_PATH` to an existing Chrome executable to skip the browser download.
+On Linux, `--with-deps` also installs system packages required by Chromium.
+
+### Rebuild the shipped files
+
+To update the packaged JavaScript or keep screenshots for review, run these
+commands from this directory. This manual build keeps `node_modules` and
+`test-results` until you remove them.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -16,7 +33,7 @@ pnpm exec playwright install chromium
 pnpm test
 ```
 
-On Linux CI, include `--with-deps` when installing Chromium. To test with an existing Chrome installation, set `CHROME_PATH` to the absolute executable path. Set `PLAIN=1` to run the same journeys without coverage instrumentation.
+Set `PLAIN=1` to run the same journeys without coverage instrumentation.
 
 Edit [src](src) and commit the rebuilt JavaScript with it. The compiler emits modules with relative imports and LF line endings. No runtime packages, external fonts, network tiles or browser storage are required. On release, keep the panel version check in sync with the versioned static path in [studio.py](../custom_components/udot_utah/studio.py).
 
@@ -35,6 +52,6 @@ Edit [src](src) and commit the rebuilt JavaScript with it. The compiler emits mo
 
 The [browser journeys](test/studio.spec.mjs) load the packaged modules in Chromium. Requests are intercepted. Fixtures simulate the Home Assistant frontend and the WebSocket responses. The suite checks administrator access, isolated dashboard state, camera loading, conflicting edits, keyboard and pointer controls, language switching, notifications, explicit confirmation and mobile layouts. An axe scan checks representative screens.
 
-Istanbul instruments the browser responses in memory. The full suite uses one worker and checks a 90% branch floor in CI. The local `test-results` directory contains missed branch line numbers and example screenshots. Manually review screenshots with synthetic data before refreshing the guide.
+Istanbul instruments the browser responses in memory. The full suite uses one worker and checks a 90% branch floor in CI. After a manual build, `test-results` contains missed branch line numbers and example screenshots. Review screenshots with synthetic data before refreshing the guide.
 
 Also test against a disposable Home Assistant instance before release. Confirm registration on first load, a non-administrator denial for private commands, a successful route preview and apply, and cleanup after the last unload. Keep synthetic alert profiles disabled. Use the browser’s network inspector to verify that the map remains local and that stills load through the Home Assistant camera proxy.

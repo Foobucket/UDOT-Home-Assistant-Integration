@@ -78,16 +78,24 @@ The 2026.12.3 Core tests use real config entries, selectors, entity and device r
 
 ## Tests and release checks
 
-From the repository root in an isolated Linux environment with Python 3.14.2 or
-newer in the 3.14 series, run the same checks as GitHub Actions.
+From the repository root on Linux, run the same checks as GitHub Actions.
+Use Python 3.14.2 or newer in the 3.14 series with `venv` support. The browser
+checks also need Node.js 24 and the [pinned pnpm version](../frontend/package.json).
 
 ```bash
-python3.14 -m venv .venv
-.venv/bin/python -m pip install --group test
-.venv/bin/python -m ruff check .
-.venv/bin/python -m mypy
-.venv/bin/python -m pytest --cov --cov-branch --cov-report=term-missing
+python3.14 tools/check.py
 ```
+
+Append `python` or `frontend` to run just one suite. Stage new frontend files
+first so the browser checks include them. The [check script](../tools/check.py)
+uses the working contents of tracked files, including edits you haven't staged.
+It builds the frontend in a separate folder and compares it with the shipped JavaScript.
+
+Each run downloads its own dependencies and removes its temporary environment,
+package store, test output and coverage data on exit, including failed checks
+and Ctrl+C. Existing virtual environments and manual frontend builds stay intact.
+If the computer loses power, a folder starting with `udot-check-` may remain
+in the system temporary directory. Only remove it after confirming its run has stopped.
 
 | Check | Coverage |
 | --- | --- |
@@ -95,9 +103,9 @@ python3.14 -m venv .venv
 | mypy | Strict checking of every Python module under `custom_components/udot_utah`, including the entity platforms, configuration flows, and service handlers. |
 | pytest | Home Assistant 2026.12.3 with synthetic UDOT responses, including config flows, registries, service permissions, entity platforms, and failure behavior. Every measured Python statement in `custom_components/udot_utah` must run during the full suite. |
 
-The **Tests** workflow runs the same pytest command. In its coverage table, **Miss**
+In the **Tests** workflow's coverage table, **Miss**
 counts unexecuted statements and **Missing** lists their line numbers and untested paths. A single
-missed statement or branch fails the build. While developing a fix, run a focused test
+missed statement or branch fails the build. In an existing development environment, run a focused test
 such as `python -m pytest tests/test_actions.py`, then rerun the full suite with
 coverage. The package and threshold are configured in [pyproject.toml](../pyproject.toml).
 
@@ -113,6 +121,15 @@ opened. Keep credentials and private scope details out of fixtures and reports.
 
 For a release, verify **hassfest** and **HACS** against the intended commit.
 [Test workflow](../.github/workflows/tests.yml) · [Release checklist](releasing.md)
+
+## GitHub Actions storage
+
+Keep dependency caching disabled in the test workflow. The
+[cache cleanup workflow](../.github/workflows/cleanup.yml) runs after **Tests**
+and once a day to clear caches left by older branches or tags. It can also be
+started from **Actions → Clean up Actions caches → Run workflow**. It runs
+without checking out the repository. Releases, source downloads and run logs
+remain available.
 
 ## Rebuild and review
 
