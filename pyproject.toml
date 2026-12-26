@@ -37,7 +37,7 @@ follow_imports = "silent"
 files = ["custom_components/udot_utah"]
 
 [tool.coverage.run]
-source = ["custom_components.udot_utah"]
+source = ["custom_components/udot_utah"]
 
 [tool.coverage.report]
 fail_under = 100

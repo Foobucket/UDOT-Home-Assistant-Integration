@@ -132,6 +132,19 @@ def check_python(work: Path, env: dict[str, str], *, maintenance: bool = False) 
         subprocess.run(command, cwd=ROOT, env=env, check=True)
 
     run(sys.executable, "-m", "venv", venv)
+    # Upgrade only the disposable environment's installer. Check the wheel hash
+    # before asking pip to resolve or build any of the Home Assistant packages.
+    run(
+        python,
+        "-m",
+        "pip",
+        "install",
+        "--no-cache-dir",
+        "--only-binary=:all:",
+        "--require-hashes",
+        "-r",
+        "tools/requirements.txt",
+    )
     run(python, "-m", "pip", "install", "--no-cache-dir", "--group", "test")
     if maintenance:
         # Audit the actual support-floor packages before changing the environment.

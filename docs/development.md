@@ -91,6 +91,9 @@ first so the browser checks include them. The [check script](../tools/check.py)
 uses the working contents of tracked files, including edits you haven't staged.
 It builds the frontend in a separate folder and compares it with the shipped JavaScript.
 
+The Python checks verify the [pinned pip wheel](../tools/requirements.txt) against
+its SHA-256 hash before installing the test group in the temporary environment.
+This leaves the system installer and Home Assistant installation untouched.
 Each run downloads its own dependencies and removes its temporary environment,
 package store, test output and coverage data on exit, including failed checks
 and Ctrl+C. Existing virtual environments and manual frontend builds stay intact.
@@ -170,7 +173,7 @@ ecosystems to [OSV](https://osv.dev/) for the pinned Python environment and the
 frontend lockfile. Look up each reported advisory, check affected usage and
 track upstream Core fixes. The warnings do not change any pins. An unsuccessful
 lookup or failed compatibility test fails the job. [Dependabot](../.github/dependabot.yml)
-proposes weekly updates to GitHub Actions references for review.
+checks GitHub Actions references and the test installer weekly and proposes updates for review.
 
 ## GitHub Actions storage
 

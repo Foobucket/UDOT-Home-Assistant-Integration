@@ -4,7 +4,7 @@ name: Maintenance
 
 on:
   push:
-    branches: [release/v2.1.0]
+    branches: ['release/**']
   release:
     types: [published]
   schedule:
