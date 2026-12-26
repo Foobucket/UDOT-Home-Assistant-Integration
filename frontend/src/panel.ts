@@ -3,6 +3,7 @@
 /** Administrator workspace. Drafts exist only in memory for the current page. */
 import {
   button,
+  canDiscard,
   check,
   choice,
   command,
@@ -21,7 +22,6 @@ import {
   service,
   status,
   task,
-  tripOf,
 } from "./shared.js";
 import type { Hass, Scope, Lang } from "./shared.js";
 import { style } from "./style.js";
@@ -229,8 +229,8 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
     all.filter((s) => s.entry_id !== config_entry_id).map((s) => [s.entry_id, s.title]),
   );
   let extras: string[] = [];
-  let applied = "";
   const query = () => JSON.stringify([extras, departure.value, instant]);
+  let applied = query();
   const fetchBriefing = async () => {
     if (extras.length > 3) {
       info.textContent = t("Choose up to three other trips.", "Elige hasta tres viajes más.");
@@ -277,10 +277,12 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
   let running = false;
   const run = async () => {
     if (running) return;
+    const selected = query();
     running = true;
     try {
       await fetchBriefing();
     } catch (err) {
+      if (!trips.isConnected || selected !== query()) return;
       trips.replaceChildren();
       throw err;
     } finally {
@@ -306,9 +308,18 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
       extras = v;
     }),
   );
-  const forecast = task(t, t("Forecast periods", "Períodos del pronóstico"), info, async () => {
+  // Give each view its own result and status so a late reply can't replace a newer choice.
+  const detail = (title: string, draw: (target: HTMLElement) => Promise<void>) => {
+    const msg = status();
+    return task(t, title, msg, async () => {
+      const target = el("div");
+      out.replaceChildren(msg, target);
+      await draw(target);
+    });
+  };
+  const forecast = detail(t("Forecast periods", "Períodos del pronóstico"), async (target) => {
     const f = await service<Forecast>(h, "get_forecast", { config_entry_id });
-    out.replaceChildren(
+    target.append(
       note(
         f.is_available
           ? t("Periods as published. Additional segments · ", "Períodos publicados. Tramos adicionales · ") +
@@ -317,7 +328,7 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
       ),
     );
     for (const s of f.segments)
-      out.append(
+      target.append(
         fold(
           s.roadway || t("Segment", "Tramo"),
           note(time(s.updated_at)),
@@ -330,19 +341,20 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
   });
   let trails = false,
     detours = false;
-  const history = task(t, t("Event trends", "Tendencias de incidentes"), info, async () => {
+  const history = detail(t("Event trends", "Tendencias de incidentes"), async (target) => {
     const { historyView } = await import("./history.js");
-    out.replaceChildren(await historyView(latest(), t, config_entry_id));
+    if (target.isConnected) target.append(await historyView(latest(), t, config_entry_id));
   });
-  const map = task(t, t("Show map", "Mostrar mapa"), info, async () => {
-    const { reportMap } = await import("./map.js");
+  const map = detail(t("Show map", "Mostrar mapa"), async (target) => {
     const result = await service<LayerData>(h, "get_geojson", {
       config_entry_id,
       include_plow_trails: trails,
       include_detours: detours,
       limit: 1500,
     });
-    out.replaceChildren(
+    if (!target.isConnected) return;
+    const { reportMap } = await import("./map.js");
+    target.append(
       note(t("Omitted features · ", "Elementos omitidos · ") + result.omitted),
       note(
         result.unavailable_feeds.length
@@ -508,9 +520,7 @@ class UtahPanel extends HTMLElement {
         alerts: t("Notifications", "Notificaciones"),
         cameras: t("Cameras", "Cámaras"),
       };
-      const leave = () =>
-        !host.querySelector("[data-dirty=true]") ||
-        confirm(t("Discard your unsaved changes?", "¿Descartar los cambios sin guardar?"));
+      const leave = () => canDiscard(host, t);
       const select = async (key: string) => {
         if (!leave()) return;
         this.stopRefresh?.();
@@ -526,23 +536,14 @@ class UtahPanel extends HTMLElement {
           if (key === "trip") this.stopRefresh = overview(h, t, scope, scopes, pane, () => this.current!);
           else if (key === "cameras") {
             await import("./loader.js");
+            if (!pane.isConnected) return;
             const card = document.createElement("udot-utah-trip") as HTMLElement & {
               hass: Hass;
-              setConfig: (options: object) => void;
+              showCameras: (entry: string, title: string) => void;
             };
             card.hass = this.current!;
-            const anchor = Object.keys(this.current!.states).find(
-              (id) => tripOf(this.current!, id) === scope.entry_id,
-            );
-            if (anchor) {
-              card.setConfig({
-                title: scope.title,
-                scope_entity: anchor,
-                cameras_only: true,
-                low_data: true,
-              });
-              pane.append(card);
-            }
+            card.showCameras(scope.entry_id, scope.title);
+            pane.append(card);
             pane.append(
               note(
                 t(
@@ -551,9 +552,13 @@ class UtahPanel extends HTMLElement {
                 ),
               ),
             );
-          } else if (key === "routes")
-            (await import("./routes.js")).routes(h, t, scope, pane, async (target) => this.load(target));
-          else await (await import("./alerts.js")).notifications(h, t, scopes, pane, scope.entry_id);
+          } else if (key === "routes") {
+            const { routes } = await import("./routes.js");
+            if (pane.isConnected) routes(this.current!, t, scope, pane, (target) => this.load(target));
+          } else {
+            const { notifications } = await import("./alerts.js");
+            if (pane.isConnected) await notifications(this.current!, t, scopes, pane, scope.entry_id);
+          }
         } catch (e) {
           pane.append(note(message(t, e)));
         }

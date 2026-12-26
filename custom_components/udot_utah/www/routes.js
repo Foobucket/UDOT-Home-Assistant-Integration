@@ -1,7 +1,7 @@
 // Copyright 2026 - Foobucket
 /** The server is authoritative. A preview applies to exactly one private draft revision. */
 import { routeEditor } from "./map.js";
-import { button, check, choice, command, direction, el, feeds, field, fold, grid, label, multi, note, row, section, status, task, } from "./shared.js";
+import { button, canDiscard, check, choice, command, direction, el, feeds, field, fold, grid, label, multi, note, row, section, status, task, updateEditor, } from "./shared.js";
 /** Draw both global and per-feed geography with the stored unit intact. */
 function coverage(h, t, v, metric, change, override = false) {
     const box = el("div");
@@ -274,8 +274,7 @@ export function routes(h, t, scope, host, reload, draft) {
             if (stamp !== generation ||
                 !confirm(t("Apply changes to ", "¿Guardar cambios en ") + scope.title + "?"))
                 return;
-            await command(h, "apply", payload);
-            await reload(entry_id);
+            await updateEditor(host, () => command(h, "apply", payload), () => reload(entry_id));
         }, "primary");
         preview.replaceChildren(section(t("Preview", "Vista previa"), note(String(report.entities) + t(" estimated entities", " entidades estimadas")), note(removed.length ? t("Feeds being removed · ", "Fuentes retiradas · ") + removed.join(", ") : ""), note(cleared.length
             ? t("Filters and favorites to clear · ", "Filtros y favoritos que se borrarán · ") +
@@ -289,6 +288,8 @@ export function routes(h, t, scope, host, reload, draft) {
             !confirm(t("This file may identify your location. Download it?", "El archivo podría revelar tu ubicación. ¿Descargar?")))
             return;
         const preset = await command(h, "export", { entry_id, private: privateRoute });
+        if (!msg.isConnected)
+            return;
         const link = el("a");
         link.href = URL.createObjectURL(new Blob([JSON.stringify(preset)], { type: "application/json" }));
         link.download = privateRoute ? "private-route.json" : "udot-preset.json";
@@ -299,20 +300,26 @@ export function routes(h, t, scope, host, reload, draft) {
     file.type = "file";
     file.accept = ".json";
     const transfer = fold(t("Copy or transfer saved settings", "Copiar o transferir ajustes guardados"), note(t("Exports use saved values. Imported settings replace this draft only.", "Las exportaciones usan valores guardados. La importación reemplaza solo este borrador.")), row(download(false), download(true), task(t, t("Duplicate", "Duplicar"), msg, async () => {
+        if (!canDiscard(host, t))
+            return;
         const title = prompt(t("New trip name", "Nombre del nuevo viaje"));
         if (title) {
-            const result = await command(h, "duplicate", { entry_id, title });
-            await reload(result.entry_id);
+            await updateEditor(host, () => command(h, "duplicate", { entry_id, title }), (result) => reload(result.entry_id));
         }
     })), label(t("JSON file", "Archivo JSON"), file), task(t, t("Import draft", "Importar borrador"), msg, async () => {
         const f = file.files?.[0];
         if (!f || f.size > 1000000)
             throw new Error();
-        const result = await command(h, "import", {
-            entry_id,
-            preset: JSON.parse(await f.text()),
+        if (!canDiscard(host, t))
+            return;
+        await updateEditor(host, async () => {
+            const preset = JSON.parse(await f.text());
+            if (file.isConnected)
+                return command(h, "import", { entry_id, preset });
+        }, (result) => {
+            if (result)
+                routes(h, t, scope, host, reload, result.options);
         });
-        routes(h, t, scope, host, reload, result.options);
     }));
     host.replaceChildren(section(t("Area or route", "Área o ruta"), coverage(h, t, v, scope.metric, change)), settings, section(t("Feeds and favorites", "Fuentes y favoritos"), multi(names, v.sources, (x) => {
         v.sources = x;

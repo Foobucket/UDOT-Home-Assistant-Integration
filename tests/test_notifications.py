@@ -203,6 +203,7 @@ async def test_profiles_and_store(delivery):
     with pytest.raises(ValueError):
         await request("save", profile={**draft, "scopes": ["invalid"]})
     result = await request("save", profile=draft)
+    assert result["saved_id"] == BASE.id
     assert result["profiles"][0]["revision"] == 2
     with pytest.raises(ValueError):
         await request("save", profile=draft)
@@ -237,6 +238,7 @@ async def test_profiles_and_store(delivery):
     assert (await request("delete", profile_id=BASE.id))["profiles"] == []
     assert not hub.decisions
     fresh = await request("save", profile={"name": "New", "scopes": ["trip"]})
+    assert fresh["saved_id"] == fresh["profiles"][0]["id"]
     assert not fresh["profiles"][0]["enabled"]
     for i in range(engine.MAX_PROFILES):
         hub.profiles[str(i)] = BASE
@@ -395,6 +397,56 @@ async def test_schedule_and_holds(delivery):
     await hub.tick(NOW)
 
 
+@pytest.mark.parametrize(
+    ("schedule", "due", "release"),
+    [
+        ({"digest": "23:00", "quiet_end": "06:00"}, NOW.replace(hour=23), NOW.replace(hour=6)),
+        (
+            {"departure": "00:10", "quiet_end": "00:01"},
+            NOW.replace(hour=23, minute=55),
+            NOW.replace(hour=0, minute=1),
+        ),
+    ],
+)
+async def test_overnight_hold_preserves_next_reminder(delivery, monkeypatch, schedule, due, release):
+    """Releasing yesterday's reminder must leave tonight's scheduled slot available."""
+    hub, sent, _ = delivery
+    hub.profiles[BASE.id] = replace(BASE, quiet_start="22:00", **schedule)
+    for day in range(2):
+        evening = due + timedelta(days=day)
+        morning = release + timedelta(days=day + 1)
+        monkeypatch.setattr(engine.dt_util, "utcnow", lambda instant=evening: instant)
+        await hub.tick(evening)
+        await hub.hass.async_block_till_done()
+        assert len(sent) == day
+        monkeypatch.setattr(engine.dt_util, "utcnow", lambda instant=morning: instant)
+        await hub.tick(morning)
+        await hub.hass.async_block_till_done()
+        assert len(sent) == day + 1
+
+
+@pytest.mark.parametrize(
+    "schedule",
+    [
+        {"quiet_mode": "suppress", "quiet_start": "11:00", "quiet_end": "12:01"},
+        {"start": "12:01", "end": "13:00"},
+    ],
+)
+async def test_suppressed_digest_cannot_wait_for_burst_slot(delivery, monkeypatch, schedule):
+    """Another profile's recent delivery cannot turn suppression into a delayed send."""
+    hub, sent, _ = delivery
+    hub.profiles[BASE.id] = replace(BASE, digest="12:00", burst=1, **schedule)
+    hub.profiles["other"] = replace(BASE, id="other")
+    hub.reservations["other"] = [(NOW - timedelta(minutes=9)).timestamp()]
+    await hub.tick(NOW)
+    await hub.hass.async_block_till_done()
+    later = NOW + timedelta(minutes=1)
+    monkeypatch.setattr(engine.dt_util, "utcnow", lambda: later)
+    await hub.tick(later)
+    await hub.hass.async_block_till_done()
+    assert not sent
+
+
 @pytest.mark.parametrize(("major", "minor"), [(2, 1), (1, 2)])
 async def test_keep_newer_profile_store(hass, major, minor):
     """A downgrade cannot enable rules, interpret a new field or overwrite future data."""
@@ -497,6 +549,38 @@ async def test_deferred_disappearance(delivery, kind, title):
     await hub.hass.async_block_till_done()
     assert not hub.holds and len(sent) == 1
     assert sent[0]["title"] == title and "Reopening unconfirmed" in sent[0]["message"]
+
+
+@pytest.mark.parametrize("left_first", [False, True])
+async def test_grouped_closure_remains_on_another_trip(delivery, monkeypatch, left_first):
+    """Leaving one trip cannot cancel the other trip's held closure or its recovery copy."""
+    hub, sent, _ = delivery
+    p = replace(
+        BASE,
+        scopes=("trip", "other"),
+        triggers=("closure",),
+        recover=True,
+        quiet_start="11:00",
+        quiet_end="12:01",
+    )
+    hub.profiles[p.id] = p
+    feed = hub.entries["trip"].runtime_data.get_feed("events")
+    feed.baseline = {r.identifier: r for r in feed.matches}
+    other = SimpleNamespace(is_available=True, matches=(), baseline={}, snapshot=feed.snapshot)
+    runtime = SimpleNamespace(last_update_success=True, uses_metric=False, get_feed={"events": other}.get)
+    hub.entries["other"] = SimpleNamespace(entry_id="other", options={}, runtime_data=runtime)
+    update = replace(FIRST, kind="closure_updated")
+    left = replace(FIRST, scope="other", kind="left_scope")
+    for fact in (left, update) if left_first else (update, left):
+        hub.receive(fact, NOW)
+        await hub.hass.async_block_till_done()
+    key = f"{p.id}:{update.identity(p)}"
+    assert hub.holds[key][0] == update and hub.pending[key].scope == "trip"
+    later = NOW + timedelta(minutes=1)
+    monkeypatch.setattr(engine.dt_util, "utcnow", lambda: later)
+    await hub.tick(later)
+    await hub.hass.async_block_till_done()
+    assert len(sent) == 1 and sent[0]["title"] == "Full closure updated"
 
 
 async def test_recheck_after_auth(delivery, monkeypatch):
@@ -667,6 +751,20 @@ async def test_recovery_after_restart(delivery):
     assert again.ledger.get(f"{p.id}:{FIRST.identity(p)}")
 
 
+def test_recovery_ignores_mapping_order():
+    """Provider JSON key ordering can change without changing any reported values."""
+    restriction = {"project_id": "123", "comment": "Work"}
+    fields = {"is_full_closure": True, "traffic_restrictions": [restriction]}
+    fact = replace(FIRST, record=replace(FIRST.record, attributes=fields))
+    pending = engine.Pending.capture(fact, BASE.revision, NOW.timestamp() + 60)
+    reordered = {"traffic_restrictions": [dict(reversed(restriction.items()))], "is_full_closure": True}
+    current = replace(fact.record, attributes=reordered)
+    assert current == fact.record
+    assert engine.match_pending((current,), {"key": pending})["key"].record == current
+    changed = replace(current, attributes={**reordered, "is_full_closure": False})
+    assert not engine.match_pending((changed,), {"key": pending})
+
+
 async def test_recovery_conflicts(delivery, monkeypatch):
     """A stale worker cannot recreate a canceled or superseded request."""
     hub, sent, _ = delivery
@@ -743,6 +841,28 @@ async def test_digest_authorization_window(delivery, monkeypatch):
     monkeypatch.setattr(hub.hass, "async_add_executor_job", revoke)
     await hub._dispatch(BASE, replace(summary, changes=()), "incident", NOW)
     assert not sent and not hub.decisions
+
+
+async def test_digest_rechecks_alerts_during_render(delivery, monkeypatch):
+    """An alert can disappear while the traffic event totals remain unchanged."""
+    hub, _, _ = delivery
+    runtime = hub.entries["trip"].runtime_data
+    record = replace(FIRST.record, source="alerts", attributes={"high_importance": True})
+    alerts = SimpleNamespace(is_available=True, matches=(record,))
+    runtime.get_feed = {"events": runtime.get_feed("events"), "alerts": alerts}.get
+    alert = Fact("trip", "alerts", record, "added")
+    summary = Fact("trip", "digest", None, "digest", changes=(FIRST, alert))
+
+    async def withdraw(job, *args):
+        assert job is engine.digest_text
+        text = job(*args)
+        assert "2 changes" in text
+        alerts.matches = ()
+        return text
+
+    monkeypatch.setattr(hub.hass, "async_add_executor_job", withdraw)
+    assert await hub._summary(BASE, summary, NOW) is None
+    assert not alerts.matches
 
 
 async def test_departure_crosses_midnight(delivery, monkeypatch):
@@ -837,6 +957,50 @@ async def test_quiet_presence_cancellation(delivery):
         hub.hass.states.async_set(p.presence, state)
         await hub.tick(NOW)
         assert bool(hub.arrivals) == (state == "not_home")
+    assert not sent
+
+
+async def test_digest_cannot_snooze_other_incidents(delivery):
+    """A summary has no single incident to acknowledge, even with an older saved control."""
+    hub, sent, _ = delivery
+    summary = Fact("trip", "digest", None, "digest", changes=(FIRST, SECOND))
+    hub.offer(BASE, summary, NOW)
+    await hub.hass.async_block_till_done()
+    assert len(sent) == 1
+    assert all(row["action"] == "" for row in hub.decisions)
+    hub.decisions[-1]["action"] = "old-summary-control"
+    assert not api._listing(hub, OWNER)["decisions"][0]["incident"]
+    for op in ("ack", "snooze"):
+        with pytest.raises(ValueError, match="Expired action"):
+            await api._request(
+                hub, OWNER, {"op": op, "profile_id": BASE.id, "incident": "old-summary-control"}
+            )
+    hub.ledger[f"{BASE.id}:snooze:{summary.identity(BASE)}"] = NOW.timestamp() + 86400
+    assert hub.reason(BASE, summary, NOW) == "eligible"
+
+
+async def test_suppressed_arrival_during_busy_delivery(delivery, monkeypatch):
+    """An arrival suppressed at the time cannot surface when the phone is idle."""
+    hub, sent, _ = delivery
+    p = replace(
+        BASE,
+        presence="person.driver",
+        presence_mode="arrival",
+        quiet_start="11:00",
+        quiet_end="12:01",
+        quiet_mode="suppress",
+    )
+    hub.profiles[p.id] = p
+    hub.running.add(p.destination)
+    for state in ("not_home", "home"):
+        hub.hass.states.async_set(p.presence, state)
+        await hub.tick(NOW)
+    assert not hub.arrivals
+    hub.running.clear()
+    later = NOW + timedelta(minutes=1)
+    monkeypatch.setattr(engine.dt_util, "utcnow", lambda: later)
+    await hub.tick(later)
+    await hub.hass.async_block_till_done()
     assert not sent
 
 

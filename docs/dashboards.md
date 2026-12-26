@@ -105,7 +105,7 @@ For traffic counts, choose **UDOT Utah → Briefing → Event trends**. The pane
 
 Each row shows one local hour, the number of days with at least one report, the number of days observed and the highest count. For example, **08:00 · 3/6 days · peak 4** means three mornings had matching events, six mornings had data, and the highest count was four. A single long closure can contribute to several mornings.
 
-The panel samples the state at the top of each of the last 168 hours. An unchanged state carries forward. Unknown and unavailable readings are omitted. A repeated local hour counts once per date. Brief incidents between samples can be missed. If nothing appears, check the sensor's History and Recorder exclusions. Changes to trip coverage or filters also change what its count represents.
+The panel samples the state at the top of each of the last 168 hours in Home Assistant's time zone. An unchanged state carries forward. Unknown and unavailable readings are omitted. When an hour repeats in the fall, the panel keeps the higher count and counts the date once. Brief incidents between samples can be missed. If nothing appears, check the sensor's History and Recorder exclusions. Changes to trip coverage or filters also change what its count represents.
 
 Choose a **History graph** card and select readings with the same units. Replace these example IDs with sensors from your own trips. The graph uses existing Recorder data. A gap can reflect a stale observation, a disabled entity or a Recorder exclusion.
 
@@ -155,7 +155,7 @@ While the briefing is open, it reads Home Assistant's cached reports once a minu
 4. Review the feeds. Expand a feed for its own limit, road and direction filters, coverage and favorites. Save newly enabled feeds once before searching for favorites. For numeric event mileposts, set one road and both endpoints.
 5. Select **Preview changes**. Check selected records, estimated entities, unavailable favorites and any feeds about to be removed. Saving clears the individual filters and favorites for removed feeds. **Save trip** applies the reviewed draft. Further edits require a new preview. If you change tabs or trips with an unsaved draft, cancel the confirmation to keep editing. Save before leaving Home Assistant or reloading the browser.
 
-Under **Copy or transfer saved settings**, **Duplicate** creates a separate trip. **Export preset** leaves local coverage out. **Export private route** can identify your home or commute. Protect that file. **Import draft** lets you review the settings before applying them. Set up [notification profiles](notifications.md) separately.
+Under **Copy or transfer saved settings**, **Duplicate** creates a separate trip from the last saved settings. Save any edits you want to copy first. If you have an unsaved draft, duplicating or importing asks before replacing it. **Export preset** leaves local coverage out. **Export private route** can identify your home or commute. Protect that file. **Import draft** lets you review the settings before applying them. Set up [notification profiles](notifications.md) separately.
 
 ## When a card is missing
 

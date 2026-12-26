@@ -118,6 +118,23 @@ export function message(t, error) {
         return t("Check your profile, trip and destination. Reopen the profile for fresh controls. Allow one minute between test sends.", "Revisa el perfil, el viaje y el destino. Abre de nuevo el perfil para actualizar los controles. Espera un minuto entre pruebas.");
     return t("Couldn’t complete the request. Check settings, connection and permissions. Reload if the integration was updated.", "No se pudo completar. Revisa los ajustes, la conexión y los permisos. Recarga si actualizaste la integración.");
 }
+export function canDiscard(host, t) {
+    return ((!host.dataset.dirty && !host.querySelector("[data-dirty=true]")) ||
+        confirm(t("Discard your unsaved changes?", "¿Descartar los cambios sin guardar?")));
+}
+/** Keep the reviewed draft stable while a write or import replaces it.
+ * Navigation stays available. A late reply must never reopen a closed pane. */
+export async function updateEditor(host, submit, render) {
+    host.inert = true;
+    try {
+        const result = await submit();
+        if (host.isConnected)
+            await render(result);
+    }
+    finally {
+        host.inert = false;
+    }
+}
 /** Keep one action in flight on each button. Never surface provider exception text. */
 export function task(t, title, msg, run, kind = "") {
     const b = button(title, async () => {

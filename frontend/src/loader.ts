@@ -22,6 +22,7 @@ const cardName = "udot-utah-trip";
 class TripCard extends HTMLElement {
   private root = this.attachShadow({ mode: "open" });
   private settings: Config = {};
+  private panelEntry?: string;
   private current?: Hass;
   private signature = "";
   private readings = new Map<string, { state: Hass["states"][string]; value: HTMLElement }>();
@@ -80,6 +81,12 @@ class TripCard extends HTMLElement {
     this.signature = "";
     this.requested = false;
     this.draw();
+  }
+  /** The panel already knows the trip. Keep listening even while Home Assistant
+   * is loading its entities. Each redraw still filters by current visibility. */
+  showCameras(entry: string, title: string) {
+    this.panelEntry = entry;
+    this.setConfig({ title, cameras_only: true, low_data: true });
   }
   getCardSize() {
     return 4;
@@ -145,7 +152,7 @@ class TripCard extends HTMLElement {
       t = lang(h.language),
       anchor = c.scope_entity;
     const scopeOf = (id: string) => tripOf(h, id);
-    const entry = anchor && scopeOf(anchor);
+    const entry = this.panelEntry ?? (anchor && scopeOf(anchor));
     // A state change anywhere in the home updates hass. Rebuild membership only
     // after a registry change. Always recheck the user's current visible states.
     let candidates = c.entities ?? [];
@@ -170,7 +177,7 @@ class TripCard extends HTMLElement {
         (id) =>
           h.entities[id]?.platform === "udot_utah" &&
           h.states[id] &&
-          (!anchor || (entry && entry === scopeOf(id))) &&
+          ((!anchor && !this.panelEntry) || (entry && entry === scopeOf(id))) &&
           (!c.cameras_only || id.startsWith("camera.")) &&
           (!c.summary_only ||
             h.states[id].attributes.traffic_summary ||
@@ -218,10 +225,15 @@ class TripCard extends HTMLElement {
     if (!ids.length)
       body.append(
         note(
-          t(
-            "Choose a visible UDOT Utah entity to select a trip.",
-            "Elige una entidad visible de UDOT Utah para seleccionar un viaje.",
-          ),
+          this.panelEntry
+            ? t(
+                "No cameras are visible for this trip yet.",
+                "Todavía no hay cámaras visibles para este viaje.",
+              )
+            : t(
+                "Choose a visible UDOT Utah entity to select a trip.",
+                "Elige una entidad visible de UDOT Utah para seleccionar un viaje.",
+              ),
         ),
       );
     if (ids.length === 100)

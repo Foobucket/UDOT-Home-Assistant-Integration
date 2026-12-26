@@ -16,7 +16,10 @@ export async function historyView(h: Hass, t: Lang, trip: string) {
     return note(
       t("Enable the Matching events sensor for this trip.", "Activa el sensor de incidentes coincidentes."),
     );
-  const end = Math.floor(Date.now() / 1000 / HOUR) * HOUR;
+  const timeZone = h.config.time_zone;
+  const now = Math.floor(Date.now() / 60000);
+  const minute = new Intl.DateTimeFormat("en-US", { minute: "numeric", timeZone });
+  const end = (now - Number(minute.format(now * 60000))) * 60;
   const start = end - 167 * HOUR;
   const view = section(t("Traffic events over seven days", "Incidentes en siete días"));
   const missing = note(
@@ -40,7 +43,6 @@ export async function historyView(h: Hass, t: Lang, trip: string) {
     return missing;
   }
   const changes = history[entity] ?? [];
-  const timeZone = h.config.time_zone;
   const hour = new Intl.DateTimeFormat("en-US", { hourCycle: "h23", hour: "2-digit", timeZone });
   const day = new Intl.DateTimeFormat("en-CA", { timeZone });
   const counts = Array.from({ length: 24 }, () => new Map<string, number>());
@@ -52,7 +54,9 @@ export async function historyView(h: Hass, t: Lang, trip: string) {
     while (next < changes.length && changes[next].lu <= at) current = changes[next++].s;
     if (/^\d+$/.test(current)) {
       const instant = at * 1000;
-      counts[Number(hour.format(instant))].set(day.format(instant), Number(current));
+      const samples = counts[Number(hour.format(instant))];
+      const date = day.format(instant);
+      samples.set(date, Math.max(samples.get(date) ?? 0, Number(current)));
     }
   }
   const rows = counts.map((samples, index) => {

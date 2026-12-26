@@ -52,12 +52,15 @@ En **Persona y destino → Teléfono y reinicios → Botones del teléfono**, el
 Al abrir un control, inicia sesión como administrador propietario del perfil y confirma la solicitud. El enlace por sí solo no cambia el aviso. Editar el perfil invalida los controles anteriores. Los mensajes privados y los resúmenes de varios viajes omiten los enlaces a un viaje concreto. Las pruebas usan **Revisar**. Si el enlace no se abre, usa **Decisiones recientes**.
 
 - **Posponer** silencia el incidente durante 30 minutos. **Confirmar** lo silencia durante 24 horas. Los controles caducan a los 30 minutos y solo se usan una vez.
+- Estos controles corresponden a un solo incidente. Los resúmenes pueden incluir varios avisos y no ofrecen esos botones. Si dos viajes comparten un cierre, el perfil agrupado sigue el aviso mientras afecte a cualquiera de los dos.
 - **Silenciar** pausa todo el perfil durante 24 horas. Usa **Reanudar** para quitar la pausa. Para desactivarlo indefinidamente, desmarca **Activar esta regla** y guarda.
 - **Eliminar** borra el perfil y su historial local. Eliminar un viaje de forma permanente también elimina los perfiles que lo incluyen, aunque sigan otros viajes.
 
 ## Programar entregas
 
 **Hora de salida.** Una salida a las 07:30 con 15 minutos de antelación solicita el resumen a las 07:15. Puedes elegir entre 0 y 180 minutos. Los días seleccionados corresponden al día de salida. Para salir el lunes a las 00:10 con 15 minutos de margen, permite el envío el domingo a las 23:55. Comprueba también el período de silencio.
+
+Un resumen de las 23:00 retenido hasta las 06:00 sigue correspondiendo a la noche anterior. El siguiente resumen de las 23:00 conserva su horario. Los recordatorios de salida caducan al llegar la hora de salida.
 
 **Resumen semanal.** En **Hora del resumen (opcional)**, escribe 16:30. En **Día del resumen**, elige el viernes e incluye ese día y hora en el horario permitido. El resumen combina cambios pendientes con los totales actuales de incidentes de los viajes. **Omitir resúmenes vacíos** requiere un cambio pendiente. Si además necesitas un recordatorio de salida independiente, crea otro perfil.
 

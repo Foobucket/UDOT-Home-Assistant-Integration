@@ -54,6 +54,8 @@ Open **Who and where → Phone and restart options → Phone buttons**. Choose *
 
 **Snooze** and **Acknowledge** open a request in Home Assistant. Sign in as the profile owner, review the profile, change and time, then select the displayed action and confirm. Opening or forwarding a link cannot change settings. Each request expires after 30 minutes. Profile edits invalidate previous controls.
 
+These controls apply to individual incidents. A summary can cover several unrelated reports, so it has no snooze or acknowledgment buttons. To pause everything in one profile, use **Mute**.
+
 Private notices and summaries covering multiple trips omit trip-specific links. Test sends use **Review** because the example has no real incident. Use the panel’s **Recent decisions** if your phone does not open a request.
 
 ## Choose which changes matter
@@ -80,6 +82,10 @@ Road and severity filters accept comma-separated, whole labels. Direction applie
 - Leave the digest time blank for individual messages. To receive a daily or weekly summary, set **Digest time** and choose **Digest day**. Include the chosen day and time in the allowed schedule. **Skip empty digests** requires a pending change.
 - The default cooldown is 15 minutes per incident. A new closure or priority escalation can bypass that cooldown. Different incidents have separate cooldowns. Grouping combines overlapping scopes within a profile.
 - The default burst limit is three immediate messages per destination in ten minutes. Pending notices are checked each minute. Multiple current changes may arrive together in one summary.
+
+If two trips share a closure, a grouped profile keeps following it as long as it still matches either trip. Choose separate profiles if you want a notice each time a report leaves one trip.
+
+An 11 PM summary held until 6 AM still belongs to the previous evening. The next 11 PM summary keeps its own place in the schedule. A suppressed notification stays suppressed even if the destination was busy. A departure reminder expires at departure.
 
 ### Read a household summary
 

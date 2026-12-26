@@ -123,7 +123,7 @@ def _listing(engine: Delivery, owner: str) -> Object:
                 "at": r["at"],
                 "reason": r["reason"],
                 "kind": r["kind"],
-                "incident": r["action"] if r["at"] > expires else "",
+                "incident": r["action"] if r["at"] > expires and r["kind"] != "digest" else "",
             }
             for r in reversed(engine.decisions)
             if r["profile_id"] in owned
@@ -207,7 +207,8 @@ async def _request(engine: Delivery, owner: str, msg: Object) -> Object:
         await engine.store.async_save(snapshot)
         engine.clear_queue(p.id)
         engine.profiles[p.id] = p
-        return _listing(engine, owner)
+        # Another dashboard may have saved a different new profile during editing.
+        return _listing(engine, owner) | {"saved_id": p.id}
     else:
         p = engine.profiles[msg["profile_id"]]
         if p.owner != owner:
@@ -222,6 +223,7 @@ async def _request(engine: Delivery, owner: str, msg: Object) -> Object:
                     d["incident"]
                     for d in engine.decisions
                     if d["profile_id"] == p.id
+                    and d["kind"] != "digest"
                     and d["action"]
                     and d["action"] == msg["incident"]
                     and d["at"] > stamp - ACTION_LIFETIME

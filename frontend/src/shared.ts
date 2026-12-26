@@ -194,6 +194,29 @@ export function message(t: Lang, error: unknown) {
   );
 }
 
+export function canDiscard(host: HTMLElement, t: Lang) {
+  return (
+    (!host.dataset.dirty && !host.querySelector("[data-dirty=true]")) ||
+    confirm(t("Discard your unsaved changes?", "¿Descartar los cambios sin guardar?"))
+  );
+}
+
+/** Keep the reviewed draft stable while a write or import replaces it.
+ * Navigation stays available. A late reply must never reopen a closed pane. */
+export async function updateEditor<T>(
+  host: HTMLElement,
+  submit: () => Promise<T>,
+  render: (result: T) => void | Promise<void>,
+) {
+  host.inert = true;
+  try {
+    const result = await submit();
+    if (host.isConnected) await render(result);
+  } finally {
+    host.inert = false;
+  }
+}
+
 /** Keep one action in flight on each button. Never surface provider exception text. */
 export function task(t: Lang, title: string, msg: HTMLElement, run: () => Promise<unknown>, kind = "") {
   const b = button(
