@@ -284,6 +284,11 @@ export function runTripTests(test, expect, setup, click, mode, select, axePath) 
       await expect(form).toHaveCount(1);
       await expect(form).not.toHaveAttribute("open", "");
       await expect(page.getByText(es ? "Sentido desconocido." : "Direction unknown.")).toBeVisible();
+      // Opening the canyon loads the gallery module before asking for the
+      // forecast. Count requests only after that asynchronous setup is done.
+      await expect
+        .poll(() => page.evaluate(() => window.calls.some((m) => m.service === "get_forecast")))
+        .toBe(true);
       const calls = await page.evaluate(() => window.calls.length);
       await form.locator("summary").press("Enter");
       await expect(form.getByRole("spinbutton")).toHaveCount(2);

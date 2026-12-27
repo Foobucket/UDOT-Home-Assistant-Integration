@@ -199,6 +199,11 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
         self._omitted = 0
         self._interim = False
 
+    @property
+    def is_interim(self) -> bool:
+        """True during delivery to listeners before the remaining requests settle."""
+        return self._interim
+
     def get_feed(self, source: str) -> ScopeFeed | None:
         """Read the last projection for one enabled feed."""
         return self.data.get(source) if self.data else None

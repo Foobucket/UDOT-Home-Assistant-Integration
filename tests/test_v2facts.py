@@ -433,10 +433,13 @@ async def test_spoken_recipe_and_permissions(hass, udot_api):
     steps = cv.SCRIPT_SCHEMA([*example["conditions"], *example["actions"]])
     script = Script(hass, steps, "Spoken trip", "automation")
 
-    async def run(user):
+    async def run(user, language="es"):
         return await script.async_run(
-            {"trigger": {"user_input": {"language": "es", "context": {"user_id": user.id}}}}
+            {"trigger": {"user_input": {"language": language, "context": {"user_id": user.id}}}}
         )
 
     assert "Cierres totales" in (await run(owner)).conversation_response
+    answer = (await run(owner, "en")).conversation_response
+    assert "Scheduled full closures" in answer and "twenty minutes" in answer
+    assert "Canyon" not in answer
     assert "trip" not in (await run(guest)).variables

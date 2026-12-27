@@ -86,15 +86,15 @@ For a posted start, check for `window_started` with `source: events` and `curren
 
 ## Ask Assist about a trip
 
-Choose a sentence specific to one saved scope. This example reads only the short summary for Traffic events. Set `YOUR_ADMIN_USER_ID` to the intended Home Assistant administrator’s user ID and `YOUR_ENTRY_ID` to the trip’s configuration entry ID. Keep the condition in place. A shared microphone can use a shared account. Anyone within earshot can hear the reply.
+Compare a 35-minute drive now with the same drive in 20 minutes. The spoken answer gives counts of published full closures and a reminder about uncertainty. It leaves out names and locations. Set `YOUR_ADMIN_USER_ID` to the intended Home Assistant administrator’s user ID and `YOUR_ENTRY_ID` to one saved trip with Traffic events enabled. Keep the condition in place. A shared microphone can use a shared account. Anyone within earshot can hear the reply.
 
 ```yaml
 alias: Ask about the canyon
 triggers:
   - trigger: conversation
     command:
-      - "Check the canyon drive"
-      - "Consulta el viaje al cañón"
+      - "What changes if I leave in 20 minutes"
+      - "Qué cambia si salgo en 20 minutos"
 conditions:
   - condition: template
     value_template: "{{ trigger.user_input.context.user_id == 'YOUR_ADMIN_USER_ID' }}"
@@ -104,15 +104,29 @@ actions:
     data:
       config_entry_id: YOUR_ENTRY_ID
       sources: [events]
+      duration_minutes: 35
+      offsets: [0, 20]
       language: "{{ 'es' if trigger.user_input.language.startswith('es') else 'en' }}"
     response_variable: trip
   - set_conversation_response: >-
-      {{ trip.summary if trip is defined else
-         ('No hay datos disponibles.' if trigger.user_input.language.startswith('es')
-          else 'Traffic data is unavailable.') }}
+      {% set es = trigger.user_input.language.startswith('es') %}
+      {% if trip is defined and trip.plan.status == 'complete' %}
+        {% set a, b = trip.plan.choices %}
+        {% if es %}
+          Cierres totales programados si sales ahora, {{ a.overlaps }}.
+          Si sales en veinte minutos, {{ b.overlaps }}.
+          Algunos avisos pueden no tener horario.
+        {% else %}
+          Scheduled full closures leaving now, {{ a.overlaps }}.
+          Leaving in twenty minutes, {{ b.overlaps }}.
+          Some reports may have no schedule.
+        {% endif %}
+      {% else %}
+        {{ 'No hay datos completos.' if es else 'Complete traffic data is unavailable.' }}
+      {% endif %}
 ```
 
-Use [custom sentences](https://www.home-assistant.io/voice_control/custom_sentences/) with a compatible Assist pipeline. For a scheduled announcement, call the same summary action in your automation, then use [Text-to-speech](https://www.home-assistant.io/integrations/tts/) with a speaker you control. Replace both example entities.
+Use [custom sentences](https://www.home-assistant.io/voice_control/custom_sentences/) with a compatible Assist pipeline. For a shared speaker, schedule a generic reminder with [Text-to-speech](https://www.home-assistant.io/integrations/tts/). Replace both example entities.
 
 ```yaml
 action: tts.speak
@@ -120,7 +134,7 @@ target:
   entity_id: tts.your_voice
 data:
   media_player_entity_id: media_player.kitchen
-  message: "{{ trip.summary }}"
+  message: "Check the latest road reports before leaving."
 ```
 
 Scripts and automations can retain action responses in traces. Limit feeds and destinations to the ones you need. A custom voice automation runs under its automation permissions, so restrict who can trigger it and keep private trip names out of the spoken text.

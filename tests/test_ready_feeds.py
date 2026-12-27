@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from test_home_assistant import _add_scope, _entity, hass, udot_api
 from test_source_boundary import _Response, _Session
 
@@ -59,6 +60,11 @@ async def test_ready_events_reach_entities_and_alerts_before_a_slow_source(hass,
         assert coord.data["events"].matches[0].identifier == "1"
         closure = _entity(hass, entry, "binary_sensor", "events:is_full_closure")
         assert hass.states.get(closure.entity_id).state == "on"
+        # A partial batch must not add registry identities while another feed is pending.
+        assert (
+            er.async_get(hass).async_get_entity_id("sensor", "udot_utah", f"{entry.entry_id}:events:1:report")
+            is None
+        )
     finally:
         release.set()
         await refresh
@@ -66,6 +72,7 @@ async def test_ready_events_reach_entities_and_alerts_before_a_slow_source(hass,
         listen()
     assert [(e["record_id"], e["change"]) for e in received] == [("1", "added")]
     assert sent == [("1", "closure_reported")]
+    assert _entity(hass, entry, "sensor", "events:1:report")
 
 
 async def test_unload_cancels_waiting_requests(hass, udot_api, monkeypatch):

@@ -351,6 +351,7 @@ class _Discovery:
         self.task: Task[None] | None = None
         self.is_paused = False
         self._is_pending = False
+        self._selection: dict[str, ScopeFeed] = {}
 
     @callback
     def start(self) -> None:
@@ -372,6 +373,13 @@ class _Discovery:
     @callback
     def async_schedule(self) -> None:
         """Coalesce feed publications while a reconciliation is already running."""
+        # Existing entities and change listeners can consume a completed feed
+        # immediately. Registry mutations span multiple awaits and feeds. Use
+        # only a settled batch so a fast sibling cannot create a transient ID
+        # while another report is being retired on this same platform.
+        if self.coordinator.is_interim:
+            return
+        self._selection = self.coordinator.data or {}
         self._is_pending = True
         if not self.is_stopped and (self.task is None or self.task.done()):
             self.task = self.entry.async_create_background_task(
@@ -392,7 +400,7 @@ class _Discovery:
             self._is_pending = False
             if not self.coordinator.last_update_success:
                 continue
-            for source, feed in (self.coordinator.data or {}).items():
+            for source, feed in self._selection.items():
                 if self.is_stopped:
                     break
                 previous = self._previous.get(source)
