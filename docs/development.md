@@ -20,6 +20,7 @@ Core 2026.12.3 or newer. The integration uses packages supplied by Home Assistan
 | Report flags and published schedules | [Report interpretation](../custom_components/udot_utah/reports.py), [calendar](../custom_components/udot_utah/calendar.py), [binary sensors](../custom_components/udot_utah/binary_sensor.py) |
 | Setup, key changes, and entity lifecycle | [Config flow](../custom_components/udot_utah/config_flow.py), [integration setup](../custom_components/udot_utah/__init__.py), [shared runtime](../custom_components/udot_utah/runtime.py), [entities](../custom_components/udot_utah/entities.py) |
 | Action responses and diagnostics | [Actions](../custom_components/udot_utah/actions.py), [diagnostics](../custom_components/udot_utah/diagnostics.py) |
+| Departure comparisons and timed watches | [Interval matching and evidence](../custom_components/udot_utah/planner.py), [trigger platform](../custom_components/udot_utah/trigger.py), [condition platform](../custom_components/udot_utah/condition.py) |
 | Trip summaries and change events | [Summaries](../custom_components/udot_utah/summaries.py), [time boundaries and transitions](../custom_components/udot_utah/changes.py) |
 | Route drafts and selection | [Settings validation](../custom_components/udot_utah/options.py), [panel commands](../custom_components/udot_utah/studio.py), [entity counts](../custom_components/udot_utah/inventory.py) |
 | Notification rules and privacy | [Profile policy](../custom_components/udot_utah/notifications/policy.py), [delivery](../custom_components/udot_utah/notifications/engine.py), [formatting](../custom_components/udot_utah/notifications/render.py) |
@@ -29,7 +30,7 @@ Core 2026.12.3 or newer. The integration uses packages supplied by Home Assistan
 
 1. Each entry holds a lease to shared statewide data for one developer key. A single Home Assistant request queue covers every key, including validation, forced refreshes and retries. A credential gets one turn before rotating to the back. Within a credential, older work can outrank a newer, faster feed. A provider pause prevents new requests.
 2. The gateway limits response bytes, decodes and validates source rows in a worker, and compares the immutable result to the previous generation. An incomplete observation overlays the last complete one. Only complete observations can establish a zero count or withdrawal.
-3. A worker filters and ranks records for each scope. It builds calendar boundaries, labels and the last complete change baseline. A fresh timestamp with identical records can reuse the previous selection. Entities read these views without network access.
+3. On a running entry the gateway can publish completed feeds while unrelated responses are still pending. A worker filters and ranks records for each scope. It builds a shared per-report interval index, calendar boundaries, labels and the last complete change baseline. A fresh timestamp with identical records can reuse the previous selection. Entities read these views without network access.
 4. A separate evaluation handles time windows and observation ages. An edit or unload invalidates pending results. The public change event has a cap of 200 per batch. Private rules consider later reports too, in small batches that yield to Home Assistant.
 5. The panel uses administrator-only WebSocket commands. Display cards receive ordinary Home Assistant state. The editor validates drafts on the server and rejects stale revisions. Routes and profile delivery remain separate. [Security model](security.md)
 
@@ -154,6 +155,13 @@ run `git config --local --unset core.hooksPath`. Review staged files yourself,
 including images and screenshots. A pattern check cannot recognize every secret.
 Follow the [security guide](../SECURITY.md) if a real key was exposed.
 
+## Time and delivery contracts
+
+- Keep UTC-aware instants for comparison. A published start is inclusive and the end exclusive. Deduplicate intervals on one report only. Keep observation age tied to the report timestamp. The duration is supplied by the driver.
+- Capture each participating trip once before starting a comparison. Preserve optional action fields and the original all-event counts. Consume no metadata slots for simulations, previews or actions.
+- Reject edits based on obsolete revisions. Recovery may require a reservation before delivery. Core can log a failed storage write without raising it to the caller. Test the notification store's write acknowledgment whenever upgrading Home Assistant.
+- A card must remain usable with the states a non-administrator can read. Do not proxy a privileged action through the card. Keep vehicle inputs and comparison markers local.
+
 ## Maintenance
 
 The [Maintenance workflow](../.github/workflows/maintenance.yml) checks the
@@ -164,15 +172,14 @@ and the latest stable release before changing a tag.
 
 Once a week and on publication the workflow also checks dependencies and reruns
 the Python tests against the newest stable Core installable with the runner's
-Python version. A push to the 2.1 release branch runs both jobs. To rerun them,
+Python version. A push to a release branch runs both jobs. To rerun them,
 choose **Actions → Maintenance → Run workflow**. To reproduce just the dependency
 and compatibility checks on Linux, run `python3.14 tools/check.py maintenance`.
 
 The disposable test environment submits public package names, versions and
 ecosystems to [OSV](https://osv.dev/) for the pinned Python environment and the
 frontend lockfile. Look up each reported advisory, check affected usage and
-track upstream Core fixes. The warnings do not change any pins. An unsuccessful
-lookup or failed compatibility test fails the job. [Dependabot](../.github/dependabot.yml)
+track upstream Core fixes. The warnings do not change any pins. A failed package query or compatibility test fails the job. The optional second lookup joins advisory aliases for the same package version. An unavailable alias record leaves the original identifier visible. [Dependabot](../.github/dependabot.yml)
 checks GitHub Actions references and the test installer weekly and proposes updates for review.
 
 ## GitHub Actions storage
@@ -202,3 +209,12 @@ in-memory archive and rejects nested archives, duplicate images and unlinked
 documentation assets, dashboards or blueprints. Link new examples from a guide.
 The [release smoke test](releasing.md#check-the-release-archive) checks the
 actual archive delivered by GitHub.
+
+## Dependency review for the 2.2 support floor
+
+The pinned test environment reported five distinct advisories in December 2026. Keep verifying the installed release with the maintenance job. The integration parses metadata with the standard library and uses Home Assistant's own serialization for its public interfaces. It does not install a competing copy of the Core serializer.
+
+- **orjson 3.13.0** is a Core dependency. Review the [object key](https://github.com/advisories/GHSA-8w9h-qcf8-jg86), [string and number serialization](https://github.com/advisories/GHSA-gxwc-9pfr-x84p), [nested array](https://github.com/advisories/GHSA-x24x-6cph-g679) and [memoryview](https://github.com/advisories/GHSA-xx49-6mph-j9xm) advisories when testing newer Core versions. Bounded responses and input checks do not fix the upstream package.
+- **Pillow 13.0.0** has an [ImageMath advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). The camera implementation does not evaluate ImageMath expressions. Review that assumption before introducing image manipulation.
+
+Apply compatible Home Assistant updates and repeat tests on the minimum version and current supported Core. Keep the OSV result visible if an upgrade has not resolved the underlying advisory.

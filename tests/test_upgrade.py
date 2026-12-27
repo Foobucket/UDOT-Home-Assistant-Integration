@@ -261,3 +261,42 @@ async def test_restore_core_configuration(hass, udot_api, tmp_path_factory):
             assert db.execute("SELECT sample FROM sentinel").fetchone() == (42,)
 
     await asyncio.to_thread(round_trip)
+
+
+async def test_21_profile_and_preferences(hass, udot_api):
+    """Load a 2.1 store before setup, keep its opt-ins and avoid replay on startup."""
+    entry = _entry(
+        options={
+            **_BASELINE["options"],
+            "sources": ["events"],
+            "unit_system": "metric",
+            "trip_summaries": True,
+        }
+    )
+    legacy = {
+        "name": "Work",
+        "owner": "resident",
+        "scopes": [entry.entry_id],
+        "id": "morning",
+        "revision": 3,
+        "language": "es",
+        "enabled": False,
+        "departure": "07:30",
+        "departure_lead": 25,
+        "mobile_buttons": "review",
+        "recover": True,
+        "temperature": 29,
+        "quiet_mode": "hold",
+    }
+    store = Store(hass, 1, f"{DOMAIN}.notifications", private=True, atomic_writes=True)
+    await store.async_save({"profiles": [legacy], "ledger": {}, "pending": {}, "decisions": []})
+    await hass.config_entries.async_add(entry)
+    assert entry.state is ConfigEntryState.LOADED
+    await hass.async_block_till_done(wait_background_tasks=True)
+    delivery = hass.data[notifications._DELIVERY]
+    profile = delivery.profiles["morning"]
+    assert profile.owner == "resident" and profile.revision == 3 and profile.language == "es"
+    assert profile.temperature == 29 and profile.reminder_time == "07:05" and profile.recover
+    assert not profile.enabled and not profile.consecutive_weather
+    assert not delivery.watches and not delivery.decisions
+    assert entry.runtime_data.uses_metric and "duration_minutes" not in entry.options

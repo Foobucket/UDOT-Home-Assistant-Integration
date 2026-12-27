@@ -48,16 +48,19 @@ export async function historyView(h: Hass, t: Lang, trip: string) {
   const counts = Array.from({ length: 24 }, () => new Map<string, number>());
   // Recorder writes changes, not regular samples. Carry forward the last state
   // until it changes. Count a repeated local hour on the same date just once.
-  let next = 0,
+  const expected = new Set<string>();
+  let gaps = 0,
+    next = 0,
     current = "";
   for (let at = start; at <= end; at += HOUR) {
     while (next < changes.length && changes[next].lu <= at) current = changes[next++].s;
+    const instant = at * 1000;
+    expected.add(day.format(instant) + " " + hour.format(instant));
     if (/^\d+$/.test(current)) {
-      const instant = at * 1000;
       const samples = counts[Number(hour.format(instant))];
       const date = day.format(instant);
       samples.set(date, Math.max(samples.get(date) ?? 0, Number(current)));
-    }
+    } else gaps++;
   }
   const rows = counts.map((samples, index) => {
     const values = [...samples.values()];
@@ -82,6 +85,17 @@ export async function historyView(h: Hass, t: Lang, trip: string) {
           ". Cada fila muestra días con informes frente a días observados y el máximo. Un cierre puede durar varios días.",
         ),
     ),
+    note(
+      t("Missing hourly readings · ", "Muestras horarias ausentes · ") +
+        gaps +
+        t(
+          " of 168. Unknown readings are skipped. A repeated local hour counts once at its higher value. Counts reflect your trip filters, which can change.",
+          " de 168. Se omiten las lecturas desconocidas. Para una hora repetida se cuenta el mayor valor una vez. Los recuentos dependen de los filtros del viaje, que pueden cambiar.",
+        ),
+    ),
+    ...(expected.size < 168
+      ? [note(t("Includes a repeated local hour.", "Incluye una hora local repetida."))]
+      : []),
     el(
       "strong",
       "",

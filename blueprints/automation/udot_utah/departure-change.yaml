@@ -1,0 +1,84 @@
+# Copyright 2026 - Foobucket
+blueprint:
+  name: UDOT Utah · A changed closure overlaps my next drive
+  description: >
+    Choose a saved trip, how soon you plan to leave and your usual drive time.
+    Runs your actions only for a changed full closure with a known, overlapping
+    published interval. An elapsed interval cannot confirm that a road reopened.
+    Requires UDOT Utah 2.2 or later and Traffic events on the selected trip.
+  domain: automation
+  homeassistant:
+    min_version: 2026.12.3
+  input:
+    scope_entry:
+      name: Trip
+      selector:
+        config_entry:
+          integration: udot_utah
+    leave_in:
+      name: Minutes until departure
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 720
+          mode: box
+          unit_of_measurement: min
+    drive_minutes:
+      name: Usual drive time
+      default: 35
+      selector:
+        number:
+          min: 1
+          max: 720
+          mode: box
+          unit_of_measurement: min
+    gates:
+      name: When to listen
+      description: Optional conditions such as Workday on and vacation mode off.
+      default: []
+      selector:
+        condition: {}
+    user_actions:
+      name: Actions
+      selector:
+        action: {}
+
+triggers:
+  - trigger: event
+    event_type: udot_utah_traffic_change
+    event_data:
+      config_entry_id: !input scope_entry
+      source: events
+      current_flag: true
+
+variables:
+  lead: !input leave_in
+  minutes: !input drive_minutes
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.event.data.kind in ['closure_reported', 'closure_escalated',
+         'closure_updated', 'schedule_changed', 'window_started'] }}
+  - condition: and
+    conditions: !input gates
+
+actions:
+  - action: udot_utah.get_trip_summary
+    data:
+      config_entry_id: !input scope_entry
+      sources: [events]
+      departure: "{{ (utcnow() + timedelta(minutes=lead | int)).isoformat() }}"
+      duration_minutes: "{{ minutes | int }}"
+      record_id: "{{ trigger.event.data.record_id }}"
+    response_variable: drive
+  - condition: template
+    value_template: >-
+      {{ drive.plan.status == 'complete' and
+         drive.plan.choices[0].requested_overlap is true }}
+  - choose: []
+    default: !input user_actions
+
+mode: queued
+max: 10

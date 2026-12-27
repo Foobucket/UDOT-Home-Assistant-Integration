@@ -21,6 +21,7 @@ _ROOT = Path(__file__).parents[1]
 @pytest.mark.parametrize(
     ("filename", "inputs"),
     [
+        ("departure-change", {"scope_entry": "test-scope", "user_actions": [{"delay": 1}]}),
         ("closure-notification", {"closure_entity": "binary_sensor.commute_full_closure_reported"}),
         ("record-changes", {"scope_entry": "test-scope", "user_actions": [{"delay": 1}]}),
         ("traffic-change", {"scope_entry": "test-scope", "user_actions": [{"delay": 1}]}),
@@ -81,3 +82,21 @@ async def test_entity_and_action_icons(hass, udot_api):
     services = await async_get_icons(hass, "services", [DOMAIN])
     assert entities[DOMAIN]["sensor"]["report_events"]["default"] == "mdi:traffic-cone"
     assert services[DOMAIN]["get_geojson"]["service"] == "mdi:map-outline"
+
+
+async def test_departure_automation_guides(hass, udot_api):
+    """Exercise actual Core trigger discovery, the calendar template and config validation."""
+    entry = await _add_scope(hass, "Planner", ["events"], record_limit=1)
+    for page in ("automations", "departures"):
+        text = (_ROOT / f"docs/{page}.md").read_text(encoding="utf-8")
+        raw = text.split("```yaml\n", 1)[1].split("```", 1)[0].replace("YOUR_ENTRY_ID", entry.entry_id)
+        config = parse_yaml(raw)
+        assert await async_validate_config_item(hass, "automation", config) is not None
+        if page == "departures":
+            for start in ("2027-03-14T03:30:00-06:00", "2027-03-14"):
+                variables = {"trigger": {"calendar_event": {"start": start}}}
+                guard = Template(config["conditions"][0]["value_template"], hass)
+                assert guard.async_render(variables) == (len(start) > 10)
+                if len(start) > 10:
+                    when = Template(config["actions"][0]["data"]["departure"], hass)
+                    assert when.async_render(variables) == "2027-03-14T08:45:00+00:00"

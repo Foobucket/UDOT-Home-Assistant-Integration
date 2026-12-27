@@ -6,6 +6,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { createRequire } from "node:module";
 import { createInstrumenter } from "istanbul-lib-instrument";
+import { runAlertsTests } from "./notifications.mjs";
+import { runTripTests } from "./trips.mjs";
 const require = createRequire(import.meta.url);
 const instrumenter = createInstrumenter({ esModules: true, compact: true });
 const coverage = {},
@@ -356,7 +358,7 @@ test("first trip guide navigates without saving a route or sending a notificatio
 
 test("illustrated guide uses local synthetic reports and a private card", async ({ page }) => {
   const errors = await setup(page);
-  await page.setViewportSize({ width: 880, height: 1200 });
+  await page.setViewportSize({ width: 1080, height: 1520 });
   await page.evaluate(() => {
     const h = window.hass,
       call = h.callWS;
@@ -379,11 +381,40 @@ test("illustrated guide uses local synthetic reports and a private card", async 
     card.setConfig({ title: "Parleys Canyon · Example", entities });
     h.callWS = async (m) => {
       if (m.service === "get_trip_summary") {
-        const now = "2026-01-15T14:05:00Z";
+        const now = "2026-01-15T14:10:00Z";
+        const report = {
+          id: "example",
+          roadway: "I-80",
+          direction: "Eastbound",
+          location: "Example canyon",
+          phase: "scheduled",
+          lanes_affected: "All lanes",
+          start: "2026-01-15T14:30:00Z",
+          end: "2026-01-15T15:00:00Z",
+          updated_at: now,
+        };
         const reading = (value, unit) => ({ value, unit, updated_at: now, eligible: 5, excluded: 0 });
         return {
           response: {
-            summary: "One closure is scheduled. No published closure window includes your departure.",
+            summary: "One closure is scheduled. Its published hours overlap the drive.",
+            plan: {
+              duration_minutes: 35,
+              revision: "example",
+              status: "complete",
+              last_success: now,
+              choices: [15, 30, 20].map((minutes, i) => ({
+                departure: new Date(Date.parse(now) + i * 900000).toISOString(),
+                end: new Date(Date.parse(now) + i * 900000 + 2100000).toISOString(),
+                next_boundary: report.start,
+                boundary_type: "start",
+                overlaps: 1,
+                unknown_flags: 0,
+                unknown_timing: 0,
+                omitted_details: 0,
+                records: [{ ...report, overlap_seconds: minutes * 60, interval_count: 1, trips: ["0"] }],
+              })),
+              evidence: {},
+            },
             sources: {
               events: {
                 status: "complete",
@@ -391,17 +422,7 @@ test("illustrated guide uses local synthetic reports and a private card", async 
                 last_success: now,
                 full_closures: {
                   omitted_details: 0,
-                  records: [
-                    {
-                      roadway: "I-80",
-                      direction: "Eastbound",
-                      location: "Example canyon",
-                      phase: "scheduled",
-                      lanes_affected: "All lanes",
-                      start: "2026-01-15T17:00:00Z",
-                      end: "2026-01-15T19:00:00Z",
-                    },
-                  ],
+                  records: [report],
                 },
               },
             },
@@ -421,6 +442,12 @@ test("illustrated guide uses local synthetic reports and a private card", async 
   await click(page, "Show briefing");
   await expect(page.getByText(/One closure is scheduled/)).toBeVisible();
   await page.locator("udot-utah-panel").screenshot({ path: "test-results/udot-briefing.png" });
+  for (const detail of await page.locator(".trip-choice summary").all()) await detail.click();
+  await page
+    .locator(".trip-choice")
+    .first()
+    .locator("../..")
+    .screenshot({ path: "test-results/udot-departures.png" });
   await page.locator("udot-utah-trip").screenshot({ path: "test-results/udot-card.png" });
   await page.evaluate(() => {
     const h = window.hass,
@@ -489,7 +516,7 @@ test("missing panel, stale browser and competing edits recover without applying 
   });
   await expect(page.getByText("Hidden backend details")).toHaveCount(0);
   await click(page, "Retry");
-  await expect(page.getByText(/Add or load/)).toBeVisible();
+  await expect(page.getByText(/Trip still reloading/)).toBeVisible();
   const reset = (language) =>
     page.evaluate((value) => {
       document.querySelector("udot-utah-panel").hass = { ...window.hass, language: value };
@@ -512,7 +539,7 @@ test("metric scopes, inherited geography and per-feed settings survive review", 
     h.callWS = async (m) => {
       if (m.type.endsWith("/scopes"))
         return {
-          version: "2.1.0",
+          version: "2.2.0",
           scopes: [
             {
               entry_id: "0",
@@ -624,7 +651,7 @@ test("visible local pictures and Companion notification links", async ({ page })
     el.setConfig({ entities: ["camera.one", "sensor.traffic"], gallery: true, low_data: false });
   });
   await card.scrollIntoViewIfNeeded();
-  await expect(card.getByText(/Loaded at/)).toBeVisible();
+  await expect(card.getByText(/Capture time unknown/)).toBeVisible();
   const untouched = await card.evaluate((element) => {
     const img = element.shadowRoot.querySelector("img");
     const h = window.hass;
@@ -651,10 +678,11 @@ test("visible local pictures and Companion notification links", async ({ page })
 test("accessible narrow panels, captions and field labels", async ({ page }) => {
   const errors = await setup(page, { phone: true });
   await page.addScriptTag({ path: require.resolve("axe-core/axe.min.js") });
-  for (const tab of ["Briefing", "Routes", "Notifications"]) {
+  for (const tab of ["Briefing", "Routes", "Notifications", "Cameras"]) {
     if (tab === "Notifications") page.once("dialog", (d) => d.accept());
     await click(page, tab);
     if (tab === "Routes") await select(page, "Coverage", "corridor");
+    if (tab === "Cameras") await page.locator("udot-utah-panel").getByText("Load visible views").click();
     if (tab === "Notifications") await expect(mode(page, "Profile name")).toBeVisible();
     for (const dark of [false, true]) {
       const audit = await page.evaluate(async (dark) => {
@@ -705,7 +733,7 @@ test("new notification presets respect the selected trip and stale destinations 
   });
   await click(page, "Notifications");
   await select(page, "Notification profile", "old");
-  await expect(page.getByLabel(/Unavailable trip/)).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /Unavailable trip/ })).toBeChecked();
   await expect(page.getByRole("option", { name: "Unavailable · notify.old" })).toHaveCount(1);
   await select(page, "New from preset", "closures");
   await expect(page.getByRole("option", { name: /notify.old/ })).toHaveCount(0);
@@ -728,6 +756,7 @@ test("new notification presets respect the selected trip and stale destinations 
   });
   await click(page, "Preview only");
   await expect(page.getByText(/Check your profile/)).toBeVisible();
+  page.once("dialog", (d) => d.accept());
   await click(page, "Routes");
   await click(page, "Preview changes");
   await expect(page.getByText(/Check the coverage/)).toBeVisible();
@@ -866,6 +895,7 @@ test("transfer controls protect private exports and never save imports", async (
   });
   await click(page, "Import draft");
   await expect(page.getByText(/Unsaved draft/)).toBeVisible();
+  page.once("dialog", (d) => d.accept());
   await click(page, "Discard");
   await fold();
   await click(page, "Duplicate");
@@ -947,8 +977,11 @@ test("notification presets, schedule filters and delivery controls", async ({ pa
   await click(page, "Notifications");
   await click(page, "Save profile");
   await expect(page.getByText(/Choose a name/)).toBeVisible();
+  const accept = (d) => d.accept();
+  page.on("dialog", accept);
   for (const value of ["closures", "digest", "canyon", "commute"])
     await select(page, "New from preset", value);
+  page.off("dialog", accept);
   await page.getByText("Timing and quiet hours").click();
   await mode(page, "Mon").uncheck();
   await mode(page, "Messages per 10 min").fill("5");
@@ -1440,10 +1473,10 @@ test("camera landing, favorite order, full screen and user changes", async ({ pa
     });
   });
   await card.scrollIntoViewIfNeeded();
-  await expect(card.getByText(/Loaded at/)).toBeVisible();
+  await expect(card.getByText(/Capture time unknown/)).toBeVisible();
   await expect(card.locator(".photo").first()).toContainText("Favorite");
   await expect(card.locator(".reading")).toHaveCount(0);
-  const expand = card.getByRole("button", { name: "Full screen" }).first();
+  const expand = card.getByRole("button", { name: /Full screen ·/ }).first();
   await expand.click();
   await expect(card.getByRole("dialog")).toBeVisible();
   await click(page, "Close image");
@@ -1453,3 +1486,6 @@ test("camera landing, favorite order, full screen and user changes", async ({ pa
   await expect(card.getByRole("dialog")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+runAlertsTests(test, expect, setup);
+runTripTests(test, expect, setup, click, mode, select, require.resolve("axe-core/axe.min.js"));

@@ -49,6 +49,7 @@ KINDS = (
     "feed_recovered",
 )
 FIELDS = ("road", "direction", "location", "window", "age", "impact")
+OPTIONAL_FIELDS = ("lanes", "forecast_reason")
 PERSISTENT = "persistent_notification.create"
 _DAY = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d", re.ASCII)
 _ID = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -114,6 +115,7 @@ class Profile:
     presence: str = ""
     presence_mode: str = "home"
     mobile_buttons: str = "review"
+    consecutive_weather: bool = False
 
     def __post_init__(self) -> None:
         """Validate stored and newly submitted policies against the same limits."""
@@ -127,7 +129,14 @@ class Profile:
                 else:
                     _require(all(isinstance(s, str) and 0 < len(s) <= 128 for s in value))
                 object.__setattr__(self, field.name, tuple(dict.fromkeys(value)))
-            elif field.name in {"enabled", "group", "only_changes", "recover", "trip_names"}:
+            elif field.name in {
+                "enabled",
+                "group",
+                "only_changes",
+                "recover",
+                "trip_names",
+                "consecutive_weather",
+            }:
                 _require(type(value) is bool)
             elif field.name in {"temperature", "gust", "visibility"}:
                 _require(type(value) in (int, float) and -1000 <= value <= 1000 and isfinite(value))
@@ -137,7 +146,7 @@ class Profile:
                 _require(isinstance(value, str) and len(value) <= 256 and value.isprintable())
         _require(bool(self.name.strip()) and len(self.name) <= 64 and len(self.alias) <= 64)
         _require(self.language in ("en", "es") and self.style in ("private", "short", "rich", "voice"))
-        _require(set(self.triggers) <= set(TRIGGERS) and set(self.fields) <= set(FIELDS))
+        _require(set(self.triggers) <= set(TRIGGERS) and set(self.fields) <= set(FIELDS + OPTIONAL_FIELDS))
         _require(set(self.kinds) <= set(KINDS))
         _require(self.quiet_mode in ("hold", "suppress"))
         _require(1 <= self.burst <= 10 and self.cooldown <= 1440 and self.lead <= 1440)
@@ -205,29 +214,35 @@ class Profile:
 
     def matches(self, fact: Fact) -> bool:
         """Local criteria can narrow a scope but can never expand one."""
+        return not self.excluded_by(fact)
+
+    def excluded_by(self, fact: Fact) -> str:
+        """Return the precise filter for a dry run, using the delivery criteria."""
         if fact.scope not in self.scopes:
-            return False
+            return "scope"
         if fact.kind == "overflow":
-            return True
-        if fact.category not in self.triggers or (self.kinds and fact.kind not in self.kinds):
-            return False
+            return ""
+        if fact.category not in self.triggers:
+            return "triggers"
+        if self.kinds and fact.kind not in self.kinds:
+            return "kinds"
         record = fact.record
         if record is None:
-            return True
+            return ""
         if self.roads and not _matches(self.roads, record.roadway):
-            return False
+            return "roads"
         if self.severity and not _matches(self.severity, record.attributes.get("severity") or "unknown"):
-            return False
+            return "severity"
         if (
             self.direction
             and self.direction.casefold() != "all"
             and record.source in ("events", "messagesigns")
         ):
             if _bearing(record.direction or "") != _bearing(self.direction):
-                return False
+                return "direction"
         if fact.category == "weather" and fact.kind != "stale":
             values = record.attributes
-            return any(
+            if not any(
                 (reading := read_number(values.get(key))) is not None
                 and record.measurement_units.get(key) == unit
                 and (reading >= limit if high else reading <= limit)
@@ -237,8 +252,9 @@ class Profile:
                     ("wind_gust", "mph", self.gust, True),
                     ("visibility", "mi", self.visibility, False),
                 )
-            )
-        return True
+            ):
+                return "threshold"
+        return ""
 
 
 def _inside(current: str, start: str, end: str) -> bool:
@@ -275,6 +291,8 @@ class Fact:
     # A summary stays structured until authorization finishes and every fact is rechecked.
     changes: tuple[Fact, ...] = ()
     overflow: bool = False
+    window: tuple[datetime, datetime] | None = None
+    deadline: float = 0
 
     @property
     def category(self) -> str:
@@ -304,7 +322,9 @@ class Fact:
             self.source,
             self.record.identifier if self.record else self.kind,
         )
-        return sha256(repr(key).encode()).hexdigest()[:32]
+        # One report can have independent reminders for several posted intervals.
+        material = (*key, self.window) if self.window else key
+        return sha256(repr(material).encode()).hexdigest()[:32]
 
     def measurement(self) -> str:
         """Collapse observation heartbeats without persisting a station or plow position."""

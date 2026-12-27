@@ -17,6 +17,10 @@ Follow a stretch of road by drawing a corridor. For trips that start near a scho
 
 The diagram draws straight lines between your points. Use more points on a winding canyon road. A buffer can also pick up a frontage road or ramp. Check the sample reports before relying on the filter. No external route service receives your drawing.
 
+To add a bend with the keyboard, select a line and point number, enter the new longitude and latitude and choose **Insert after point**. Check the shaded buffer and use **Undo** or **Redo** if needed. The diagram cannot distinguish traffic lanes.
+
+Enter a typical **Drive duration in minutes** from 1 to 720 if you want to compare a whole drive against posted work hours. Leave the field blank to check only the moment of departure. You can override the saved duration for a [single comparison](dashboards.md#compare-departure-times).
+
 ## Why a report matches
 
 | Setting | What it affects |
@@ -33,12 +37,20 @@ The diagram draws straight lines between your points. Use more points on a windi
 
 The **individual records per feed** limit defaults to five. Choose from 1 to 200. A record can create several entities. Counts, calendars and closure summaries use the full matching set. The preview estimates a new registry, including optional disabled entries. Your registry can retain earlier readings and customizations. A pending feed has no reliable count. Once you save a new feed, let it load before choosing its favorites.
 
+### Find a missing report
+
+1. Choose **Preview changes**. Open **Why these reports match** for examples or **Why reports are missing** for counts by the first reason each report was excluded. A matched record can still miss out on an individual entity because of a limit or a reserved favorite.
+2. Expand the feed and choose **Favorites → Find records**. Search by title or ID and use **More results** to continue. Check the reason next to the record before widening the area or changing the limit.
+3. If a pinned camera view disappears, select **Review favorite**. A disabled or unsupported view cannot load. Leave the pin in place for a possible return or select a replacement and choose **Pin selection**. Confirm which unavailable views to replace. Preview the changes before saving. An empty view selection means all available views.
+
 ## Copy a trip
 
 Use **Duplicate** to create a separately named trip in the same Home Assistant instance. It uses the same connection. Notification profiles stay separate.
 
+Choose **Create return trip** to save a duplicate and open a return draft. The draft reverses the order of corridor lines and their points. For a compass direction you can also reverse the trip's direction. Check each feed override separately. A camera can face the opposite way from traffic. Choose **Preview changes**, then **Save trip** to apply the return draft. If you discard the draft, the saved duplicate remains.
+
 - **Export preset** copies shareable settings such as the feed list, display units and limits. Your road names, coordinates, favorites and local references stay behind.
 - **Export private route** also includes geometry and feed filters. A linked zone becomes a fixed center. This file can identify home, work or a daily routine. Store it privately.
-- **Import draft** opens settings for review on the selected trip. A preset keeps your local geography. A private route replaces it. Check the map, preview and save.
+- **Import draft** opens settings for review on the selected trip. A preset keeps your local geography. A private route replaces it. Check the map, then choose **Preview changes** to compare feeds, coverage, units, favorites and estimated entity counts before saving.
 
 Neither format contains the developer key, notification destinations or active subscriptions. [Set up personal notifications](notifications.md)

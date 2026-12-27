@@ -39,13 +39,37 @@ type Profile = {
   muted_until?: number;
   [key: string]: unknown;
 };
+type Pending = {
+  token: string;
+  reason: string;
+  expires: number;
+  scopes: string[];
+  next_check: number;
+  recover: boolean;
+  kind: string;
+};
+type Watch = { scope: string; departure: string; duration: number };
 type Profiles = {
+  summaries?: Record<string, { token: string; items: { scope: string; kind: string }[] }>;
+  waiting?: Record<string, Pending[]>;
   profiles: Profile[];
   saved_id?: string;
   destinations: string[];
   decisions: { profile_id: string; incident: string; at: string | number; kind: string; reason: string }[];
 };
-type Preview = { title: string; message: string; reason: string; next_times?: string[]; overlap?: string[] };
+type Preview = {
+  hypothetical?: boolean;
+  future?: boolean;
+  filter?: string;
+  until?: number;
+  next_departure?: number;
+  views?: Record<string, { title: string; message: string }>;
+  title: string;
+  message: string;
+  reason: string;
+  next_times?: string[];
+  overlap?: string[];
+};
 
 export async function notifications(
   h: Hass,
@@ -53,6 +77,7 @@ export async function notifications(
   scopes: Scope[],
   host: HTMLElement,
   activeTrip: string,
+  follow?: Watch,
 ) {
   const api = <T = Profiles>(op: string, args: object = {}) =>
     command<T>(h, "notifications", { op, ...args });
@@ -62,6 +87,18 @@ export async function notifications(
     edited: t("Updated report", "Cambio de aviso"),
     removed: t("Withdrawn report", "Aviso retirado"),
     lost: t("Unavailable feed", "Fuente no disponible"),
+    recovered: t("Feed restored", "Fuente recuperada"),
+    schedule: t("Work schedule changed", "Cambio de horario de las obras"),
+    soon: t("Work starts soon", "Obras a punto de empezar"),
+    start: t("Start of a posted interval", "Inicio de un período publicado"),
+    end: t("End of a posted interval", "Fin de un período publicado"),
+    alert: t("Public alert changed", "Cambio de alerta pública"),
+    priority: t("Higher alert priority", "Aumento de prioridad de alerta"),
+    weather: t("Pavement at 29 °F (−1.7 °C)", "Pavimento a 29 °F (−1,7 °C)"),
+    stale: t("Stale weather reading", "Lectura meteorológica antigua"),
+    forecast: t("Forecast changed", "Cambio de pronóstico"),
+    sign: t("New sign message", "Nuevo mensaje en panel"),
+    plow: t("Fresh snowplow report", "Informe reciente de quitanieves"),
   };
   const days = t("Mon Tue Wed Thu Fri Sat Sun", "Lun Mar Mié Jue Vie Sáb Dom").split(" ");
   const triggers = {
@@ -101,7 +138,23 @@ export async function notifications(
     presence: t("Presence condition not met", "No se cumple la condición de presencia"),
     restored: t("Pending report verified after restart", "Aviso pendiente verificado tras reiniciar"),
     storage_failed: t("Could not save delivery status", "No se pudo guardar el estado del envío"),
-    eligible: t("Eligible to send", "Puede enviarse"),
+    eligible: t("Would send if the destination is available", "Se enviaría si el destino está disponible"),
+    unknown_condition: t(
+      "Cannot determine future presence or helper state",
+      "No se conoce la presencia ni el estado futuro del auxiliar",
+    ),
+    expired: t("Expired before delivery", "Caduca antes de la entrega"),
+    awaiting_weather: t(
+      "Waiting for another qualifying observation",
+      "Falta otra observación que cumpla el umbral",
+    ),
+    mute: t("Paused", "En pausa"),
+    waiting: t("Summary waiting", "Resumen pendiente"),
+    leaving: t("Departure reminder", "Aviso de salida"),
+    arrival: t("Presence summary", "Resumen de presencia"),
+    restoring: t("Waiting for a fresh feed", "Esperando datos recientes"),
+    watch: t("Watching closure overlap", "Seguimiento de cierres durante el viaje"),
+    skip: t("Skipping a departure", "Salida omitida"),
     filtered: t("Outside filters", "Filtros no cumplidos"),
     disabled: t("Profile disabled", "Perfil desactivado"),
     muted: t("Muted", "Silenciado"),
@@ -134,12 +187,15 @@ export async function notifications(
     window: t("Window", "Período"),
     age: t("Age", "Antigüedad"),
     impact: t("Impact", "Impacto"),
+    lanes: t("Affected lanes", "Carriles afectados"),
+    forecast_reason: t("Forecast reason", "Motivo del pronóstico"),
   };
   // A phone link selects an owner-visible decision. Only an explicit, authenticated
   // confirmation below can change it. An expired or forwarded link cannot act.
   const link = new URLSearchParams(location.hash.slice(1));
   const show = (list: Profiles, selected = "", draft?: Profile) => {
-    delete host.dataset.dirty;
+    if (draft) host.dataset.dirty = "true";
+    else delete host.dataset.dirty;
     const discard = () => canDiscard(host, t);
     const source = list.profiles.find((p) => p.id === selected);
     const p: Profile =
@@ -235,6 +291,81 @@ export async function notifications(
     // Never add that stale target to the list offered for other profiles.
     const destinations = Object.fromEntries(list.destinations.map((x) => [x, x]));
     destinations[p.destination] ??= t("Unavailable · ", "No disponible · ") + p.destination;
+    const clock = (stamp: number) =>
+      new Date(stamp * 1000).toLocaleString(h.language, {
+        timeZone: String(p.timezone || h.config.time_zone),
+        timeZoneName: "short",
+      });
+    let scenario = p.triggers.includes("weather") && !p.triggers.includes("closure") ? "weather" : "first";
+    let scope = p.scopes[0],
+      when = "";
+    let metric: boolean | undefined;
+    const units = el("div"),
+      examples = el("div");
+    const inputs = () => {
+      const choices = Object.fromEntries(p.scopes.map((id) => [id, routeNames[id]]));
+      if (!p.scopes.includes(scope)) scope = p.scopes[0];
+      examples.replaceChildren(
+        label(
+          t("Example trip", "Viaje de ejemplo"),
+          choice(choices, scope, (x) => {
+            scope = x;
+            if (metric === undefined) inputs();
+          }),
+        ),
+      );
+      const trip = scopes.find((s) => s.entry_id === scope);
+      const useMetric = metric ?? trip?.metric ?? false;
+      const thresholds = ["temperature", "gust", "visibility"];
+      const defaults = [32, 45, 1];
+      const names = [t("Temperature", "Temperatura"), t("Gust", "Ráfaga"), t("Visibility", "Visibilidad")];
+      const suffixes = useMetric ? ["°C", "km/h", "km"] : ["°F", "mph", "mi"];
+      const mixed =
+        new Set(scopes.filter((s) => p.scopes.includes(s.entry_id)).map((s) => s.metric)).size > 1;
+      // Display conversions never round-trip through the saved rule until a field is edited.
+      units.replaceChildren(
+        label(
+          t("Threshold units", "Unidades de los umbrales"),
+          choice({ us: "°F · mph · mi", metric: "°C · km/h · km" }, useMetric ? "metric" : "us", (value) => {
+            metric = value === "metric";
+            inputs();
+          }),
+        ),
+        ...(mixed
+          ? [
+              note(
+                t(
+                  "The selected trips use different units. One threshold applies to all.",
+                  "Los viajes usan distintas unidades. Se aplica el mismo umbral a todos.",
+                ),
+              ),
+            ]
+          : []),
+        grid(
+          ...thresholds.map((key, i) => {
+            const saved = Number(p[key] ?? defaults[i]);
+            const shown = useMetric ? (i === 0 ? ((saved - 32) * 5) / 9 : saved * 1.609344) : saved;
+            return label(
+              names[i] + " (" + suffixes[i] + ")",
+              field(
+                Number(shown.toFixed(6)),
+                (value) => {
+                  if (!value) delete p[key];
+                  else
+                    p[key] = !useMetric
+                      ? Number(value)
+                      : i === 0
+                        ? (Number(value) * 9) / 5 + 32
+                        : (Number(value) * 1_000_000) / 1_609_344;
+                },
+                "number",
+              ),
+            );
+          }),
+        ),
+      );
+    };
+    inputs();
     const start = section(
       t("Who and where", "Persona y destino"),
       grid(
@@ -248,7 +379,10 @@ export async function notifications(
           "Elige un dispositivo o una acción. Las pantallas y altavoces compartidos pueden revelar los detalles del viaje.",
         ),
       ),
-      multi(routeNames, p.scopes, (x) => (p.scopes = x)),
+      multi(routeNames, p.scopes, (x) => {
+        p.scopes = x;
+        inputs();
+      }),
       fold(
         t("Phone and restart options", "Teléfono y reinicios"),
         choose(
@@ -293,18 +427,31 @@ export async function notifications(
         ),
       ),
     );
+    const filterTitle = t("Filters and thresholds", "Filtros y umbrales");
     const what = section(
       t("Notify me about", "Avísame de"),
       multi(triggers, p.triggers, (x) => (p.triggers = x)),
       fold(
-        t("Filters and thresholds", "Filtros y umbrales"),
+        filterTitle,
+        units,
+        check(
+          t(
+            "Require two consecutive qualifying weather readings",
+            "Exigir dos lecturas meteorológicas consecutivas que cumplan el umbral",
+          ),
+          !!p.consecutive_weather,
+          (v) => (p.consecutive_weather = v),
+        ),
+        note(
+          t(
+            "Wait for a second observation. A gap starts the count over.",
+            "Espera una segunda observación. Si hay una interrupción, el recuento se reinicia.",
+          ),
+        ),
         grid(
           entry("roads", t("Road names, separated by commas", "Vías separadas por comas")),
           choose("direction", t("Direction", "Sentido"), direction(t), "all"),
           entry("severity", t("Reported severities", "Gravedades notificadas")),
-          entry("temperature", t("Temperature (°F)", "Temperatura (°F)"), "32", "number"),
-          entry("gust", t("Gust (mph)", "Ráfaga (mph)"), "45", "number"),
-          entry("visibility", t("Visibility (mi)", "Visibilidad (mi)"), "1", "number"),
           entry("helper", t("Required helper entity ID", "ID de entidad auxiliar")),
           entry("presence", t("Presence entity ID", "ID de entidad de presencia")),
           choose(
@@ -346,7 +493,7 @@ export async function notifications(
         ),
       ),
     );
-    const when = fold(
+    const whenSection = fold(
       t("Timing and quiet hours", "Horario y silencio"),
       multi(
         Object.fromEntries(days.map((d, i) => [String(i), d])),
@@ -392,7 +539,7 @@ export async function notifications(
         (v) => (p.group = v),
       ),
     );
-    let scenario = "first";
+
     const render = (send: boolean) =>
       task(t, send ? t("Send test", "Enviar prueba") : t("Preview only", "Vista previa"), msg, async () => {
         if (
@@ -408,31 +555,111 @@ export async function notifications(
         const result = await api<Preview>(send ? "test" : "preview", {
           profile: { ...p, name: p.name.trim() || t("Sample", "Prueba") },
           scenario,
+          scope,
+          when,
           ...(send ? { confirm: true } : {}),
         });
-        if (key === revision)
-          preview.replaceChildren(
+        if (key !== revision) return;
+        const labels: Record<string, string> = {
+          scope: t("Trip", "Viaje"),
+          triggers: t("Trigger category", "Categoría"),
+          kinds: t("Change type", "Tipo de cambio"),
+          roads: t("Road name", "Nombre de vía"),
+          direction: t("Direction", "Sentido"),
+          severity: t("Severity", "Gravedad"),
+          threshold: t("Weather threshold", "Umbral meteorológico"),
+        };
+        const views: Record<string, string> = {
+          private: t("Private", "Privado"),
+          short: t("Lock screen", "Pantalla de bloqueo"),
+          rich: t("Expanded", "Detallado"),
+          voice: t("Spoken", "Hablado"),
+        };
+        const adjust = button(t("Edit matching settings", "Editar criterios"), () => {
+          const section =
+            result.filter === "scope"
+              ? start
+              : result.filter ||
+                  ["unknown_condition", "presence", "helper_off", "awaiting_weather"].includes(result.reason)
+                ? what
+                : whenSection;
+          const details = section.querySelectorAll("details");
+          if (section.tagName === "DETAILS") (section as HTMLDetailsElement).open = true;
+          if (section === what) for (const d of details) d.open = true;
+          section.tabIndex = -1;
+          section.focus();
+        });
+        preview.replaceChildren(
+          el(
+            "div",
+            "tile",
+            el("strong", "", result.title),
+            el("p", "", result.message),
             el(
-              "div",
-              "tile",
-              el("strong", "", result.title),
-              el("p", "", result.message),
-              note(describe(result.reason)),
-              note(
-                result.next_times?.length
-                  ? t(
-                      "Next schedule windows (before mutes or helpers) · ",
-                      "Próximos horarios (antes de silencios o auxiliares) · ",
-                    ) + result.next_times.join(" · ")
-                  : "",
-              ),
-              note(
-                result.overlap?.length
-                  ? t("Also covered by · ", "También cubierto por · ") + result.overlap.join(", ")
-                  : "",
-              ),
+              "strong",
+              "",
+              send ? t("Test result", "Resultado de prueba") : t("Delivery decision", "Decisión de entrega"),
             ),
-          );
+            ...(result.hypothetical
+              ? [
+                  note(
+                    t("If enabled · This profile is disabled.", "Si se activa · El perfil está desactivado."),
+                  ),
+                ]
+              : []),
+            note(describe(result.reason) + (result.filter ? " · " + labels[result.filter] : "")),
+            ...(result.until && result.reason !== "expired"
+              ? [note(t("Recheck at ", "Volver a evaluar a las ") + clock(result.until))]
+              : []),
+            ...(result.future
+              ? [
+                  note(
+                    t(
+                      "Future presence, helpers and delivery availability can change.",
+                      "La presencia, los auxiliares y la disponibilidad del destino pueden cambiar.",
+                    ),
+                  ),
+                ]
+              : []),
+            ...(result.next_departure
+              ? [note(t("Next departure · ", "Próxima salida · ") + clock(result.next_departure))]
+              : []),
+            ...(send ? [] : [adjust]),
+            ...(result.views
+              ? [
+                  fold(
+                    t("Compare message details", "Comparar detalles del mensaje"),
+                    ...Object.entries(result.views).map(([style, view]) =>
+                      el(
+                        "div",
+                        "item",
+                        el("strong", "", views[style]),
+                        el("p", "", view.title + " · " + view.message),
+                      ),
+                    ),
+                  ),
+                ]
+              : []),
+            note(
+              result.next_times?.length
+                ? t(
+                    "Next schedule windows (before mutes or helpers) · ",
+                    "Próximos horarios (antes de silencios o auxiliares) · ",
+                  ) + result.next_times.join(" · ")
+                : send
+                  ? ""
+                  : t(
+                      "No eligible dates in the next 23 days",
+                      "No hay fechas válidas en los próximos 23 días",
+                    ),
+            ),
+            note(
+              result.overlap?.length
+                ? t("Also covered by · ", "También cubierto por · ") + result.overlap.join(", ")
+                : "",
+            ),
+          ),
+        );
       });
     const message = section(
       t("Message", "Mensaje"),
@@ -447,7 +674,15 @@ export async function notifications(
       ),
       fold(
         t("Included details", "Datos incluidos"),
-        multi(fields, p.fields ?? Object.keys(fields), (v) => (p.fields = v)),
+        multi(fields, p.fields ?? Object.keys(fields).slice(0, 6), (v) => (p.fields = v)),
+      ),
+      examples,
+      label(
+        t(
+          "Example date and time in the profile zone (blank for now)",
+          "Fecha y hora de ejemplo en la zona del perfil (en blanco para usar la hora actual)",
+        ),
+        field(when, (value) => (when = value), "datetime-local"),
       ),
       label(
         t("Sample scenario", "Ejemplo"),
@@ -487,22 +722,142 @@ export async function notifications(
         "primary",
       ),
     );
-    const control = (op: string, name: string, incident?: string) =>
+    const control = (
+      op: string,
+      name: string,
+      incident?: string,
+      extra?: () => { scope: string; when: string; duration: number },
+    ) =>
       task(t, name, msg, async () => {
         const durations: Record<string, string> = {
           mute: t("24 hours", "24 horas"),
           snooze: t("30 minutes", "30 minutos"),
           ack: t("24 hours", "24 horas"),
         };
-        if (discard() && confirm([name, source!.name, durations[op]].filter(Boolean).join(" · ") + "?"))
+        const details = extra?.();
+        if (
+          discard() &&
+          confirm(
+            [
+              name,
+              source!.name,
+              durations[op],
+              ...(details
+                ? [source!.destination, routeNames[details.scope], details.when, details.duration + " min"]
+                : []),
+            ]
+              .filter(Boolean)
+              .join(" · ") + "?",
+          )
+        )
           await updateEditor(
             host,
-            () => api(op, { profile_id: selected, ...(incident ? { incident } : {}) }),
+            () =>
+              api(op, {
+                profile_id: selected,
+                revision: source!.revision,
+                confirm: true,
+                ...details,
+                ...(incident ? { incident } : {}),
+              }),
             (updated) => show(updated, op === "delete" ? "" : selected),
           );
       });
     const history = fold(t("Recent decisions", "Decisiones recientes"));
+    const queue = fold(t("Waiting notices and pauses", "Avisos pendientes y pausas"));
     if (source) {
+      const summary = list.summaries?.[selected];
+      if (summary) {
+        const rest = fold(
+          t("More changes in the latest summary", "Otros cambios del último resumen"),
+          ...summary.items.map((change) =>
+            el("div", "item", routeNames[change.scope] + " · " + describe(change.kind)),
+          ),
+        );
+        rest.open = summary.token === link.get("summary");
+        outer.append(rest);
+      }
+      const pending = list.waiting?.[selected] ?? [];
+      queue.append(
+        ...pending.map((item) =>
+          el(
+            "div",
+            "item",
+            el(
+              "strong",
+              "",
+              [
+                describe(item.reason),
+                item.kind ? describe(item.kind) : "",
+                item.scopes.map((s) => routeNames[s]).join(", "),
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            ),
+            note(t("Next check · ", "Próxima revisión · ") + clock(item.next_check)),
+            note(t("Expires · ", "Caduca · ") + clock(item.expires)),
+            note(
+              item.recover
+                ? t("Saved for restart", "Guardado para el reinicio")
+                : t("This session only", "Solo esta sesión"),
+            ),
+            control(
+              "cancel",
+              item.reason === "snoozed" ? t("End snooze", "Finalizar pausa") : t("Cancel", "Cancelar"),
+              item.token,
+            ),
+          ),
+        ),
+      );
+      if (!pending.length) queue.append(note(t("Nothing waiting.", "No hay avisos pendientes.")));
+      if (source.enabled) {
+        const prefill = follow && source.scopes.includes(follow.scope) ? follow : undefined;
+        let trip = prefill?.scope ?? source.scopes[0],
+          departure = prefill?.departure ?? "",
+          duration = prefill?.duration ?? 35;
+        const watch = fold(
+          t("Follow this departure", "Seguir esta salida"),
+          note(
+            t(
+              "One private alert if closure overlap changes before departure. Choose a time within 24 hours. Replaces any previous watch and ends on restart.",
+              "Un aviso privado si cambia la coincidencia con cierres antes de salir. Elige una hora en las próximas 24 horas. Sustituye el seguimiento anterior y termina al reiniciar.",
+            ),
+          ),
+          label(
+            t("Watched trip", "Viaje seguido"),
+            choice(
+              Object.fromEntries(source.scopes.map((id) => [id, routeNames[id]])),
+              trip,
+              (x) => (trip = x),
+            ),
+          ),
+          ...(prefill
+            ? [
+                note(
+                  t("Selected departure · ", "Salida elegida · ") +
+                    clock(new Date(prefill.departure).getTime() / 1000),
+                ),
+              ]
+            : []),
+          label(
+            t("Departure in profile zone", "Salida en la zona del perfil"),
+            field("", (v) => (departure = v), "datetime-local"),
+          ),
+          label(
+            t("Drive duration (min)", "Duración del trayecto (min)"),
+            field(duration, (v) => (duration = Number(v)), "number"),
+          ),
+          control("watch", t("Start private watch", "Iniciar seguimiento privado"), undefined, () => ({
+            scope: trip,
+            when: departure,
+            duration,
+          })),
+        );
+        // A one-time watch is confirmed separately from edits to this profile.
+        watch.oninput = (event) => event.stopPropagation();
+        watch.open = !!prefill;
+        outer.append(watch);
+      }
       const muted = Number(source.muted_until) > Date.now() / 1000;
       controls.append(
         button(t("Duplicate", "Duplicar"), () => {
@@ -514,6 +869,8 @@ export async function notifications(
           host.dataset.dirty = "true";
         }),
         muted ? control("unmute", t("Unmute", "Reanudar")) : control("mute", t("Mute", "Silenciar")),
+        control("friday", t("Pause through Friday", "Pausar hasta el viernes inclusive")),
+        ...(source.departure ? [control("skip", t("Skip next departure", "Omitir la próxima salida"))] : []),
         control("delete", t("Delete", "Eliminar")),
       );
       for (const d of list.decisions.filter((v) => v.profile_id === selected))
@@ -530,6 +887,15 @@ export async function notifications(
                   row(
                     control("ack", t("Acknowledge", "Confirmar"), d.incident),
                     control("snooze", t("Snooze", "Posponer"), d.incident),
+                    ...(source.departure
+                      ? [
+                          control(
+                            "until_drive",
+                            t("Snooze until my next drive", "Pausar hasta el próximo viaje"),
+                            d.incident,
+                          ),
+                        ]
+                      : []),
                   ),
                 ]
               : []),
@@ -562,11 +928,20 @@ export async function notifications(
     outer.append(
       start,
       what,
-      when,
+      whenSection,
       message,
       check(t("Enable this rule", "Activar esta regla"), p.enabled, (on) => (p.enabled = on)),
       controls,
       msg,
+      task(t, t("Reload profiles", "Recargar perfiles"), msg, async () => {
+        if (discard())
+          await updateEditor(
+            host,
+            () => api("list"),
+            (updated) => show(updated, updated.profiles.some((item) => item.id === selected) ? selected : ""),
+          );
+      }),
+      ...(source ? [queue] : []),
       history,
     );
     host.replaceChildren(
@@ -586,8 +961,20 @@ export async function notifications(
   const list = await api("list");
   const review = link.get("review");
   const selected = review && list.decisions.find((d) => d.incident === review);
-  show(list, selected ? selected.profile_id : "");
-  if (review && !selected)
+  const summary = link.get("summary");
+  const batch = Object.keys(list.summaries ?? {}).find((id) => list.summaries?.[id].token === summary);
+  const target = follow && list.profiles.find((p) => p.enabled && p.scopes.includes(follow.scope));
+  show(list, selected ? selected.profile_id : (batch ?? target?.id ?? ""));
+  if (follow && !target)
+    host.prepend(
+      note(
+        t(
+          "An enabled profile for this trip is required. No watch has started.",
+          "Se necesita un perfil activo para este viaje. No se inició ningún seguimiento.",
+        ),
+      ),
+    );
+  if ((review && !selected) || (summary && !batch))
     host.prepend(
       note(
         t(

@@ -1,22 +1,23 @@
 <!-- Copyright 2026 - Foobucket -->
 
-# Upgrade to UDOT Utah 2.1
+# Upgrade to UDOT Utah 2.2
 
 [Overview](../README.md) · [Install](installation.md) · [What changed](../CHANGELOG.md) · [Restore a backup](#restore-a-backup)
 
-**Requires Home Assistant 2026.12.3 or newer.** Keep your existing UDOT Utah entries. The integration can read version 1.4 and 2.0 settings directly. Your API key stays in Home Assistant. Removing and recreating a scope gives it a new identity and can break references to its entities.
+**Requires Home Assistant 2026.12.3 or newer.** Keep your existing UDOT Utah entries. The integration can read version 1.4, 2.0 and 2.1 settings directly. Your API key stays in Home Assistant. Removing and recreating a scope gives it a new identity and can break references to its entities.
 
 | Coming from | After the update |
 | --- | --- |
+| 2.1 | Existing trip actions keep their original instant check. Set a drive duration in the editor and try [comparing departures](departures.md). Try one notification simulation before changing delivery. Review any unresolved camera views and refresh older tabs. |
 | 2.0 | Refresh any open dashboard. Review existing profiles under **UDOT Utah → Notifications**. Enabled rules stay enabled. Departure reminders, presence conditions and recovery of held reports start off. |
 | 1.4 | Check existing entities first. Turn on **Trip summaries** in the options for each scope where you want additional sensors. Your automations continue to run independently of new notification profiles. |
 
-For a rollback, restore the configuration and integration together. Version 2.0 cannot read every new profile field. Replacing just the integration folder with an older copy can prevent notifications from loading.
+For a rollback, restore the configuration and integration together. Older versions cannot read every new profile field. Replacing just the integration folder with an older copy can prevent notifications from loading.
 
 ## Before updating
 
 1. Confirm your Home Assistant version in **Settings → System → Repairs → ⋮ → System information**. If you also need to update Home Assistant, back up before that update and verify your existing UDOT scopes afterward.
-2. Open **Settings → System → Backups** and choose **Backup now**. If prompted, finish backup setup. Create a manual backup that includes Home Assistant settings. Select every available component for a full system backup. Name it **Before UDOT Utah 2.1** and wait for it to finish.
+2. Open **Settings → System → Backups** and choose **Backup now**. If prompted, finish backup setup. Create a manual backup that includes Home Assistant settings. Select every available component for a full system backup. Name it **Before UDOT Utah 2.2** and wait for it to finish.
 3. Open **Show all backups**, check the backup’s date and contents, and save a copy off the Home Assistant host. Keep the emergency kit for the encryption key in a separate secure location. Downloads may contain decrypted credentials and private locations. [Home Assistant backup instructions](https://www.home-assistant.io/common-tasks/general/backups/)
 4. Save copies of any blueprints or dashboards you edited. Note one familiar entity ID, its display units and the scope name. These make good checks after restarting.
 

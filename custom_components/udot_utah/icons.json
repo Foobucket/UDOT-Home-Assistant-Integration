@@ -182,5 +182,21 @@
     "get_forecast": {
       "service": "mdi:weather-cloudy-clock"
     }
+  },
+  "triggers": {
+    "full_closure_reported": {
+      "trigger": "mdi:road-variant"
+    },
+    "published_window_started": {
+      "trigger": "mdi:calendar-clock"
+    },
+    "feed_coverage_lost": {
+      "trigger": "mdi:cloud-alert"
+    }
+  },
+  "conditions": {
+    "closure_overlaps_drive": {
+      "condition": "mdi:calendar-alert"
+    }
   }
 }

@@ -1,7 +1,7 @@
 // Copyright 2026 - Foobucket
 
 /** The server is authoritative. A preview applies to exactly one private draft revision. */
-import { routeEditor } from "./map.js";
+import { reverseGeometry, routeEditor } from "./map.js";
 import {
   button,
   canDiscard,
@@ -25,24 +25,21 @@ import {
 } from "./shared.js";
 import type { Hass, Lang, Options, Scope, Location, Overrides } from "./shared.js";
 
-type Preview = {
-  entities: number;
-  warnings: string[];
-  feeds: Record<
-    string,
-    {
-      available: boolean;
-      matching: number | null;
-      selected: number | null;
-      excluded: number | null;
-      entities: number | null;
-      last_success?: string;
-      samples: { id: string; title: string }[];
-    }
-  >;
-};
+import type { Preview } from "./review.js";
+import { matchLabels, reviewChanges, viewReason } from "./review.js";
 type Catalog = {
-  records: { id: string; title: string; camera_id?: string; views: { id: string; title: string }[] }[];
+  total: number;
+  available: boolean;
+  next_offset: number | null;
+  records: {
+    id: string;
+    title: string;
+    camera_id?: string;
+    omitted_views?: number;
+    reason?: string;
+    reasons?: string[];
+    views: { id: string; title: string; status: string }[];
+  }[];
 };
 
 /** Draw both global and per-feed geography with the stored unit intact. */
@@ -187,11 +184,40 @@ function coverage(h: Hass, t: Lang, v: Location, metric: boolean, change: () => 
   return box;
 }
 
-function favorites(h: Hass, t: Lang, entry_id: string, source: string, v: Overrides, change: () => void) {
+// Keep disabled overrides in the editor until the user saves. The matcher
+// must see the same set of enabled sources in a search and in Preview.
+function enabledSettings(draft: Options) {
+  const options = structuredClone(draft);
+  const overrides = options.feed_options;
+  const cleared = Object.keys(overrides ?? {}).filter((key) => !options.sources.includes(key));
+  if (overrides) for (const key of cleared) delete overrides[key];
+  return { options, cleared };
+}
+
+function favorites(
+  h: Hass,
+  t: Lang,
+  entry_id: string,
+  source: string,
+  v: Overrides,
+  change: () => void,
+  draft: Options,
+  revision: string,
+) {
   const box = el("div"),
     results = el("div", "list"),
     msg = status(),
-    search = field("", () => {});
+    search = field("", () => {
+      results.replaceChildren();
+    });
+  search.maxLength = 128;
+  const { rules, excluded } = matchLabels(t);
+  let request = 0;
+  results.dataset.catalog = source;
+  results.addEventListener("invalidate", () => {
+    request++;
+    results.replaceChildren();
+  });
   const refresh = () => {
     box.replaceChildren(
       ...(v.pins ?? []).map((pin) =>
@@ -201,31 +227,115 @@ function favorites(h: Hass, t: Lang, entry_id: string, source: string, v: Overri
             v.pins = v.pins?.filter((x) => x !== pin);
             change();
             refresh();
+            find.focus();
           }),
         ),
       ),
     );
   };
   refresh();
-  const find = task(t, t("Find records", "Buscar registros"), msg, async () => {
-    const result = await command<Catalog>(h, "catalog", { entry_id, source, search: search.value });
-    results.replaceChildren(note(String(result.records.length) + t(" results", " resultados")));
+  const load = async (offset: number) => {
+    const term = search.value;
+    const stamp = ++request;
+    const result = await command<Catalog>(h, "catalog", {
+      entry_id,
+      source,
+      search: term,
+      offset,
+      options: enabledSettings(draft).options,
+      revision,
+    });
+    if (request !== stamp || term !== search.value || !box.isConnected) return;
+    results.replaceChildren();
+    if (result.available === false) {
+      results.append(
+        note(
+          t(
+            "Feed unavailable. Retry after a complete download.",
+            "Fuente no disponible. Reintenta después de una descarga completa.",
+          ),
+        ),
+      );
+      return;
+    }
+    if (!result.records.length) {
+      results.append(
+        note(
+          t(
+            "No matches. Try a shorter name or a report ID.",
+            "Sin coincidencias. Prueba un nombre más corto o el ID del informe.",
+          ),
+        ),
+      );
+      return;
+    }
+    const summary = note(
+      t("Results · ", "Resultados · ") +
+        (offset + 1) +
+        "–" +
+        (offset + result.records.length) +
+        t(" of ", " de ") +
+        (result.total ?? result.records.length),
+    );
+    summary.tabIndex = -1;
+    results.append(summary);
+    if (offset) results.append(task(t, t("First results", "Primeros resultados"), msg, () => load(0)));
+    if (result.next_offset != null)
+      results.append(task(t, t("More results", "Más resultados"), msg, () => load(result.next_offset!)));
+    summary.focus();
     for (const item of result.records) {
-      const views = (item.views ?? []).map((view) => [view.id, view.title]);
-      let selected = v.pins?.find((x) => x.id === item.id)?.views ?? [];
+      const views = (item.views ?? [])
+        .filter((view) => !view.status || view.status === "available")
+        .map((view) => [view.id, view.title]);
+      const missing = (item.views ?? []).filter((view) => view.status && view.status !== "available");
+      const original = v.pins?.find((x) => x.id === item.id)?.views ?? [];
+      let selected = original.filter((id) => views.some(([key]) => key === id));
+      const unavailable = original.filter((id) => !selected.includes(id));
       const set = button(t("Pin selection", "Fijar selección"), () => {
+        if (
+          source === "cameras" &&
+          original.length &&
+          !selected.length &&
+          !confirm(
+            t(
+              "Use all available views instead of the saved selection?",
+              "¿Usar todas las vistas disponibles en lugar de la selección guardada?",
+            ),
+          )
+        )
+          return;
+        if (
+          selected.length &&
+          unavailable.length &&
+          !confirm(
+            t(
+              "Replace unavailable views in this draft? ",
+              "¿Reemplazar las vistas no disponibles en el borrador? ",
+            ) + unavailable.join(", "),
+          )
+        )
+          return;
         v.pins = [
           ...(v.pins ?? []).filter((x) => x.id !== item.id),
           { id: item.id, ...(selected.length ? { views: selected } : {}) },
         ];
         change();
         refresh();
+        find.focus();
       });
+      set.disabled = source === "cameras" && !views.length;
       results.append(
         el(
           "div",
           "item",
           el("strong", "", item.title + " · " + item.id),
+          ...(item.reason
+            ? [note(t("Excluded · ", "Excluido · ") + (excluded[item.reason] ?? item.reason))]
+            : [note((item.reasons ?? []).map((key) => rules[key] ?? key).join(" · "))]),
+          ...missing.map((view) => note(view.title + " · " + viewReason(t, view.status))),
+          ...(item.omitted_views
+            ? [note(t("Additional views · ", "Otras vistas · ") + item.omitted_views)]
+            : []),
           ...(item.camera_id ? [note(t("Linked camera ID · ", "Cámara vinculada · ") + item.camera_id)] : []),
           ...(views.length
             ? [
@@ -237,8 +347,9 @@ function favorites(h: Hass, t: Lang, entry_id: string, source: string, v: Overri
         ),
       );
     }
-  });
-  return fold(
+  };
+  const find = task(t, t("Find records", "Buscar registros"), msg, () => load(0));
+  const details = fold(
     t("Favorites", "Favoritos"),
     note(
       t(
@@ -252,6 +363,12 @@ function favorites(h: Hass, t: Lang, entry_id: string, source: string, v: Overri
     msg,
     results,
   );
+  details.addEventListener("lookup", (event) => {
+    details.open = true;
+    search.value = (event as CustomEvent<string>).detail;
+    find.click();
+  });
+  return details;
 }
 
 export function routes(
@@ -259,8 +376,9 @@ export function routes(
   t: Lang,
   scope: Scope,
   host: HTMLElement,
-  reload: (id: string) => Promise<void>,
+  reload: (id: string, reverse?: boolean) => Promise<void>,
   draft?: Options,
+  reverse = false,
 ) {
   const v = structuredClone(draft ?? scope.options),
     entry_id = scope.entry_id;
@@ -268,11 +386,33 @@ export function routes(
     msg = status(),
     sourceBox = el("div"),
     names = feeds(t);
+  if (reverse && v.mode === "corridor" && v.corridor) v.corridor = reverseGeometry(v.corridor);
+  const opposite: Record<string, string> = {
+    northbound: "southbound",
+    southbound: "northbound",
+    eastbound: "westbound",
+    westbound: "eastbound",
+  };
+  if (
+    reverse &&
+    v.direction &&
+    opposite[v.direction] &&
+    confirm(
+      t(
+        "Reverse the trip direction too? Camera facing and feed overrides stay unchanged.",
+        "¿Invertir también el sentido del viaje? Se conservan la orientación de cámaras y los ajustes por fuente.",
+      ),
+    )
+  )
+    v.direction = opposite[v.direction];
   let generation = 0;
   delete host.dataset.dirty;
   const change = () => {
     host.dataset.dirty = "true";
     generation++;
+    sourceBox
+      .querySelectorAll("[data-catalog]")
+      .forEach((item) => item.dispatchEvent(new Event("invalidate")));
     preview.replaceChildren();
     msg.textContent = t(
       "Unsaved draft. Preview before saving.",
@@ -392,7 +532,7 @@ export function routes(
       panel.append(
         area,
         scope.options.sources.includes(source)
-          ? favorites(h, t, entry_id, source, override, dirty)
+          ? favorites(h, t, entry_id, source, override, dirty, v, scope.revision)
           : note(
               t(
                 "Save and reload this feed before selecting favorites.",
@@ -405,6 +545,7 @@ export function routes(
           feedMenu();
         }),
       );
+      panel.dataset.source = source;
       sourceBox.append(panel);
     }
   };
@@ -422,6 +563,18 @@ export function routes(
       ),
     ),
   );
+  const duration = field(
+    v.duration_minutes,
+    (s) => {
+      if (s) v.duration_minutes = Number(s);
+      else delete v.duration_minutes;
+      change();
+    },
+    "number",
+  );
+  duration.min = "0";
+  duration.max = "720";
+  duration.step = "1";
   const settings = section(
     t("Trip settings", "Ajustes del viaje"),
     grid(
@@ -451,6 +604,13 @@ export function routes(
         ),
       ),
     ),
+    label(t("Drive duration in minutes (optional)", "Duración del viaje en minutos (opcional)"), duration),
+    note(
+      t(
+        "Use 1–720 minutes. Zero or blank checks only the departure instant.",
+        "Indica de 1 a 720 minutos. Cero o un campo vacío consulta solo el momento de salida.",
+      ),
+    ),
     check(
       t("Include reports without locations", "Incluir informes sin ubicación"),
       v.is_unlocated_included ?? true,
@@ -474,42 +634,22 @@ export function routes(
     t("Preview changes", "Revisar cambios"),
     msg,
     async () => {
+      if (!duration.reportValidity()) return;
       const stamp = ++generation;
       if (!v.sources.length) {
         msg.textContent = t("Choose at least one feed.", "Elige al menos una fuente.");
         return;
       }
-      const payload = { entry_id, revision: scope.revision, options: structuredClone(v) };
-      // Keep overrides available if a feed is checked again during editing.
-      // Only the reviewed, enabled configuration can cross the save boundary.
-      const overrides = payload.options.feed_options;
-      const cleared = Object.keys(overrides ?? {}).filter((key) => !v.sources.includes(key));
-      if (overrides) for (const key of cleared) delete overrides[key];
+      const { options, cleared } = enabledSettings(v);
+      const payload = { entry_id, revision: scope.revision, options };
       const report = await command<Preview>(h, "preview", payload);
       if (stamp !== generation) return;
-      const details = Object.entries(report.feeds).map(([k, f]) =>
-        el(
-          "div",
-          "tile",
-          el("strong", "", names[k]),
-          f.available
-            ? String(f.matching) +
-                t(" matching · ", " coincidentes · ") +
-                f.selected +
-                t(" selected", " seleccionados")
-            : t("Pending", "Pendiente"),
-          note(
-            f.available
-              ? String(f.excluded) +
-                  t(" excluded · ", " excluidos · ") +
-                  f.entities +
-                  t(" entities · ", " entidades · ") +
-                  (f.last_success ? new Date(f.last_success).toLocaleString(h.language) : "")
-              : "",
-          ),
-          note(f.samples.map((x) => x.title).join(" · ")),
-        ),
-      );
+      const details = reviewChanges(h, t, names, scope.options, payload.options, report, (source, id) => {
+        const panel = sourceBox.querySelector<HTMLDetailsElement>('details[data-source="' + source + '"]')!;
+        panel.open = true;
+        for (const child of panel.querySelectorAll("details"))
+          child.dispatchEvent(new CustomEvent("lookup", { detail: id }));
+      });
       const removed = (scope.options.sources ?? [])
         .filter((s) => !v.sources.includes(s))
         .map((s) => names[s]);
@@ -531,24 +671,17 @@ export function routes(
         },
         "primary",
       );
-      preview.replaceChildren(
-        section(
-          t("Preview", "Vista previa"),
-          note(String(report.entities) + t(" estimated entities", " entidades estimadas")),
-          note(
-            removed.length ? t("Feeds being removed · ", "Fuentes retiradas · ") + removed.join(", ") : "",
-          ),
-          note(
-            cleared.length
-              ? t("Filters and favorites to clear · ", "Filtros y favoritos que se borrarán · ") +
-                  cleared.map((key) => names[key]).join(", ")
-              : "",
-          ),
-          grid(...details),
-          ...report.warnings.map(note),
-          save,
+      details.append(
+        note(removed.length ? t("Feeds being removed · ", "Fuentes retiradas · ") + removed.join(", ") : ""),
+        note(
+          cleared.length
+            ? t("Filters and favorites to clear · ", "Filtros y favoritos que se borrarán · ") +
+                cleared.map((key) => names[key]).join(", ")
+            : "",
         ),
+        save,
       );
+      preview.replaceChildren(details);
     },
     "primary",
   );
@@ -583,6 +716,22 @@ export function routes(
   const file = el("input");
   file.type = "file";
   file.accept = ".json";
+  const duplicate = (returnTrip: boolean) =>
+    task(
+      t,
+      returnTrip ? t("Create return trip", "Crear viaje de vuelta") : t("Duplicate", "Duplicar"),
+      msg,
+      async () => {
+        if (!canDiscard(host, t)) return;
+        const title = prompt(t("New trip name", "Nombre del nuevo viaje"));
+        if (title)
+          await updateEditor(
+            host,
+            () => command<{ entry_id: string }>(h, "duplicate", { entry_id, title }),
+            (result) => reload(result.entry_id, returnTrip),
+          );
+      },
+    );
   const transfer = fold(
     t("Copy or transfer saved settings", "Copiar o transferir ajustes guardados"),
     note(
@@ -591,21 +740,7 @@ export function routes(
         "Las exportaciones usan valores guardados. La importación reemplaza solo este borrador.",
       ),
     ),
-    row(
-      download(false),
-      download(true),
-      task(t, t("Duplicate", "Duplicar"), msg, async () => {
-        if (!canDiscard(host, t)) return;
-        const title = prompt(t("New trip name", "Nombre del nuevo viaje"));
-        if (title) {
-          await updateEditor(
-            host,
-            () => command<{ entry_id: string }>(h, "duplicate", { entry_id, title }),
-            (result) => reload(result.entry_id),
-          );
-        }
-      }),
-    ),
+    row(download(false), download(true), duplicate(false), duplicate(true)),
     label(t("JSON file", "Archivo JSON"), file),
     task(t, t("Import draft", "Importar borrador"), msg, async () => {
       const f = file.files?.[0];
@@ -638,10 +773,21 @@ export function routes(
     transfer,
     row(
       review,
-      button(t("Discard", "Descartar"), () => routes(h, t, scope, host, reload)),
+      button(t("Discard", "Descartar"), () => {
+        if (canDiscard(host, t)) routes(h, t, scope, host, reload);
+      }),
     ),
     msg,
     preview,
   );
-  if (draft) change();
+  if (draft || reverse) change();
+  if (reverse)
+    host.prepend(
+      note(
+        t(
+          "The duplicate is saved. Review the return draft, direction and feed overrides before saving the new route.",
+          "Se guardó la copia. Revisa el borrador de vuelta, el sentido y los ajustes de cada fuente antes de guardar la ruta.",
+        ),
+      ),
+    );
 }

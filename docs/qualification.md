@@ -44,3 +44,20 @@ The **Tests** workflow runs `python -m tools.benchmark --check`. Both workloads 
 For five scopes the target is a 95th percentile loop delay under 20 ms with no single delay reaching 100 ms. A breach raises a warning so you can compare it with the idle control. Run the full benchmark without `--check` for the 20-scope workload. Investigate post-warmup memory growth above 10%. Check Recorder separately.
 
 To review history, take a Recorder backup and inspect a quiet interval with the same reports before and after a refresh. Separate changes in successful download times from unchanged ordinary sensor states. If you need to reduce long-term history, exclude only the high-frequency entities you do not graph. [Recorder configuration](https://www.home-assistant.io/integrations/recorder/)
+
+## Departure and outage checks
+
+Use a drive starting before a scheduled interval and ending inside it. Repeat with an interval ending exactly at departure, two overlapping intervals on one incident, an unknown closure flag, an incomplete event feed and a delayed download. Include the daylight-saving gap and both occurrences of a repeated hour. The action, panel, condition and watch must agree on known intersections. An inactive condition is never an all-clear.
+
+The [qualification suite](../tests/qualification.py) tests a 32-profile burst, 1,000 weather reports, 210 closures, queue pressure, eight simultaneous camera requests and a sibling feed deliberately held open. Measure from the moment a response is **verified** to publication, entity state and notification decision separately. This excludes provider delay, poll intervals and delivery to a phone.
+
+| Workload | Goal |
+| --- | --- |
+| Four trips and three departures, 2,000 synthetic reports with 6,000 windows | 95th percentile below 500 ms on the reference host. Verify counts on every route. |
+| Events verified while a slower source is pending | Publish before the slow feed completes. Investigate 95th-percentile verified-to-publication times over one second. |
+| Inactive reports and stable scopes | Retain identifiers, avoid repeating calendar calculations and check that normal sensor history remains quiet. |
+| A full notification queue | Preserve capacity, individual deadlines, ownership and cancellation. Check loop delay alongside garbage collection and the idle control. |
+
+The disposable 2.2 development run used synthetic data on Windows and Python 3.14.11. One 2,000-report check measured 5.9 ms for a cached summary, 39.7 ms for a preview and 66.4 ms for four trips with three departures at the 95th percentile. A separate 25-cycle test published verified reports within 1.3 ms at the 95th percentile. These are sample measurements and will vary by hardware. Under the full synthetic storm, a roughly 249 ms loop pause coincided with a full garbage collection. Retest peak pauses separately on constrained hardware. Do not disable garbage collection in Home Assistant.
+
+The geometry cases include neighboring roads, divided lanes and a winding route. Stricter filters reduce unrelated reports but can exclude a relevant report with missing direction data. Inspect the route preview before tightening them. The tests cannot establish lane-level accuracy.

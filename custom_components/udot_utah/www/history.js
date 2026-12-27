@@ -37,16 +37,20 @@ export async function historyView(h, t, trip) {
     const counts = Array.from({ length: 24 }, () => new Map());
     // Recorder writes changes, not regular samples. Carry forward the last state
     // until it changes. Count a repeated local hour on the same date just once.
-    let next = 0, current = "";
+    const expected = new Set();
+    let gaps = 0, next = 0, current = "";
     for (let at = start; at <= end; at += HOUR) {
         while (next < changes.length && changes[next].lu <= at)
             current = changes[next++].s;
+        const instant = at * 1000;
+        expected.add(day.format(instant) + " " + hour.format(instant));
         if (/^\d+$/.test(current)) {
-            const instant = at * 1000;
             const samples = counts[Number(hour.format(instant))];
             const date = day.format(instant);
             samples.set(date, Math.max(samples.get(date) ?? 0, Number(current)));
         }
+        else
+            gaps++;
     }
     const rows = counts.map((samples, index) => {
         const values = [...samples.values()];
@@ -65,7 +69,11 @@ export async function historyView(h, t, trip) {
     const recurring = observed.filter((item) => item.days >= 2);
     view.append(note(t("Hourly snapshots in ", "Muestras horarias en ") +
         timeZone +
-        t(". Each row shows days with reports out of days observed, and the highest count. A long closure can span several days.", ". Cada fila muestra días con informes frente a días observados y el máximo. Un cierre puede durar varios días.")), el("strong", "", t("Reports on multiple days at ", "Informes en varios días a las ") +
+        t(". Each row shows days with reports out of days observed, and the highest count. A long closure can span several days.", ". Cada fila muestra días con informes frente a días observados y el máximo. Un cierre puede durar varios días.")), note(t("Missing hourly readings · ", "Muestras horarias ausentes · ") +
+        gaps +
+        t(" of 168. Unknown readings are skipped. A repeated local hour counts once at its higher value. Counts reflect your trip filters, which can change.", " de 168. Se omiten las lecturas desconocidas. Para una hora repetida se cuenta el mayor valor una vez. Los recuentos dependen de los filtros del viaje, que pueden cambiar.")), ...(expected.size < 168
+        ? [note(t("Includes a repeated local hour.", "Incluye una hora local repetida."))]
+        : []), el("strong", "", t("Reports on multiple days at ", "Informes en varios días a las ") +
         (recurring.map((item) => item.label).join(", ") || "—")));
     for (const item of observed) {
         const bar = el("meter");

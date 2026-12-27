@@ -43,6 +43,8 @@ Edit [src](src) and commit the rebuilt JavaScript with it. The compiler emits mo
 | --- | --- |
 | [loader](src/loader.ts) | Register the native card form and card, filter visible states and request selected camera stills through Home Assistant. The enlarged view reuses a loaded image. |
 | [panel](src/panel.ts) | Load the administrator workspace and request summaries, comparisons, forecasts and maps. Stop the briefing timer when the view closes. |
+| [plan](src/plan.ts) and [evidence](src/evidence.ts) | Present overlapping intervals and road reports. Keep comparisons and vehicle dimensions in the open view. |
+| [review](src/review.ts) | Explain route edits, per-feed matching and favorites. |
 | [history](src/history.ts) | Sample an existing visible count sensor by local hour on request. Skip unavailable readings and avoid duplicate hours across clock changes. |
 | [routes](src/routes.ts) | Keep a private draft in memory, preview a snapshot and submit the reviewed revision. |
 | [map](src/map.ts) | Render selectable GeoJSON layers and edit WGS84 line geometry locally. The server makes matching decisions. |
@@ -51,7 +53,7 @@ Edit [src](src) and commit the rebuilt JavaScript with it. The compiler emits mo
 
 ## Test evidence
 
-The [browser journeys](test/studio.spec.mjs) load the packaged modules in Chromium. Requests are intercepted. Fixtures simulate the Home Assistant frontend and the WebSocket responses. The suite checks administrator access, isolated dashboard state, camera loading, conflicting edits, keyboard and pointer controls, language switching, notifications, explicit confirmation and mobile layouts. An axe scan checks representative screens.
+The [browser journeys](test/studio.spec.mjs) load the packaged modules in Chromium. Requests are intercepted. Fixtures simulate the Home Assistant frontend and the WebSocket responses. The Linux frontend check also repeats selected journeys in Firefox and WebKit. The suite checks administrator access, isolated dashboard state, camera loading, conflicting edits, keyboard and pointer controls, language switching, notifications, explicit confirmation and mobile layouts. An axe scan checks representative screens.
 
 Istanbul instruments the browser responses in memory. The full suite uses one worker and checks a 90% branch floor in CI. After a manual build, `test-results` contains missed branch line numbers and example screenshots. Review screenshots with synthetic data before refreshing the guide.
 

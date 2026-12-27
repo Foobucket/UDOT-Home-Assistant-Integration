@@ -5,9 +5,10 @@
 import asyncio
 import json
 import logging
+import random
 import re
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -19,6 +20,7 @@ import aiohttp
 
 from .definitions import API_ORIGIN, FEEDS
 from .records import MalformedFeed, ParsedFeed, TrafficRecord, normalize_feed
+from .reports import ReportWindow, get_report_windows
 
 REQUEST_SPACING_SECONDS = 6.1
 REQUEST_TIMEOUT_SECONDS = 25
@@ -33,6 +35,7 @@ MAX_RETRY_SECONDS = 300
 MAX_PROVIDER_PAUSE_SECONDS = 7 * 86400
 KEY_TRUST_SECONDS = 600
 MIN_FORCED_AGE_SECONDS = 30
+_COUNTER_LIMIT = 2**31 - 1
 # A shorter scheduling deadline moves driving conditions ahead of less
 # time-sensitive feeds. It never changes expiry, rate limits or retry policy.
 _DEPARTURE_PRIORITY = {
@@ -103,6 +106,9 @@ class _ProviderPause(FeedError):
     """An active shared pause prevented an HTTP attempt from starting."""
 
 
+type ScheduleIndex = tuple[tuple[ReportWindow, ...], tuple[tuple[TrafficRecord, ReportWindow], ...]]
+
+
 @dataclass(frozen=True, slots=True)
 class FeedSnapshot:
     """Latest feed health, last complete records, and successful fetch time."""
@@ -114,6 +120,21 @@ class FeedSnapshot:
     row_count: int | None = None
     rejected_rows: int = 0
     last_received: datetime | None = None
+    _schedules: dict[str, ScheduleIndex] = field(default_factory=dict, init=False, repr=False, compare=False)
+
+    def schedule_index(
+        self, record: TrafficRecord, previous: tuple[ReportWindow, ...] | None
+    ) -> ScheduleIndex:
+        """Share immutable windows for overlapping trips only during this snapshot.
+
+        Matching workers can race to compute a new row. Both obtain the same
+        tuple via setdefault. A replacement snapshot always starts a fresh index.
+        """
+        key = record.identifier
+        if (known := self._schedules.get(key)) is not None:
+            return known
+        windows = get_report_windows(record) if previous is None else previous
+        return self._schedules.setdefault(key, (windows, tuple((record, window) for window in windows)))
 
 
 @dataclass(slots=True)
@@ -175,8 +196,10 @@ class _FeedSlot:
             rejected_rows=self.snapshot.rejected_rows if error.row_count is None else error.rejected_rows,
         )
         self.completed_at = current
-        self.attempts_failed += 1
+        self.attempts_failed = min(_COUNTER_LIMIT, self.attempts_failed + 1)
         retry = min(MAX_RETRY_SECONDS, INITIAL_RETRY_SECONDS * 2 ** min(self.attempts_failed - 1, 4))
+        # Spread retries after a shared outage without shortening a provider pause.
+        retry = min(MAX_RETRY_SECONDS, retry + random.uniform(0, retry / 10))
         self.due_at = max(current + retry, resume_at)
 
     def defer(self, current: float, resume_at: float) -> None:
@@ -201,7 +224,9 @@ def _retry_after(header: str | None) -> float:
             delay = (instant.replace(tzinfo=instant.tzinfo or UTC) - datetime.now(UTC)).total_seconds()
         except ValueError, OverflowError, TypeError:
             return DEFAULT_PAUSE_SECONDS
-    if not isfinite(delay):
+    if not isfinite(delay) and not header.strip().isdigit():
+        return DEFAULT_PAUSE_SECONDS
+    if delay < 0 and header.strip().startswith("-"):
         return DEFAULT_PAUSE_SECONDS
     if delay > MAX_PROVIDER_PAUSE_SECONDS:
         _LOGGER.warning("UDOT requested a pause longer than the maximum recovery interval")
@@ -366,6 +391,12 @@ class TrafficGateway:
         """Read cached feed state on the event loop without starting a request."""
         return {name: self._slots[name].snapshot for name in sources}
 
+    def publishable_snapshots(self, sources: Iterable[str]) -> dict[str, FeedSnapshot]:
+        """Recheck shared credentials after asynchronous requests and projections."""
+        if self._is_key_rejected:
+            raise AuthError(AUTH_REJECTED)
+        return self.get_snapshots(sources)
+
     def get_fresh_sources(self, sources: Iterable[str]) -> tuple[str, ...]:
         """Find complete cached snapshots a starting scope can publish immediately."""
         if self._is_key_rejected:
@@ -376,6 +407,38 @@ class TrafficGateway:
             for name in sources
             if (slot := self._slots[name]).snapshot.is_available and slot.due_at > now
         )
+
+    def health(self, sources: Iterable[str]) -> dict[str, dict[str, object]]:
+        """Summarize only requested feeds. Never include keys, addresses or provider text."""
+        now, clock = asyncio.get_running_loop().time(), datetime.now(UTC)
+        result = {}
+        for name in sources:
+            slot = self._slots[name]
+            snapshot = slot.snapshot
+            if self._is_key_rejected:
+                status = "rejected"
+            elif now < self._budget.pause_until:
+                status = "paused"
+            elif slot.lock.locked():
+                status = "refreshing"
+            elif snapshot.is_available:
+                status = "ready"
+            elif snapshot.error == INCOMPLETE_FEED:
+                status = "incomplete"
+            else:
+                status = "unavailable" if snapshot.error else "pending"
+            stamp = snapshot.last_success
+            result[name] = {
+                "status": status,
+                "due_in_s": max(
+                    0, round(max(slot.due_at, self._budget.pause_until, self._budget.next_start) - now)
+                ),
+                "http_starts": slot.requests_started,
+                "cache_hits": slot.cache_hits,
+                "last_success": stamp.isoformat() if stamp else None,
+                "age_s": max(0, int((clock - stamp).total_seconds())) if stamp else None,
+            }
+        return result
 
     def diagnostics(self, sources: Iterable[str]) -> dict[str, object]:
         """Return timing and retry counts without exposing identity or request data."""
@@ -408,7 +471,12 @@ class TrafficGateway:
             raise FeedError(snapshot.error or "UDOT did not return an available feed")
 
     async def async_refresh(
-        self, sources: Iterable[str], *, force: bool = False, departure: bool = False
+        self,
+        sources: Iterable[str],
+        *,
+        force: bool = False,
+        departure: bool = False,
+        publish: Callable[[dict[str, FeedSnapshot]], Awaitable[None]] | None = None,
     ) -> dict[str, FeedSnapshot]:
         """Update due feeds while coalescing overlapping callers for each source.
 
@@ -434,9 +502,20 @@ class TrafficGateway:
                     )
                     for name in names
                 }
+                if publish is not None:
+                    # A slow sibling cannot hold back a verified feed. Leave the
+                    # final batch to Home Assistant's normal coordinator commit.
+                    remaining = set(pending.values())
+                    while len(remaining) > 1:
+                        done, remaining = await asyncio.wait(remaining, return_when=asyncio.FIRST_COMPLETED)
+                        if remaining:
+                            await publish(
+                                self.publishable_snapshots(k for k, task in pending.items() if task in done)
+                            )
         except* AuthError:
             raise AuthError(AUTH_REJECTED) from None
-        return {name: task.result() for name, task in pending.items()}
+        # A second scope can finish a newer poll while we await a slower sibling.
+        return self.publishable_snapshots(names)
 
     async def _async_get_feed(
         self,
@@ -459,7 +538,7 @@ class TrafficGateway:
                 and now < slot.due_at
                 and (not is_forced or now - slot.completed_at < MIN_FORCED_AGE_SECONDS)
             ):
-                slot.cache_hits += 1
+                slot.cache_hits = min(_COUNTER_LIMIT, slot.cache_hits + 1)
                 return slot.snapshot
             try:
                 parsed = await self._async_read(name, is_key_check=is_key_check, departure=departure)
@@ -503,7 +582,7 @@ class TrafficGateway:
                 if self._is_key_rejected and not is_key_check:
                     raise AuthError(AUTH_REJECTED)
                 started = loop.time()
-                slot.requests_started += 1
+                slot.requests_started = min(_COUNTER_LIMIT, slot.requests_started + 1)
                 body, retry_after = await self._async_request(name)
                 slot.response_ms = round((loop.time() - started) * 1000)
                 slot.response_bytes = len(body)
@@ -536,7 +615,9 @@ class TrafficGateway:
             if status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
                 raise AuthError(AUTH_REJECTED)
             retry_after = response.headers.get("Retry-After")
-            if status == HTTPStatus.TOO_MANY_REQUESTS:
+            if status == HTTPStatus.TOO_MANY_REQUESTS or (
+                status == HTTPStatus.SERVICE_UNAVAILABLE and retry_after is not None
+            ):
                 raise _RateResponse(_retry_after(retry_after))
             if status == HTTPStatus.REQUEST_TIMEOUT or status >= HTTPStatus.INTERNAL_SERVER_ERROR:
                 raise _Retryable("UDOT could not process the metadata request")

@@ -4,6 +4,29 @@
 
 [Overview](README.md) · [Installation](docs/installation.md) · [All releases](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases)
 
+## 2.2.0
+
+**Requires Home Assistant 2026.12.3 or newer.** [Back up before updating](docs/upgrading.md). Keep existing entries, custom names, dashboards and notification settings. Restart Home Assistant and refresh your browser or Companion app after installation.
+
+### Plan the drive
+
+- [Compare up to three departures](docs/departures.md) across one to four saved trips. Enter a drive duration and inspect overlapping full closures, shared reports, differences in coverage and the next published boundary. These times describe the published schedule. They cannot estimate traffic delay or confirm reopening.
+- Review road segments, forecast reasons, reported restrictions, signs, alerts and winter readings. [Read a canyon briefing](docs/winter.md).
+- Find reports in the map list, inspect a cluster, compare route edits and see why individual records or camera views are missing. [Route editor](docs/routes.md) · [Dashboard changes](docs/dashboards.md)
+
+### Set up personal notices
+
+- [Simulate notifications](docs/notifications.md) for a selected trip, time and scenario. Review waiting notices, pauses, thresholds, changed schedules and temporary departure watches.
+- Keep a grouped alert eligible when one of two overlapping trips stops matching. Expire reminders at the intended departure and identify the correct work interval when a report has several windows.
+- Reject stale profile edits from another tab. A new rule still starts disabled.
+
+### Connect automations and keep data current
+
+- Choose native traffic triggers and a published-overlap condition. Select trips visually in **Compare trips**, or keep existing YAML calls. [New departure blueprint](docs/automations.md) · [Action fields](docs/reference.md)
+- Show completed updates while slower feeds are pending. Reuse published intervals across calculations and prioritize due work before a departure. The metadata request budget stays the same.
+- Stop reusing camera images across source changes. Review a persistent missing camera view in Repairs.
+- Check browser compatibility and distinguish a delayed upstream catalog refresh from a repository that needs attention. [Release checks](docs/releasing.md)
+
 ## 2.1.0
 
 **Requires Home Assistant 2026.12.3 or newer.** Make a full backup, update the existing installation, restart Home Assistant and refresh open dashboards. Keep your scopes and entity IDs. If you need to roll back, restore the pre-update backup so the code and notification settings match. [Upgrade instructions](docs/upgrading.md)

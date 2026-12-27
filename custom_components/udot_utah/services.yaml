@@ -102,6 +102,9 @@ get_report:
 
 get_trip_summary:
   fields:
+    record_id:
+      selector:
+        text: {}
     config_entry_id:
       required: true
       selector:
@@ -123,6 +126,17 @@ get_trip_summary:
             - forecast
             - mountainpasses
             - restareas
+    duration_minutes:
+      selector:
+        number:
+          min: 0
+          max: 720
+          step: 1
+          mode: box
+    offsets:
+      selector:
+        text:
+          multiple: true
     departure:
       selector:
         text: {}
@@ -138,8 +152,34 @@ get_trip_summary:
 
 compare_trips:
   fields:
+    trip_1:
+      selector:
+        config_entry:
+          integration: udot_utah
+    trip_2:
+      selector:
+        config_entry:
+          integration: udot_utah
+    trip_3:
+      selector:
+        config_entry:
+          integration: udot_utah
+    trip_4:
+      selector:
+        config_entry:
+          integration: udot_utah
     config_entry_ids:
-      required: true
+      selector:
+        text:
+          multiple: true
+    duration_minutes:
+      selector:
+        number:
+          min: 0
+          max: 720
+          step: 1
+          mode: box
+    offsets:
       selector:
         text:
           multiple: true

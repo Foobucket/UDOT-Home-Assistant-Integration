@@ -45,6 +45,12 @@ class ScopeFeed:
     baseline: Mapping[str, TrafficRecord] | None = None
     transitions: tuple[tuple[TrafficRecord, str], ...] = ()
     overflow: int = 0
+    schedules: Mapping[str, tuple[ReportWindow, ...]] = field(default_factory=dict)
+
+    def schedule(self, record: TrafficRecord) -> tuple[ReportWindow, ...]:
+        """Reuse even an empty schedule, or resolve a standalone, unindexed record."""
+        result = self.schedules.get(record.identifier)
+        return get_report_windows(record) if result is None else result
 
     @property
     def is_available(self) -> bool:
@@ -72,16 +78,23 @@ def _project(
                 )
             continue
         matches, selected = scope.project(source, snapshot.records)
-        windows = (
-            tuple(
-                sorted(
-                    ((r, w) for r in matches for w in get_report_windows(r)),
-                    key=lambda pair: (pair[1].start, pair[1].end, pair[0].title, pair[0].identifier),
-                )
-            )
-            if source in _EVENT_SOURCES
-            else ()
-        )
+        schedules = {}
+        windows: tuple[tuple[TrafficRecord, ReportWindow], ...] = ()
+        if source in _EVENT_SOURCES:
+            old = {r.identifier: r for r in prior.matches} if prior else {}
+            rows: list[tuple[TrafficRecord, ReportWindow]] = []
+            for record in matches:
+                key = record.identifier
+                previous_windows = prior.schedule(record) if prior and old.get(key) == record else None
+                schedules[key], pairs = snapshot.schedule_index(record, previous_windows)
+                rows.extend(pairs)
+            # Stable sorts on existing fields avoid allocating a second tuple
+            # per dated restriction in each overlapping scope.
+            rows.sort(key=lambda pair: pair[0].identifier)
+            rows.sort(key=lambda pair: pair[0].title)
+            rows.sort(key=lambda pair: pair[1].end)
+            rows.sort(key=lambda pair: pair[1].start)
+            windows = tuple(rows)
         boundaries = tuple(sorted({day for _, w in windows for day in (w.start, w.end)}))
         current = ScopeFeed(
             snapshot,
@@ -91,6 +104,7 @@ def _project(
             selected_labels(selected),
             windows,
             boundaries,
+            schedules=MappingProxyType(schedules),
         )
         result[source] = _with_changes(current, prior) if source in _EVENT_SOURCES else current
     return result
@@ -181,6 +195,9 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
         self.unloading = False
         self.needs_initial_refresh = False
         self._last_diff: dict[str, FeedSnapshot] = {}
+        self._remaining_events = REPORT_EVENT_LIMIT
+        self._omitted = 0
+        self._interim = False
 
     def get_feed(self, source: str) -> ScopeFeed | None:
         """Read the last projection for one enabled feed."""
@@ -215,22 +232,63 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
     async def _async_update_data(self) -> dict[str, ScopeFeed]:
         """Update each feed independently and publish its health through outages."""
         force, self._force = self._force, False
+        self._remaining_events, self._omitted = REPORT_EVENT_LIMIT, 0
         try:
             if not self.data:
                 snapshots = await self._initial_snapshots()
             else:
-                departing = self.config_entry is not None and notifications.upcoming_departure(
-                    self.hass, self.config_entry.entry_id, datetime.now(UTC)
+                entry = self.config_entry
+                assert entry is not None
+                departing = notifications.upcoming_departure(self.hass, entry.entry_id, datetime.now(UTC))
+                # Core serializes refreshes. Tie the child batch to the entry so
+                # its quota tickets and pending HTTP requests cancel on unload.
+                snapshots = await entry.async_create_background_task(
+                    self.hass,
+                    self.lease.gateway.async_refresh(
+                        self.sources, force=force, departure=departing, publish=self._async_ready
+                    ),
+                    "UDOT feed refresh",
                 )
-                snapshots = await self.lease.gateway.async_refresh(
-                    self.sources, force=force, departure=departing
-                )
+                return await self._async_project_current(snapshots)
         except AuthError:
             raise ConfigEntryAuthFailed(translation_domain=DOMAIN, translation_key="invalid_auth") from None
 
-        if not self.data and not any(s.is_available for s in snapshots.values()):
+        if not any(s.is_available for s in snapshots.values()):
             # HA will retry the initial setup. One healthy feed is enough for partial service.
             raise UpdateFailed(translation_domain=DOMAIN, translation_key="no_sources")
+        self._log_health(snapshots)
+        return await self.hass.async_add_executor_job(_project, self.scope, snapshots, {})
+
+    async def _async_ready(self, snapshots: dict[str, FeedSnapshot]) -> None:
+        """Commit a ready subset without restarting the coordinator's poll timer."""
+        updated = await self._async_project_current(snapshots)
+        if updated is not self.data and self.last_update_success and not self.unloading:
+            self.data = updated
+            self._interim = True
+            try:
+                self.async_update_listeners()
+            finally:
+                self._interim = False
+
+    async def _async_project_current(self, snapshots: dict[str, FeedSnapshot]) -> dict[str, ScopeFeed]:
+        """Never publish an older generation across a worker or shared-key refresh."""
+        gateway = self.lease.gateway
+        while not self.unloading:
+            changed = {k: v for k, v in snapshots.items() if self.data[k].snapshot is not v}
+            if not changed:
+                break
+            result = await self.hass.async_add_executor_job(_project, self.scope, changed, self.data)
+            if self.unloading:
+                break
+            current = gateway.publishable_snapshots(snapshots)
+            if all(current[k] is v for k, v in snapshots.items()):
+                self._log_health(changed)
+                return self.data | result
+            snapshots = current
+        return self.data
+
+    def _log_health(self, snapshots: Mapping[str, FeedSnapshot]) -> None:
+        """Log transitions only after the candidate has been verified."""
         for key, snapshot in snapshots.items():
             prior = self.get_feed(key)
             if prior and (prior.snapshot.is_available, prior.snapshot.error) == (
@@ -246,17 +304,12 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
                 _LOGGER.info("UDOT %s feed recovered", key)
             elif not snapshot.is_available and snapshot.error != "Waiting for the first UDOT update":
                 _LOGGER.warning("UDOT %s feed unavailable: %s", key, snapshot.error)
-        if self.data and all(self.data[k].snapshot is v for k, v in snapshots.items()):
-            return self.data
-        return await self.hass.async_add_executor_job(_project, self.scope, snapshots, self.data or {})
 
     @callback
     def async_publish_report_changes(self) -> None:
         """Keep a healthy baseline through outages. Never announce first-load records."""
         if not self.last_update_success or self.config_entry is None:
             return
-        remaining = REPORT_EVENT_LIMIT
-        omitted = 0
         for source in _EVENT_SOURCES:
             feed = self.get_feed(source)
             if not feed or not feed.is_available:
@@ -265,12 +318,12 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
             self._last_diff[source] = feed.snapshot
             if last is not None and last.records is feed.snapshot.records:
                 continue
-            omitted += feed.overflow
+            self._omitted += feed.overflow
             for record, kind in feed.transitions:
-                if remaining == 0:
-                    omitted += 1
+                if self._remaining_events == 0:
+                    self._omitted += 1
                     continue
-                remaining -= 1
+                self._remaining_events -= 1
                 key = record.identifier
                 flag = "is_full_closure" if source == "events" else "high_importance"
                 self.hass.bus.async_fire(
@@ -286,11 +339,12 @@ class TrafficCoordinator(DataUpdateCoordinator[dict[str, ScopeFeed]]):
                         flag: get_source_flag(record.attributes.get(flag)),
                     },
                 )
-        if omitted:
+        if self._omitted and not self._interim:
             self.hass.bus.async_fire(
                 REPORT_OVERFLOW,
                 {
                     "config_entry_id": self.config_entry.entry_id,
-                    "skipped": omitted,
+                    "skipped": self._omitted,
                 },
             )
+            self._omitted = 0

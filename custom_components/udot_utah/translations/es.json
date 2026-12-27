@@ -17,8 +17,9 @@
           "title": "Elige un nombre breve, como «I-15 cerca de casa». Aparecerá en los nombres de dispositivos y entidades.",
           "mode": "Elige un radio, una ruta trazada en GeoJSON o todo el estado de Utah. Podrás precisar los detalles en el siguiente paso.",
           "unit_system": "Usa las unidades de tu hogar o elige otras para este viaje. El sistema de EE. UU. usa millas, °F y mph.",
-          "preset": "Elige una lista inicial que podrás modificar. La opción «Todo el estado» también amplía la cobertura a todo Utah.",
-          "reuse": "Deja la clave en blanco para usar una conexión existente. Si cambias la ruta, el otro viaje conservará su configuración."
+          "preset": "Elige el viaje al trabajo, un cañón o alertas de todo el estado. Podrás modificar las fuentes en la siguiente pantalla.",
+          "reuse": "Deja la clave en blanco para usar una conexión existente. Si cambias la ruta, el otro viaje conservará su configuración.",
+          "preview": "Revisa el número estimado de entidades. Los informes nuevos pueden tardar varios minutos mientras se cargan las fuentes."
         }
       },
       "scope": {
@@ -38,7 +39,8 @@
           "sources": "Fuentes habilitadas",
           "zone": "Seguir una zona",
           "trip_summaries": "Resúmenes de viaje",
-          "enhanced_ui": "Usar el panel y la tarjeta de UDOT Utah"
+          "enhanced_ui": "Usar el panel y la tarjeta de UDOT Utah",
+          "duration_minutes": "Duración del viaje en minutos"
         },
         "data_description": {
           "location": "Coloca el marcador en el centro del área de búsqueda. Si eliges todo el estado, el marcador solo sirve para ordenar los resultados por cercanía.",
@@ -53,7 +55,8 @@
           "record_limit": "Crea entidades individuales para este número máximo de registros por fuente (1–200). Los totales incluyen todas las coincidencias. Las acciones tienen límites propios.",
           "zone": "Opcional. Centra el radio en la zona seleccionada. Borra la selección para volver a usar el marcador.",
           "enhanced_ui": "El panel y la tarjeta seguirán disponibles mientras algún viaje los use. Actualiza el navegador al terminar la configuración.",
-          "trip_summaries": "Activa los horarios de cierres y los resúmenes de invierno en las fuentes compatibles."
+          "trip_summaries": "Activa los horarios de cierres y los resúmenes de invierno en las fuentes compatibles.",
+          "duration_minutes": "Opcional. Indica una duración de hasta 720 minutos para comparar salidas. Usa 0 para comprobar solo el instante de salida."
         }
       },
       "reauth_confirm": {
@@ -124,7 +127,8 @@
           "sources": "Fuentes habilitadas",
           "zone": "Seguir una zona",
           "trip_summaries": "Resúmenes de viaje",
-          "enhanced_ui": "Usar el panel y la tarjeta de UDOT Utah"
+          "enhanced_ui": "Usar el panel y la tarjeta de UDOT Utah",
+          "duration_minutes": "Duración del viaje en minutos"
         },
         "data_description": {
           "location": "Coloca el marcador en el centro del área de búsqueda. Si eliges todo el estado, el marcador solo sirve para ordenar los resultados por cercanía.",
@@ -139,7 +143,8 @@
           "record_limit": "Crea entidades individuales para este número máximo de registros por fuente (1–200). Los totales incluyen todas las coincidencias. Las acciones tienen límites propios.",
           "zone": "Opcional. Centra el radio en la zona seleccionada. Borra la selección para volver a usar el marcador.",
           "enhanced_ui": "El panel y la tarjeta seguirán disponibles mientras algún viaje los use. Actualiza el navegador al terminar la configuración.",
-          "trip_summaries": "Activa los horarios de cierres y los resúmenes de invierno en las fuentes compatibles."
+          "trip_summaries": "Activa los horarios de cierres y los resúmenes de invierno en las fuentes compatibles.",
+          "duration_minutes": "Opcional. Indica una duración de hasta 720 minutos para comparar salidas. Usa 0 para comprobar solo el instante de salida."
         }
       }
     },
@@ -285,6 +290,18 @@
         "language": {
           "name": "Idioma del resumen",
           "description": "Elige el idioma del resumen hablado."
+        },
+        "duration_minutes": {
+          "name": "Duración en minutos",
+          "description": "De 1 a 720. Usa 0 para comprobar solo el instante de salida."
+        },
+        "offsets": {
+          "name": "Minutos después de la salida",
+          "description": "Hasta tres valores, por ejemplo 0, 15 y 30. Usa la duración guardada si no indicas otra."
+        },
+        "record_id": {
+          "name": "ID del informe",
+          "description": "Comprueba si el cierre de este informe coincide con cada salida, incluso si no aparece en los detalles."
         }
       }
     },
@@ -303,6 +320,30 @@
         "language": {
           "name": "Idioma del resumen",
           "description": "Elige el idioma del resumen hablado."
+        },
+        "duration_minutes": {
+          "name": "Duración en minutos",
+          "description": "De 1 a 720. Usa 0 para comprobar solo el instante de salida."
+        },
+        "offsets": {
+          "name": "Minutos después de la salida",
+          "description": "Hasta tres valores, por ejemplo 0, 15 y 30. Usa la duración guardada si no indicas otra."
+        },
+        "trip_1": {
+          "name": "Viaje 1",
+          "description": "Elige de dos a cuatro viajes o utiliza la lista de identificadores."
+        },
+        "trip_2": {
+          "name": "Viaje 2",
+          "description": "Elige de dos a cuatro viajes o utiliza la lista de identificadores."
+        },
+        "trip_3": {
+          "name": "Viaje 3",
+          "description": "Elige de dos a cuatro viajes o utiliza la lista de identificadores."
+        },
+        "trip_4": {
+          "name": "Viaje 4",
+          "description": "Elige de dos a cuatro viajes o utiliza la lista de identificadores."
         }
       }
     },
@@ -531,6 +572,62 @@
     "missing_zone": {
       "title": "Una zona de tráfico vinculada no está disponible",
       "description": "Restablece la zona o desactiva «Seguir una zona» en las opciones del viaje de UDOT Utah. La cobertura seguirá en pausa hasta que la zona esté disponible."
+    },
+    "missing_camera_views": {
+      "title": "Una vista de cámara favorita no está disponible",
+      "description": "Abre UDOT Utah → Rutas → Cámaras de tráfico y revisa la vista previa de los cambios. Elige otra vista o espera a que se restablezca la original."
+    }
+  },
+  "triggers": {
+    "full_closure_reported": {
+      "name": "Cierre total reportado",
+      "description": "Un informe nuevo o existente pasa a indicar un cierre total.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Viaje",
+          "description": "Elige un viaje guardado."
+        }
+      }
+    },
+    "published_window_started": {
+      "name": "Comenzó el intervalo publicado",
+      "description": "Comienza un intervalo publicado para este viaje.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Viaje",
+          "description": "Elige un viaje guardado."
+        }
+      }
+    },
+    "feed_coverage_lost": {
+      "name": "Se perdió la cobertura de una fuente",
+      "description": "Una fuente activa deja de proporcionar resultados completos.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Viaje",
+          "description": "Elige un viaje guardado."
+        }
+      }
+    }
+  },
+  "conditions": {
+    "closure_overlaps_drive": {
+      "name": "Un cierre publicado coincide con el viaje",
+      "description": "Solo se cumple con un cierre publicado que coincide con el viaje. Un resultado negativo no confirma que la vía esté abierta.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Viaje",
+          "description": "Elige un viaje guardado."
+        },
+        "duration_minutes": {
+          "name": "Duración en minutos",
+          "description": "De 1 a 720. Usa 0 para comprobar solo el instante de salida."
+        },
+        "leave_in": {
+          "name": "Salida en minutos",
+          "description": "Usa 0 para salir ahora."
+        }
+      }
     }
   }
 }

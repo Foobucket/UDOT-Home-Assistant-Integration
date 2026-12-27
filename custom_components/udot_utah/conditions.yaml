@@ -1,0 +1,24 @@
+# Copyright 2026 - Foobucket
+closure_overlaps_drive:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: udot_utah
+    duration_minutes:
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 720
+          step: 1
+          mode: box
+    leave_in:
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 720
+          step: 1
+          mode: box

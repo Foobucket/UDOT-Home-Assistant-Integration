@@ -3,6 +3,7 @@
 /** The public frontend subset we use. Keep HTTP and credentials out of the UI. */
 export interface Hass {
   language: string;
+  locale?: { time_format?: string };
   user: { id: string; is_admin: boolean };
   config: { latitude: number; longitude: number; time_zone: string };
   states: Record<string, { state: string; attributes: Record<string, unknown>; last_updated: string }>;
@@ -50,6 +51,8 @@ export interface Overrides extends Location {
 export interface Options extends Location {
   sources: string[];
   record_limit?: number;
+  duration_minutes?: number;
+  unit_system?: string;
   route_order?: boolean;
   trip_summaries?: boolean;
   freshness_minutes?: Record<string, number>;
@@ -57,6 +60,21 @@ export interface Options extends Location {
 }
 export type Lang = (en: string, es: string) => string;
 export const lang = (code: string): Lang => (code.startsWith("es") ? (_, es) => es : (en) => en);
+/** Always identify the date across midnight and distinguish repeated local hours. */
+export function localTime(h: Hass, raw: unknown) {
+  if (typeof raw !== "string" || !Number.isFinite(Date.parse(raw))) return "—";
+  const format = h.locale?.time_format;
+  return new Date(raw).toLocaleString(h.language, {
+    timeZone: h.config.time_zone,
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "shortOffset",
+    ...(format === "12" ? { hourCycle: "h12" } : format === "24" ? { hourCycle: "h23" } : {}),
+  });
+}
 export const command = <T>(h: Hass, type: string, data: object = {}) =>
   h.callWS<T>({ ...data, type: "udot_utah/" + type });
 /** Older frontend registries expose the entry via its device. */
@@ -222,7 +240,9 @@ export function task(t: Lang, title: string, msg: HTMLElement, run: () => Promis
   const b = button(
     title,
     async () => {
-      b.disabled = true;
+      // Keep focus on the action while it is busy, including for keyboard users.
+      if (b.ariaDisabled === "true") return;
+      b.ariaDisabled = "true";
       msg.textContent = t("Working…", "Procesando…");
       try {
         await run();
@@ -230,7 +250,7 @@ export function task(t: Lang, title: string, msg: HTMLElement, run: () => Promis
       } catch (e) {
         msg.textContent = message(t, e);
       } finally {
-        b.disabled = false;
+        b.removeAttribute("aria-disabled");
       }
     },
     kind,

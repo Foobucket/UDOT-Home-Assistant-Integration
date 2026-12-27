@@ -18,6 +18,10 @@ Para comparar la I-15 con otra ruta, crea un viaje por trayecto. Un administrado
 
 El dibujo une los puntos con líneas rectas. En un cañón, añade puntos en las curvas para evitar carreteras cercanas. También puedes usar **Importar geometría → Usar GeoJSON**. Pega un `LineString`, `MultiLineString` o un `Feature` o `FeatureCollection` con líneas en coordenadas WGS84. Cada línea requiere al menos dos pares `[longitud, latitud]`. El máximo es de 50 líneas, 5 000 posiciones y 200 000 caracteres. La ruta se procesa localmente.
 
+Para añadir una curva con el teclado, elige la línea y el punto anterior. Escribe las nuevas coordenadas y pulsa **Insertar tras el punto**. Comprueba si la franja sombreada incluye vías de servicio. Puedes elegir **Deshacer** o **Rehacer**.
+
+En **Duración del viaje en minutos** puedes guardar una duración habitual de 1 a 720 minutos. Deja el campo vacío para consultar solo el momento de salida.
+
 ### Ajustar los resultados
 
 | Quiero… | Qué cambiar |
@@ -31,6 +35,10 @@ El dibujo une los puntos con líneas rectas. En un cañón, añade puntos en las
 | Corregir una excepción | Revisa **Área personalizada** dentro de la fuente. Elige **Restaurar ajustes del viaje** para volver a heredar la configuración general. |
 
 En **Copiar o transferir ajustes guardados**, usa **Duplicar** para crear un segundo viaje con la misma conexión y los últimos ajustes guardados. Guarda primero los cambios que quieras copiar. Al duplicar o importar, se te pedirá confirmación antes de reemplazar un borrador. Los perfiles de avisos se mantienen aparte. **Exportar preajuste** omite las ubicaciones y preferencias locales. **Exportar ruta privada** incluye la geometría, los filtros y favoritos. La zona se convierte en un centro fijo. Ninguno de los archivos contiene tu clave. Para aplicar los ajustes, elige **Importar borrador**, revisa el mapa y guarda. Mantén la ruta privada fuera de los archivos compartidos.
+
+**Crear viaje de vuelta** guarda una copia y abre un borrador con el orden de las líneas y los puntos invertido. Puedes invertir también el sentido principal. Revisa los ajustes de cada fuente y la orientación de las cámaras por separado. Si descartas el borrador, la copia permanece guardada.
+
+En **Revisar cambios**, compara las fuentes, el área, las unidades, los favoritos y las entidades estimadas. Abre **Por qué coinciden estos informes** o **Por qué faltan informes** para ver ejemplos y el primer motivo de exclusión. Los registros sin plaza siguen contando si pasan los filtros. Si falta una vista de cámara, pulsa **Revisar favorito** y busca un reemplazo con **Más resultados**. También puedes conservar el favorito por si la vista vuelve a estar disponible.
 
 ### Frecuencia de consulta
 
@@ -51,6 +59,16 @@ Estos intervalos indican cuándo se vuelve a consultar una fuente. Las pausas de
 2. Al adelantar el reloj, evita una hora que no exista. Al atrasarlo, usa **Hora repetida** para distinguir las dos opciones. En Utah, la primera 1:30 de la madrugada corresponde a GMT−6 y la segunda a GMT−7. Borra la hora de salida para volver al momento actual.
 3. Lee **Sucesos comunes** y **Solo en este viaje**. Una obra en ambas rutas y un choque solo en la I-15 dan un suceso común y uno exclusivo de la I-15. Un informe común puede afectar a dos de cuatro rutas. Si falta cobertura completa de incidentes en algún viaje, ambos resultados quedan sin determinar.
 
+Para comparar tres horas, introduce **35** en **Minutos de viaje para esta comparación** y conserva las salidas posteriores de 15 y 30 minutos. Si dejas la duración en blanco, se usa la de cada viaje. Cero comprueba solo el instante de salida. Puedes cambiar los minutos adicionales o borrar una o ambas salidas posteriores.
+
+Imagina un cierre total de 7:30 a 8:00. Un viaje de 35 minutos que empieza a las 7:10 coincide con ese cierre durante 15 minutos. A las 7:25 coincide 30 minutos y a las 7:40 coincide 20. Pulsa **Consultar inicio publicado** para comprobar las 7:30 y luego **Consultar fin publicado** para comprobar las 8:00. Ya no hay coincidencia con ese intervalo. Eso no confirma que se haya reabierto la carretera ni permite estimar la demora.
+
+Si hay varios cierres, **Mayor coincidencia** muestra el tiempo más largo para un solo informe. Despliega el recuento para revisar los demás. Esta cifra se omite si faltan detalles.
+
+Despliega el recuento de cierres para consultar los tramos, viajes afectados y horarios. **Horario desconocido** cuenta los cierres sin un intervalo válido. **Cierre sin confirmar** cuenta los informes cuyo indicador de cierre total se desconoce. Revisa las diferencias entre filtros y las horas de descarga.
+
+**Marcar primera salida durante 15 min** permite comparar la primera salida con consultas posteriores. La referencia permanece solo en memoria mientras tengas abierto el resumen. Un cambio de ajustes, una interrupción o una lista incompleta puede borrar la referencia. Para una salida futura con duración, **Seguir esta salida** abre [Notificaciones](es-avisos.md). Necesitas un perfil activo para el viaje y debes confirmar el seguimiento.
+
 ![Ejemplo de un resumen de viaje con datos ficticios](assets/udot-briefing.png)
 
 La hora de salida sirve para comprobar los horarios publicados. El tiempo meteorológico corresponde a las observaciones disponibles al hacer la consulta. Un cierre puede estar programado, dentro del período publicado, finalizado o sin horario confirmado. Consulta la hora de inicio y fin. Un recuento menor no predice la duración ni la seguridad del trayecto.
@@ -61,12 +79,18 @@ El resumen consulta los datos guardados en Home Assistant cada minuto mientras e
 
 - **Mostrar mapa** dibuja los puntos y tramos publicados. Marca antes **Incluir recorridos de quitanieves** o **Incluir desvíos** si los necesitas. Revisa los elementos omitidos y las fuentes sin datos. Un informe sin coordenadas puede figurar en el recuento sin aparecer en el mapa.
 - Elige **Capa** o **Combinar capas** para ver, por ejemplo, incidentes y quitanieves. Toca un punto o selecciónalo en la lista. Los círculos numerados agrupan ubicaciones cercanas. Las líneas discontinuas muestran desvíos y las punteadas, posiciones anteriores de quitanieves. Usa **Ajustar** para volver a ver el conjunto.
+- Busca una vía, ubicación, ID o milla. La lista muestra hasta 25 resultados por página. Usa **Resultados siguientes** y pulsa **Intro** en una fila para centrarla. Toca un círculo numerado para ver el grupo y pulsa **Mostrar todos los resultados** para salir de él. Los filtros de búsqueda y las capas ocultan elementos de la lista. Los límites de exportación pueden omitir otros.
+- **Estado de las fuentes** muestra la última descarga completa, el uso de la caché y la espera aproximada. Recargar la página no evita el límite de solicitudes.
 - **Tendencias de incidentes** consulta el historial de **Incidentes coincidentes** de ese viaje. Cada fila representa una hora local durante los últimos siete días. Si a las 07:00 aparece `3/5` con un máximo de dos, hubo al menos un informe en tres de los cinco días con datos y se observaron hasta dos a esa hora. Cuando una hora se repite en otoño, se conserva la cifra más alta y se cuenta el día una sola vez. Un cierre prolongado puede contar varios días. Las horas sin datos no se cuentan como cero.
 - Para ver el gráfico, conserva el historial del sensor y comprueba que **History** y **Recorder** estén disponibles. El cálculo se hace en el navegador con los cambios ya registrados. No se crea una segunda base de datos.
 
 ## Viajar en invierno
 
 Empieza con **Viaje al cañón**. Activa **Resúmenes de viaje**. En **Rutas → Antigüedad máxima en minutos**, revisa los límites antes de crear avisos.
+
+Elige **Resumen de montaña** para consultar cierres, estado vial, observaciones y pronósticos disponibles. Usa **Ver informe** para comprobar la ubicación de una lectura. El orden en un corredor es aproximado. Comprueba los tramos en curvas y cruces.
+
+En **Estado vial, paneles y pronóstico → Restricciones publicadas y previstas**, busca **Comparar valores publicados**. Aparece si se publica una dimensión o un peso con una unidad reconocida. Introduce un valor positivo en la unidad indicada. El navegador lo borra al actualizar el resumen. Comprueba el sentido, las unidades y la restricción original con UDOT. La comparación no determina si cabe el vehículo ni si se permite el paso.
 
 | Fuente | Antigüedad máxima inicial | Qué revisar |
 | --- | --- | --- |
@@ -81,6 +105,10 @@ Se excluyen las lecturas sin fecha, con fecha futura o que ya alcanzaron el lím
 1. Edita tu panel y añade la tarjeta **UDOT Utah**. Elige **Una entidad del viaje**. Deja **Solo resúmenes** activo o desactívalo para elegir entidades individuales. La tarjeta muestra hasta 100 entidades visibles para la cuenta actual.
 2. Activa **Galería de cámaras** y elige **Cámaras favoritas primero** entre las vistas del viaje. Para una pantalla dedicada, usa **Mostrar solo cámaras**. El sentido de la cámara indica hacia dónde mira.
 3. De forma predeterminada, pulsa **Cargar vistas visibles** para solicitar fotos. En **Actualizar imágenes cada (segundos)** elige entre 30 y 600 segundos. El valor inicial es 60. Usa **Pantalla completa** para ampliar una foto fija y ciérrala para volver a la galería.
+
+En una pantalla compartida, elige **Resumen de salida** para ver solo las entidades disponibles de cierres, horarios y descargas. La tarjeta no solicita comparaciones de administrador. Si faltan datos, comprueba los permisos y los resúmenes del viaje.
+
+Usa **Pausar** en una vista o **Pausar todas** en la galería. **Reanudar todas** respeta las pausas individuales. En pantalla completa, **Vista anterior** y **Vista siguiente** recorren las imágenes ya cargadas. Si tienes al menos dos favoritas cargadas y abres una de ellas, recorrerás esas favoritas. Pulsa **Esc** para volver.
 
 ![Ejemplo de tarjeta de UDOT Utah](assets/udot-card.png)
 

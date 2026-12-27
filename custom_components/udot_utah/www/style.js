@@ -166,7 +166,7 @@ button[aria-pressed="true"] {
   background: var(--wash);
   border-color: var(--accent);
 }
-button:disabled {
+button:disabled, button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }
@@ -301,11 +301,25 @@ ha-card {
 .viewer button {
   justify-self: end;
 }
+.frame {
+  width:100%;
+  min-height:0;
+}
 .viewer img {
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
+.trip-choice {
+  border-inline-start: 4px solid var(--accent);
+  padding: 12px;
+  background: var(--wash);
+  min-width:0;
+}
+.trip-choice > strong {display:block;margin-bottom:8px;}
+.report-text {white-space:pre-wrap;}
+.journey {display:grid;gap:8px;margin-block:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));}
+.journey > * {min-width:0;}
 .difference {
   display: inline-block;
   padding: 6px 10px;

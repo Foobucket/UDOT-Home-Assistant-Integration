@@ -3,7 +3,7 @@
 """Compute bounded trip summaries from complete matches, independently of entity selection."""
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from heapq import nsmallest
@@ -14,6 +14,7 @@ from homeassistant.const import UnitOfLength
 from .coordinator import ScopeFeed
 from .records import TrafficRecord, read_flag
 from .reports import (
+    ReportWindow,
     display_measurement,
     get_aggregate_flag,
     get_public_value,
@@ -86,7 +87,12 @@ def next_age_change(record: TrafficRecord, now: datetime, options: Mapping[str, 
     return None
 
 
-def closures(records: Sequence[TrafficRecord], instant: datetime) -> Details:
+def closures(
+    records: Sequence[TrafficRecord],
+    instant: datetime,
+    *,
+    schedule: Callable[[TrafficRecord], tuple[ReportWindow, ...]] = get_report_windows,
+) -> Details:
     """Rank confirmed closure reports before applying the detail cap. Count each report once."""
     counts = dict.fromkeys(_PHASES, 0)
     next_start: datetime | None = None
@@ -98,7 +104,7 @@ def closures(records: Sequence[TrafficRecord], instant: datetime) -> Details:
         if flag is not True:
             missing += int(flag is None)
             continue
-        windows = get_report_windows(record)
+        windows = schedule(record)
         phase = get_report_phase(record, instant, windows=windows)
         counts[phase] += 1
         window = next((w for w in windows if w.end > instant), windows[-1] if windows else None)
@@ -311,7 +317,7 @@ def trip_summary(trip: Trip, now: datetime, departure: datetime, language: str) 
         }
         if feed.is_available:
             if source == "events":
-                payload["full_closures"] = closures(feed.matches, departure)
+                payload["full_closures"] = closures(feed.matches, departure, schedule=feed.schedule)
                 payload["event_types"] = dict(
                     Counter(
                         kind

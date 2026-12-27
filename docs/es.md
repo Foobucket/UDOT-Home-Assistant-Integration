@@ -5,13 +5,15 @@
 [Inicio](../README.md) · **Guía rápida** · [Rutas, mapas y cámaras](es-viajes.md) · [Avisos y automatizaciones](es-avisos.md) · [Resolver problemas](#resolver-problemas)
 
 > [!NOTE]
-> **¿Ya usas UDOT Utah?** Antes de actualizar a la versión 2.1.0, haz una copia de seguridad completa de Home Assistant. Conserva tus viajes y los identificadores de tus entidades. [Actualizar o restaurar](#actualizar-o-restaurar)
+> **¿Ya usas UDOT Utah?** Antes de actualizar a la versión 2.2.0, haz una copia de seguridad completa de Home Assistant. Conserva tus viajes y los identificadores de tus entidades. [Actualizar o restaurar](#actualizar-o-restaurar)
 
 Consulta los incidentes, cierres y condiciones de las carreteras de Utah desde Home Assistant. Cada **viaje** representa una zona o una ruta que te interesa. Puedes configurar uno para los alrededores de tu casa y otro para el trayecto al trabajo.
 
 [Instalar](#instalar-udot-utah) · [Primer viaje](#crear-tu-primer-viaje) · [Consultar informes](#consultar-informes) · [Recibir avisos](#recibir-avisos) · [Privacidad](#privacidad)
 
-**Novedades de la versión 2.1.** Compara hasta cuatro viajes, combina capas del mapa y consulta el historial de incidentes por hora. Elige tus cámaras favoritas en la tarjeta. Personaliza los avisos según la hora de salida, la presencia en casa o el día de la semana.
+**Novedades de la versión 2.2.** Indica cuánto suele durar el viaje. Compara hasta tres horarios de salida en cuatro rutas, revisa las restricciones y comprueba qué cambia. La coincidencia con un horario publicado no indica cuántos minutos perderás. El fin de las obras previsto no confirma la reapertura.
+
+En **Avisos**, elige un viaje y una hora de prueba. Simula un cambio de tiempo, un cierre o un aviso de la zona. Comprueba si la regla enviaría el mensaje, lo aplazaría o lo descartaría. La simulación no envía mensajes. Si una cámara favorita deja de funcionar, revisa la vista elegida antes de cambiar de ubicación.
 
 ¿Usas **The 511** en Utah? Ambas integraciones muestran incidentes, cámaras, condiciones actuales y estaciones meteorológicas. UDOT Utah añade alertas públicas, paneles de mensajes, quitanieves, pronósticos, pasos de montaña y áreas de descanso. Si comparas ambas, evita que dos automatizaciones te avisen del mismo cierre. [Comparación y fuentes en inglés](utah-comparison.md)
 

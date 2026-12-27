@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import logging
 import secrets
-from dataclasses import asdict, replace
-from datetime import datetime
+from dataclasses import asdict
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import probatio
@@ -18,9 +18,11 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from ..records import TrafficRecord
-from .engine import ACTION_LIFETIME, MAX_PROFILES, Delivery, _local, next_times
+from .controls import StaleRevision, apply_control, waiting
+from .engine import ACTION_LIFETIME, MAX_PROFILES, Delivery
 from .policy import Fact, Profile
-from .render import render, sample
+from .preview import preview
+from .timing import local_time as _local
 
 if TYPE_CHECKING:
     from .. import UdotConfigEntry
@@ -57,7 +59,13 @@ def upcoming_departure(hass: HomeAssistant, entry_id: str, now: datetime) -> boo
         hours, minutes = map(int, profile.departure.split(":"))
         delta = (hours - local.hour) * 60 + minutes - local.minute
         reminder = Fact(entry_id, "departure", None, "digest")
-        if delta % 1440 <= profile.departure_lead and delivery.reason(profile, reminder, now) == "eligible":
+        early = delta % 1440 == profile.departure_lead + 1
+        check = now + timedelta(minutes=1) if early else now
+        if (
+            delta % 1440 <= profile.departure_lead + 1
+            and delivery.ledger.get(profile.id + ":skip", 0) <= now.timestamp()
+            and delivery.reason(profile, reminder, check) == "eligible"
+        ):
             return True
     return False
 
@@ -100,16 +108,20 @@ def async_notify(
     kind: str,
     phase: str = "unknown",
     after_gap: bool = False,
+    window: tuple[datetime, datetime] | None = None,
 ) -> None:
     """Forward one material fact. A task performs I/O outside the update listener."""
     if (delivery := hass.data.get(_DELIVERY)) and delivery.profiles:
-        delivery.receive(Fact(entry_id, source, record, kind, phase, after_gap), dt_util.utcnow())
+        delivery.receive(
+            Fact(entry_id, source, record, kind, phase, after_gap, window=window), dt_util.utcnow()
+        )
 
 
 def _listing(engine: Delivery, owner: str) -> Object:
     """Never send another recipient's rules, hidden targets or history to a browser."""
     owned = {pid: p for pid, p in engine.profiles.items() if p.owner == owner}
-    expires = dt_util.utcnow().timestamp() - ACTION_LIFETIME
+    now = dt_util.utcnow()
+    expires = now.timestamp() - ACTION_LIFETIME
     return {
         "profiles": [
             {k: v for k, v in asdict(p).items() if k != "owner"}
@@ -117,6 +129,12 @@ def _listing(engine: Delivery, owner: str) -> Object:
             for p in owned.values()
         ],
         "destinations": engine.destinations(),
+        "waiting": {p.id: list(waiting(engine, p, now).values()) for p in owned.values()},
+        "summaries": {
+            pid: row
+            for pid, row in engine.summaries.items()
+            if pid in owned and row["expires"] > now.timestamp()
+        },
         "decisions": [
             {
                 "profile_id": r["profile_id"],
@@ -137,8 +155,8 @@ async def _profile(engine: Delivery, owner: str, draft: Object, *, saving: bool 
     pid = values.pop("id", None)
     old = engine.profiles.get(pid)
     revision = values.pop("revision", 0)
-    if pid and (old is None or old.owner != owner or revision != old.revision):
-        raise ValueError("Stale profile")
+    if type(revision) is not int or (pid and (old is None or old.owner != owner or revision != old.revision)):
+        raise StaleRevision("Stale profile")
     values.pop("muted_until", None)
     p = await engine.hass.async_add_executor_job(
         lambda: Profile(**values, owner=owner, id=pid or secrets.token_hex(12), revision=revision + 1)
@@ -162,10 +180,7 @@ async def _request(engine: Delivery, owner: str, msg: Object) -> Object:
     if op in {"preview", "test", "save"}:
         p = await _profile(engine, owner, msg["profile"], saving=op == "save")
         if op != "save":
-            example = replace(sample(msg.get("scenario", "first")), scope=p.scopes[0])
-            reason = engine.evaluate(p, example, now) if p.matches(example) else "filtered"
-            preview = replace(p, alias="") if op == "test" else p
-            payload = render(preview, example, _local(p, now))
+            payload = await preview(engine, p, msg, now)
             if op == "test":
                 test_key = owner + ":test"
                 if msg.get("confirm") is not True or engine.ledger.get(test_key, 0) > stamp:
@@ -174,7 +189,7 @@ async def _request(engine: Delivery, owner: str, msg: Object) -> Object:
                 # Speakers may discard the title and read only the message.
                 marker = "Prueba · " if p.language == "es" else "Test · "
                 payload = {field: marker + value for field, value in payload.items()}
-                reason = await engine.send(p, payload, "test")
+                payload["reason"] = await engine.send(p, payload, "test")
             overlap = [
                 existing.name
                 for existing in engine.profiles.values()
@@ -186,9 +201,7 @@ async def _request(engine: Delivery, owner: str, msg: Object) -> Object:
             ]
             return {
                 **payload,
-                "reason": reason,
                 "overlap": overlap,
-                "next_times": await engine.hass.async_add_executor_job(next_times, p, now),
             }
         if len(engine.profiles) >= MAX_PROFILES and p.id not in engine.profiles:
             raise ValueError("Profile limit")
@@ -202,45 +215,14 @@ async def _request(engine: Delivery, owner: str, msg: Object) -> Object:
         snapshot["decisions"] = [
             {**row, "action": ""} if row["profile_id"] == p.id else row for row in snapshot["decisions"]
         ]
-        for suffix in (":waiting", ":leaving", ":overflow"):
+        for suffix in (":waiting", ":leaving", ":overflow", ":skip"):
             snapshot["ledger"].pop(p.id + suffix, None)
         await engine.store.async_save(snapshot)
         engine.clear_queue(p.id)
         engine.profiles[p.id] = p
         # Another dashboard may have saved a different new profile during editing.
         return _listing(engine, owner) | {"saved_id": p.id}
-    else:
-        p = engine.profiles[msg["profile_id"]]
-        if p.owner != owner:
-            raise ValueError("Unknown profile")
-        if op == "delete":
-            engine.purge(p.id)
-        elif op in {"mute", "unmute"}:
-            engine.ledger[p.id + ":mute"] = stamp + (86400 if op == "mute" else 0)
-        elif op in {"ack", "snooze"}:
-            key = next(
-                (
-                    d["incident"]
-                    for d in engine.decisions
-                    if d["profile_id"] == p.id
-                    and d["kind"] != "digest"
-                    and d["action"]
-                    and d["action"] == msg["incident"]
-                    and d["at"] > stamp - ACTION_LIFETIME
-                ),
-                None,
-            )
-            if not key:
-                raise ValueError("Expired action")
-            for d in engine.decisions:
-                if d["profile_id"] == p.id and d["incident"] == key:
-                    d["action"] = ""
-            engine.ledger[f"{p.id}:snooze:{key}"] = stamp + (1800 if op == "snooze" else 86400)
-            engine.holds.pop(f"{p.id}:{key}", None)
-            engine.pending.pop(f"{p.id}:{key}", None)
-        else:
-            raise ValueError("Unknown operation")
-    await engine.store.async_save(engine.snapshot())
+    await apply_control(engine, owner, msg, now)
     return _listing(engine, owner)
 
 
@@ -252,6 +234,10 @@ async def _request(engine: Delivery, owner: str, msg: Object) -> Object:
         probatio.Optional("profile_id"): str,
         probatio.Optional("incident"): str,
         probatio.Optional("scenario"): str,
+        probatio.Optional("revision"): int,
+        probatio.Optional("when"): str,
+        probatio.Optional("scope"): str,
+        probatio.Optional("duration"): int,
         probatio.Optional("confirm"): bool,
     }
 )
@@ -262,7 +248,13 @@ async def _command(hass: HomeAssistant, connection: websocket_api.ActiveConnecti
     engine = hass.data[_DELIVERY]
     try:
         async with engine.lock:
+            user = await hass.auth.async_get_user(connection.user.id)
+            if not user or not user.is_active or not user.is_admin or user.id != connection.user.id:
+                connection.send_error(msg["id"], "unauthorized", "Administrator access required.")
+                return
             result = await _request(engine, connection.user.id, msg)
+    except StaleRevision:
+        connection.send_error(msg["id"], "stale_revision", "Reload this profile.")
     except KeyError, TypeError, ValueError, OSError, HomeAssistantError:
         connection.send_error(msg["id"], "invalid_settings", "Check this profile, destination and revision.")
     else:

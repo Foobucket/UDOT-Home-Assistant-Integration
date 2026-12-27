@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 from custom_components.udot_utah.coordinator import (
     REPORT_CHANGED,
+    REPORT_EVENT_LIMIT,
     REPORT_OVERFLOW,
     ScopeFeed,
     TrafficCoordinator,
@@ -30,6 +31,9 @@ def _observer():
         last_update_success=True,
         config_entry=SimpleNamespace(entry_id="commute"),
         _last_diff={},
+        _remaining_events=REPORT_EVENT_LIMIT,
+        _omitted=0,
+        _interim=False,
         get_feed=feeds.get,
     )
 
@@ -41,6 +45,7 @@ def _observer():
             ScopeFeed(FeedSnapshot(tuple(statewide), complete), tuple(matches), (), {}), feeds.get("events")
         )
         bus.reset_mock()
+        coordinator._remaining_events = REPORT_EVENT_LIMIT
         TrafficCoordinator.async_publish_report_changes(coordinator)
         return [call.args for call in bus.async_fire.call_args_list]
 
@@ -95,6 +100,9 @@ def test_single_budget_across_event_and_alert_feeds():
         last_update_success=True,
         config_entry=SimpleNamespace(entry_id="scope"),
         _last_diff={},
+        _remaining_events=REPORT_EVENT_LIMIT,
+        _omitted=0,
+        _interim=False,
         get_feed=feeds.get,
     )
     TrafficCoordinator.async_publish_report_changes(coordinator)

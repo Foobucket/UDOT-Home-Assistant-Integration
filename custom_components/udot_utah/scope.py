@@ -541,18 +541,18 @@ class Scope:
             _rules(settings),
         )
 
-    def _matches_metadata(self, record: TrafficRecord) -> bool:
+    def _metadata_rejection(self, record: TrafficRecord) -> str | None:
         """Apply the chosen road and direction only where UDOT specifies them."""
         direction = None
         if record.direction and record.source in _TRAVEL_DIRECTION_SOURCES:
             direction = _DIRECTION.get(_direction_key(record.direction))
         if self.direction and direction and direction != self.direction:
-            return False
+            return "direction"
         if self._road_filters and record.roadway:
             phrase, routes = _road_label(record.roadway)
             if phrase and not any(road.matches(phrase, routes, direction) for road in self._road_filters):
-                return False
-        return True
+                return "road"
+        return None
 
     def _route_distance(self, route: _Index, segments: tuple[_Segment, ...]) -> float:
         """Find the closest buffered route segment, ignoring the route's first vertex."""
@@ -566,12 +566,19 @@ class Scope:
                 break
         return distance
 
-    def select(self, records: Sequence[TrafficRecord]) -> tuple[TrafficRecord, ...]:
+    def select(
+        self,
+        records: Sequence[TrafficRecord],
+        rule: FeedRule | None = None,
+        excluded: dict[str, str] | None = None,
+    ) -> tuple[TrafficRecord, ...]:
         """Return the full matching set, ordered by distance and stable identity."""
         ranked: list[tuple[float, TrafficRecord]] = []
         limit = {"radius": self.radius_km**2, "corridor": self.buffer_km**2}.get(self.mode, inf)
         for record in records:
-            if not self._matches_metadata(record):
+            if reason := self._metadata_rejection(record) or (rule and rule.rejection(record)):
+                if excluded is not None:
+                    excluded[record.identifier] = reason
                 continue
             # A plow's trail is historical. Its last reported fix determines scope membership.
             lines = record.geometry if record.source != "snowplows" else ()
@@ -584,6 +591,8 @@ class Scope:
                 if self.is_unlocated_included:
                     rank = _recency_rank(record) if self._map is None else inf
                     ranked.append((rank, record))
+                elif excluded is not None:
+                    excluded[record.identifier] = "missing_location"
                 continue
             if self._map is None:
                 ranked.append((_recency_rank(record), record))
@@ -605,6 +614,8 @@ class Scope:
                 )
             if distance <= limit:
                 ranked.append((distance, record))
+            elif excluded is not None:
+                excluded[record.identifier] = self.mode
         ranked.sort(key=lambda item: (item[0], item[1].source, _identifier_rank(item[1].identifier)))
         return tuple(record for _, record in ranked)
 
@@ -632,14 +643,12 @@ class Scope:
         return self._route.chainage((x, y), (inf, inf))[1]
 
     def project(
-        self, source: str, records: Sequence[TrafficRecord]
+        self, source: str, records: Sequence[TrafficRecord], *, excluded: dict[str, str] | None = None
     ) -> tuple[tuple[TrafficRecord, ...], tuple[TrafficRecord, ...]]:
         """Apply feed filters before selection. Missing favorites keep their slots."""
         rule = self.rules.get(source)
         scope = rule.coverage if rule else self
-        matches = scope.select(records)
-        if rule:
-            matches = tuple(r for r in matches if rule.accepts(r))
+        matches = scope.select(records, rule, excluded)
         if self.route_order and scope._route:
             matches = tuple(sorted(matches, key=scope._order))
         if not rule:
@@ -648,6 +657,35 @@ class Scope:
         pinned = (by_id[x] for x in rule.pins if x in by_id)
         rest = (r for r in matches if r.identifier not in rule.pins)
         return matches, (*pinned, *islice(rest, rule.limit - len(rule.pins)))
+
+    def match_reasons(self, record: TrafficRecord) -> list[str]:
+        """Explain criteria already satisfied by a projected record, without matching it again."""
+        rule = self.rules.get(record.source)
+        scope = rule.coverage if rule else self
+        located = (record.longitude is not None and record.latitude is not None) or (
+            record.source != "snowplows" and record.geometry
+        )
+        reasons = [scope.mode if located else "missing_location"]
+        if scope.roads:
+            reasons.append("road" if record.roadway else "missing_road")
+        if scope.direction and record.source in _TRAVEL_DIRECTION_SOURCES:
+            known = _direction_key(record.direction or "") in _DIRECTION
+            reasons.append("direction" if known else "missing_direction")
+        if rule:
+            reasons.append("override")
+            reasons.extend(
+                name
+                for name, active in (
+                    ("favorite", record.identifier in rule.pins),
+                    ("full_closure", rule.full_only),
+                    ("event_type", rule.events),
+                    ("severity", rule.severities),
+                    ("region", rule.regions),
+                    ("mileposts", rule.miles),
+                )
+                if active
+            )
+        return reasons
 
     def views_for(self, identifier: str) -> tuple[str, ...]:
         """Return an explicit view selection, or an empty tuple for all views."""
@@ -687,35 +725,35 @@ class FeedRule:
     regions: frozenset[str]
     miles: tuple[float, float] | None
 
-    def accepts(self, report: TrafficRecord) -> bool:
+    def rejection(self, report: TrafficRecord) -> str | None:
         """Require explicit evidence for positively selected event and region criteria."""
         fields = report.attributes
         if self.strict:
             if self.coverage.roads and not report.roadway:
-                return False
+                return "missing_road"
             if (
                 self.coverage.direction
                 and report.source in _TRAVEL_DIRECTION_SOURCES
                 and _direction_key(report.direction or "") not in _DIRECTION
             ):
-                return False
+                return "missing_direction"
         if self.full_only and read_flag(fields.get("is_full_closure")) is not True:
-            return False
+            return "full_closure"
         for key, choices in (("event_type", self.events), ("severity", self.severities)):
             if choices and str(fields.get(key) or "unknown").casefold() not in choices:
-                return False
+                return key
         if self.regions:
             regions = fields.get("regions")
             if not isinstance(regions, tuple) or not any(str(r).casefold() in self.regions for r in regions):
-                return False
+                return "region"
         if self.miles is None:
-            return True
+            return None
         # A range without a road is ambiguous, even for otherwise permissive filters.
         a, b = (_mile(fields.get(k)) for k in ("mp_start", "mp_end"))
         points = [v for v in (a, b) if v is not None]
-        return bool(
-            report.roadway and points and min(points) <= self.miles[1] and max(points) >= self.miles[0]
-        )
+        if not report.roadway or not points or min(points) > self.miles[1] or max(points) < self.miles[0]:
+            return "mileposts"
+        return None
 
 
 _GEOGRAPHY = {"mode", "latitude", "longitude", "radius_mi", "radius_km", "corridor", "buffer_mi", "buffer_km"}

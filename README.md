@@ -2,7 +2,7 @@
 
 # UDOT Utah
 
-Check I-15 before work, compare two canyon routes, or get a quiet reminder about scheduled roadwork. UDOT Utah brings ten Utah Department of Transportation feeds into Home Assistant.
+See which posted closures overlap your next drive, compare two canyon routes, or try a private roadwork alert before you enable it. UDOT Utah brings ten Utah Department of Transportation feeds into Home Assistant.
 
 ![A red car follows State Route 12 around a bend on the Hogback near Boulder, Utah](docs/assets/sr-12-hogsback.jpg)
 
@@ -19,14 +19,20 @@ Check I-15 before work, compare two canyon routes, or get a quiet reminder about
 [Quick start](docs/installation.md) · [Español](docs/es.md) · [Routes](docs/routes.md) · [Personal alerts](docs/notifications.md) · [Dashboards](docs/dashboards.md) · [Compare with The 511](docs/utah-comparison.md)
 
 > [!IMPORTANT]
-> **Upgrading to 2.1.0?** Back up Home Assistant first. Keep your existing scopes, entity IDs and alert profiles. Refresh the browser after restarting. Review your saved rules before enabling new delivery options. [Upgrade and restore](docs/upgrading.md) · [What’s new in 2.1](CHANGELOG.md#210)
+> **Upgrading to 2.2.0?** Back up Home Assistant first. Keep your existing scopes, entity IDs and alert profiles. Refresh the browser after restarting. Review your saved rules before enabling new delivery options. [Upgrade and restore](docs/upgrading.md) · [What’s new in 2.2](CHANGELOG.md#220)
 
-| In 2.1 | Try it |
+## What changes if I leave later?
+
+Open **UDOT Utah → Briefing** and enter your usual drive time. Compare departures now, in 15 minutes and in 30 minutes. Pick a closure to see the published times and affected routes. A 35-minute drive can overlap construction that hasn't started yet.
+
+[Compare departures](docs/departures.md) · [Plan a canyon trip](docs/winter.md) · [Test a notification](docs/notifications.md)
+
+| In 2.2 | Try it |
 | --- | --- |
-| **Compare the drive** | Open **Briefing**, add a second trip and check which events occur on only one route. [Read a comparison](docs/actions.md#compare-trips) |
-| **See a pattern** | Choose **Event trends** to review a week of hourly counts from your existing history. [Dashboard guide](docs/dashboards.md) |
-| **Know when to leave** | Set a departure reminder or a weekly digest. Choose which trip names can appear on your phone. [Personal alerts](docs/notifications.md) |
-| **Keep an eye on the canyon** | Put favorite cameras first in the visual card editor and choose how often to request stills. [Camera guide](docs/cameras.md) |
+| **Find the cause** | Search map reports by road or milepost. In the route editor, review why a report matched and which favorites need attention. [Route guide](docs/routes.md) |
+| **Check the source** | Review posted limits, forecast reasons, recent readings and the time Home Assistant last retrieved a camera image. [Camera guide](docs/cameras.md) |
+| **Try a rule** | Simulate a closure, a forecast change or a cold pavement reading. See which settings would hold or suppress the message. [Personal alerts](docs/notifications.md) |
+| **Automate a drive** | Choose a traffic trigger in the automation editor or import a blueprint that checks whether a changed closure overlaps your drive. [Automations](docs/automations.md) |
 
 ## Start with one route
 

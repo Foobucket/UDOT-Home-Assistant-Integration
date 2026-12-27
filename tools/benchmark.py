@@ -3,6 +3,7 @@
 
 import argparse
 import asyncio
+import gc
 import json
 import os
 import platform
@@ -21,7 +22,11 @@ from custom_components.udot_utah import coordinator, gateway, records, scope
 
 VERSION = json.loads(Path(scope.__file__).with_name("manifest.json").read_text(encoding="utf-8"))["version"]
 if VERSION.startswith("2."):
-    from custom_components.udot_utah import studio, summaries
+    from custom_components.udot_utah import changes, studio, summaries
+
+HAS_PLANNER = Path(scope.__file__).with_name("planner.py").is_file()
+if HAS_PLANNER:
+    from custom_components.udot_utah import planner
 
 
 def times(samples):
@@ -50,6 +55,8 @@ async def measure(func, runs):
 
 async def scenario(size, check=False):
     """Use a repeatable route with events on and off its centerline."""
+    now = datetime.now(UTC)
+    start = int(now.timestamp())
     payload = [
         {
             "ID": i,
@@ -58,12 +65,19 @@ async def scenario(size, check=False):
             "Longitude": -111.9 + ((i % 7) - 3) * 0.003,
             "RoadwayName": "I-15",
             "IsFullClosure": i % 13 == 0,
+            "TrafficRestrictions": [
+                {
+                    "StartDate": start + delay + (i % 60) * 60,
+                    "EndDate": start + delay + (i % 60 + 30) * 60,
+                    "Description": "Overnight paving",
+                }
+                for delay in (-1200, 3600, 86400)
+            ],
         }
         for i in range(size)
     ]
     normalized = records.normalize_records("events", payload)
     assert len(normalized) == size
-    now = datetime.now(UTC)
     snapshots = {"events": gateway.FeedSnapshot(normalized, True, now)}
     settings = {
         "mode": "corridor",
@@ -86,6 +100,15 @@ async def scenario(size, check=False):
             raise SystemExit("Unchanged feed was projected again.")
     runs = 50 if size <= 100 else 25
     lag = []
+    collections = []
+    collecting = 0.0
+
+    def trace_gc(phase, info):
+        nonlocal collecting
+        if phase == "start":
+            collecting = perf_counter()
+        else:
+            collections.append((info["generation"], perf_counter() - collecting))
 
     async def heartbeat():
         while True:
@@ -97,6 +120,7 @@ async def scenario(size, check=False):
     await asyncio.sleep(0.5)
     report = {"size": size, "matches": len(view["events"].matches), "control": times(lag)}
     lag.clear()
+    gc.callbacks.append(trace_gc)
     try:
         report["normalize"] = await measure(lambda: records.normalize_records("events", payload), runs)
         report["projection"] = await measure(project, runs)
@@ -107,7 +131,14 @@ async def scenario(size, check=False):
                 return [project() for _ in range(n)]
 
             lag.clear()
+            collections.clear()
             report[f"scopes_{count}"] = await measure(batch, 10)
+            report[f"gc_peak_{count}_ms"] = {
+                str(level): round(
+                    max((duration for gen, duration in collections if gen == level), default=0) * 1000, 3
+                )
+                for level in range(3)
+            }
             if count == 5:
                 if not lag:
                     await asyncio.sleep(0.01)
@@ -116,7 +147,22 @@ async def scenario(size, check=False):
             trip = summaries.Trip(view, selection, settings, False)
             report["trip"] = await measure(lambda: summaries.trip_summary(trip, now, now, "en"), runs)
             report["preview"] = await measure(lambda: studio.preview(settings, snapshots), runs)
+            state, _ = changes._evaluate(trip, changes._State(), now)
+            report["windows"] = len(view["events"].windows)
+            report["idle_changes"] = await measure(lambda: changes._evaluate(trip, state, now), runs)
+            if HAS_PLANNER:
+                trips = {str(i): trip for i in range(4)}
+
+                def compare():
+                    return planner.plan_trips(trips, now, now, "en", 35, (0, 15, 30))
+
+                report["compare_4x3"] = await measure(compare, runs)
+                result = await asyncio.to_thread(compare)
+                assert len(result["trips"]) == 4
+                assert all(len(t["plan"]["choices"]) == 3 for t in result["trips"].values())
+                assert result["shared_events"] == size
     finally:
+        gc.callbacks.remove(trace_gc)
         pulse.cancel()
         await asyncio.gather(pulse, return_exceptions=True)
     return report
@@ -133,6 +179,8 @@ def enforce(scenarios):
         lag = result["lag_5"]
         if lag["p95"] >= 20 or lag["p100"] >= 100:
             print(f"::warning::Check five-scope scheduling delay for {size} records against idle delay.")
+        if result.get("compare_4x3", {}).get("p95", 0) >= 500:
+            print(f"::warning::Review four-trip comparison performance for {size} scheduled reports.")
 
 
 async def main(check=False):

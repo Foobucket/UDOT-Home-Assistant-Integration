@@ -76,10 +76,16 @@ class _PublishedWindows(FeedEntity, CalendarEntity):
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime
     ) -> list[CalendarEvent]:
         """Read uncapped calendar matches within the user's requested time range."""
-        result = []
-        for report, window in self._current_windows():
-            if window.start >= end_date:
-                break
-            if window.end > start_date:
-                result.append(_calendar_event(report, window))
-        return result
+        windows = self._current_windows()
+
+        def render() -> list[CalendarEvent]:
+            """A broad calendar request can cover thousands of published restrictions."""
+            result = []
+            for report, window in windows:
+                if window.start >= end_date:
+                    break
+                if window.end > start_date:
+                    result.append(_calendar_event(report, window))
+            return result
+
+        return await hass.async_add_executor_job(render)

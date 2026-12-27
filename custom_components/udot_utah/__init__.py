@@ -134,6 +134,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: UdotConfigEntry) -> boo
 async def async_remove_entry(hass: HomeAssistant, entry: UdotConfigEntry) -> None:
     """Remove saved subscriptions only on permanent deletion."""
     ir.async_delete_issue(hass, DOMAIN, f"missing_zone_{entry.entry_id}")
+    ir.async_delete_issue(hass, DOMAIN, f"missing_camera_views_{entry.entry_id}")
     await async_forget_scope(hass, entry.entry_id)
 
 

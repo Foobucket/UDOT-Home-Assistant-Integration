@@ -132,6 +132,13 @@ jobs:
               # These modules load on demand after setup and must travel with the panel.
               assert archive.read(f"{component_path}/www/history.js")
               assert archive.read(f"{component_path}/notifications/recovery.py")
+          if AwesomeVersion(project_version) >= AwesomeVersion("2.2.0"):
+              for module in (
+                  "www/plan.js", "www/evidence.js", "www/review.js", "planner.py",
+                  "notifications/preview.py", "notifications/controls.py", "notifications/timing.py",
+                  "trigger.py", "triggers.yaml", "condition.py", "conditions.yaml",
+              ):
+                  assert archive.read(f"{component_path}/{module}"), module
           archive.extract_directory(component_path, str(component))
           _check_loadable_manifest(component, domain)
           manifest = json.loads((component / "manifest.json").read_text(encoding="utf-8"))

@@ -1,0 +1,24 @@
+# Copyright 2026 - Foobucket
+full_closure_reported:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: udot_utah
+
+published_window_started:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: udot_utah
+
+feed_coverage_lost:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: udot_utah

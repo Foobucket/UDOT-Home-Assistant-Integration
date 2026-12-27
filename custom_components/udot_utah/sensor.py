@@ -41,7 +41,6 @@ from .reports import (
     display_unit,
     get_public_value,
     get_report_phase,
-    get_report_windows,
     public_readings,
 )
 from .units import FOLLOW_HOME_ASSISTANT, unit_preference
@@ -285,6 +284,15 @@ class _LastSuccessfulFetch(FeedEntity, SensorEntity):
         super().__init__(entry, source, "last_fetch")
 
     @property
+    def capability_attributes(self) -> dict[str, Any]:
+        """Let a household dashboard identify the timestamp by source, even after a rename."""
+        return {
+            **(super().capability_attributes or {}),
+            "traffic_summary": "last_fetch",
+            "source": self._source_key,
+        }
+
+    @property
     def available(self) -> bool:
         """Allow access to the last timestamp through a source outage."""
         return True
@@ -353,20 +361,21 @@ class _Report(SelectedRecordEntity, SensorEntity):
         if units:
             attributes["measurement_units"] = units
         if record.source in {"events", "alerts"}:
-            attributes["published_window_phase"] = get_report_phase(record, datetime.now(UTC))
+            feed = self.feed
+            assert feed is not None
+            attributes["published_window_phase"] = get_report_phase(
+                record, datetime.now(UTC), windows=feed.schedule(record)
+            )
         return attributes
 
     def _next_transition(self, now: datetime) -> datetime | None:
         """Refresh the public schedule phase when its next boundary passes."""
         if (record := self.record) is None or record.source not in {"events", "alerts"}:
             return None
+        feed = self.feed
+        assert feed is not None
         return min(
-            (
-                date
-                for window in get_report_windows(record)
-                for date in (window.start, window.end)
-                if date > now
-            ),
+            (date for window in feed.schedule(record) for date in (window.start, window.end) if date > now),
             default=None,
         )
 

@@ -85,3 +85,10 @@ A Home Assistant backup can contain the developer key, routes, profiles and hist
 Use [GitHub Issues](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/issues) for ordinary bugs. If someone could access another person’s information or perform an unauthorized action, use the [private reporting process](../SECURITY.md#report-a-vulnerability).
 
 If a report changes before delivery, Home Assistant drops the superseded message and releases its delivery slot. Check recent decisions before testing again.
+
+## Departure comparisons and previews
+
+- The panel requests cached reports for selected trips. A comparison marker lives in the open panel and expires after 15 minutes. Vehicle numbers entered alongside posted limits stay in the browser. These inputs do not trigger external routing or geocoding.
+- A temporary departure watch belongs to one enabled profile. It expires at departure or when the integration restarts. It does not enable general notification recovery. A simulation never calls a recipient. A separate test send requires confirmation.
+- Treat a notification queue, its deadlines and its destination as personal data. The profile owner can review or cancel eligible work. Editing a profile invalidates old controls. Restore a test backup offline until duplicate delivery has been disabled.
+- A shared card displays only entities accessible to the signed-in user. Detailed departure comparisons remain in the administrator panel. Review who can edit or trigger scripts that use system permissions, especially scripts linked to shared speakers.

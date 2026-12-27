@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from hashlib import sha256
 
 from ..records import TrafficRecord
@@ -53,6 +54,7 @@ class Pending:
     identifier: str
     fingerprint: str
     expires: float
+    interval: tuple[float, float] | None = None
 
     @classmethod
     def capture(cls, f: Fact, revision: int, expires: float) -> Pending | None:
@@ -67,6 +69,7 @@ class Pending:
             sha256(f.record.identifier.encode()).hexdigest(),
             _fingerprint(f.record),
             expires,
+            (f.window[0].timestamp(), f.window[1].timestamp()) if f.window else None,
         )
 
 
@@ -77,7 +80,19 @@ def match_pending(records: tuple[TrafficRecord, ...], waiting: dict[str, Pending
         key: record for record in records if (key := sha256(record.identifier.encode()).hexdigest()) in wanted
     }
     return {
-        key: Fact(row.scope, row.source, record, row.kind, after_gap=True)
+        key: Fact(
+            row.scope,
+            row.source,
+            record,
+            row.kind,
+            after_gap=True,
+            window=(
+                datetime.fromtimestamp(row.interval[0], UTC),
+                datetime.fromtimestamp(row.interval[1], UTC),
+            )
+            if row.interval
+            else None,
+        )
         for key, row in waiting.items()
         if (record := matches.get(row.identifier)) and _fingerprint(record) == row.fingerprint
     }

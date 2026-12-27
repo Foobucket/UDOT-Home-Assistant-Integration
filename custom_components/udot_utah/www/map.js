@@ -55,6 +55,13 @@ function geometry(s) {
         throw new Error();
     return lines;
 }
+export function reverseGeometry(raw) {
+    const lines = geometry(raw);
+    return JSON.stringify({
+        type: "MultiLineString",
+        coordinates: lines.reverse().map((line) => line.reverse()),
+    });
+}
 /** Centered equirectangular display only. The backend owns actual matching. */
 function frame(points, zoom, metric, center, base) {
     const valid = points.length
@@ -258,13 +265,18 @@ export function routeEditor(t, metric, raw, padding, change) {
             render();
         };
         const lon = field(line[index]?.[0], () => { }, "number"), lat = field(line[index]?.[1], () => { }, "number");
-        const write = (append) => {
+        const write = (append, insert = false) => {
             const p = [lon.valueAsNumber, lat.valueAsNumber];
             if (!p.every(Number.isFinite) ||
                 Math.abs(p[0]) > 180 ||
                 Math.abs(p[1]) > 90 ||
-                (append && lines.flat().length >= 5000)) {
+                ((append || insert) && lines.flat().length >= 5000)) {
                 msg.textContent = error;
+                return;
+            }
+            if (insert) {
+                index++;
+                edit((l) => l.splice(index, 0, p));
                 return;
             }
             if (append)
@@ -307,7 +319,7 @@ export function routeEditor(t, metric, raw, padding, change) {
             part = Number(s);
             index = 0;
             render();
-        })), label(t("Point", "Punto"), point), label(t("Longitude", "Longitud"), lon), label(t("Latitude", "Latitud"), lat)), row(n(t("Append", "Añadir"), () => write(true)), n(t("Replace", "Reemplazar"), () => write(false), !line.length), n(t("Earlier", "Antes"), () => shift(-1), !index), n(t("Later", "Después"), () => shift(1), index >= line.length - 1), n(t("Split", "Dividir"), () => edit((l, all) => all.splice(part + 1, 0, l.splice(index))), index < 2 || line.length - index < 2 || lines.length === 50), n(t("Delete point", "Borrar punto"), () => edit((l) => l.splice(index, 1)), !line.length), n(t("Delete line", "Borrar línea"), () => edit((_, all) => all.splice(part, 1)), lines.length === 1)));
+        })), label(t("Point", "Punto"), point), label(t("Longitude", "Longitud"), lon), label(t("Latitude", "Latitud"), lat)), row(n(t("Append", "Añadir"), () => write(true)), n(t("Insert after point", "Insertar tras el punto"), () => write(false, true), !line.length), n(t("Replace", "Reemplazar"), () => write(false), !line.length), n(t("Earlier", "Antes"), () => shift(-1), !index), n(t("Later", "Después"), () => shift(1), index >= line.length - 1), n(t("Split", "Dividir"), () => edit((l, all) => all.splice(part + 1, 0, l.splice(index))), index < 2 || line.length - index < 2 || lines.length === 50), n(t("Delete point", "Borrar punto"), () => edit((l) => l.splice(index, 1)), !line.length), n(t("Delete line", "Borrar línea"), () => edit((_, all) => all.splice(part, 1)), lines.length === 1)));
         if (focused >= 0) {
             const target = view.querySelectorAll(controlsSelector)[focused];
             (target.matches(":disabled") ? point : target).focus({ preventScroll: true });
@@ -315,7 +327,7 @@ export function routeEditor(t, metric, raw, padding, change) {
     };
     render();
     host.addEventListener("udot-buffer", render);
-    host.append(note(t("Local schematic. Tap to add or drag a point. Straight lines do not follow roads automatically. Check the buffer and coordinates.", "Esquema local. Toca para añadir o arrastra un punto. Las líneas no siguen carreteras automáticamente. Revisa el margen y las coordenadas.")), view, msg, fold("GeoJSON", label(t("Import line geometry", "Importar geometría"), area), button(t("Use GeoJSON", "Usar GeoJSON"), () => {
+    host.append(note(t("Local schematic. Tap to add or drag a point. Straight lines can miss curves. Insert points at bends and check whether the shaded buffer includes frontage roads.", "Esquema local. Toca para añadir o arrastra un punto. Las rectas pueden omitir curvas. Añade puntos en las curvas y comprueba si la franja sombreada incluye vías de servicio.")), view, msg, fold("GeoJSON", label(t("Import line geometry", "Importar geometría"), area), button(t("Use GeoJSON", "Usar GeoJSON"), () => {
         try {
             center = base = undefined;
             zoom = 1;
@@ -327,11 +339,28 @@ export function routeEditor(t, metric, raw, padding, change) {
     })));
     return host;
 }
-/** Keep all records accessible through the list, even when markers overlap. */
-export function reportMap(features, t, names, metric) {
+export function reportMap(features, t, names, metric, state = {}) {
     const host = el("div"), view = el("div"), list = el("div", "list");
     const order = Array.from(new Set(features.map((f) => f.properties.source)));
-    const active = new Set(order);
+    const active = new Set(state.layers ? order.filter((source) => state.layers.includes(source)) : order);
+    const pageSize = 25;
+    const pager = row(), summary = status();
+    let start = 0, group;
+    const search = field(state.filter, (value) => {
+        state.filter = value;
+        reset();
+    }, "search");
+    search.maxLength = 128;
+    const matches = (item, term) => {
+        const p = item.properties;
+        const lo = Number(p.mp_start), hi = Number(p.mp_end);
+        const mile = Number(term);
+        return ([item.id, p.title, p.roadway, p.direction, p.location, p.mp_start, p.mp_end]
+            .join(" ")
+            .toLocaleLowerCase()
+            .includes(term) ||
+            (p.mp_start != null && p.mp_end != null && mile >= Math.min(lo, hi) && mile <= Math.max(lo, hi)));
+    };
     const palette = [
         "#247db3",
         "#cd5c24",
@@ -345,9 +374,10 @@ export function reportMap(features, t, names, metric) {
         "#9d6378",
     ];
     const colorOf = (source) => palette[order.indexOf(source)];
-    let center, scale = 1, aspect = 1, listed, focus = "", zoom = 1;
+    let center, scale = 1, aspect = 1, listed, focus = state.focus ?? "", zoom = 1;
     const draw = () => {
-        const selected = features.filter((f) => active.has(f.properties.source));
+        const term = search.value.trim().toLocaleLowerCase();
+        const selected = features.filter((f) => active.has(f.properties.source) && (!term || matches(f, term)));
         const paths = selected.map((item) => item.geometry.type === "Point"
             ? [[item.geometry.coordinates]]
             : item.geometry.type === "LineString"
@@ -359,15 +389,20 @@ export function reportMap(features, t, names, metric) {
         aspect = f.aspect;
         f.svg.setAttribute("aria-label", t("Reported locations. Full list below.", "Ubicaciones notificadas. Lista completa debajo."));
         const clusters = new Map();
-        const locate = (i) => {
+        const locate = (i, members) => {
+            if (members)
+                group = members.length > 1 ? members : undefined;
             focus = selected[i].id;
             center = undefined;
             draw();
-            list.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
+            const pressed = list.querySelector("[aria-pressed=true]");
+            pressed?.focus({ preventScroll: true });
+            if (pressed)
+                list.scrollTop = pressed.offsetTop - list.offsetTop;
         };
         // The same locations are reachable by keyboard through the list.
-        const selectShape = (node, i) => {
-            node.addEventListener("click", () => locate(i));
+        const selectShape = (node, i, members = [i]) => {
+            node.addEventListener("click", () => locate(i, members));
             node.classList.add("marker");
             const hint = shape("title", {});
             hint.textContent = selected[i].properties.title;
@@ -396,15 +431,16 @@ export function reportMap(features, t, names, metric) {
                         .join("/");
                     const cluster = clusters.get(key);
                     if (cluster)
-                        cluster.count++;
+                        cluster.members.push(i);
                     else
-                        clusters.set(key, { point: l[0], count: 1, first: i });
+                        clusters.set(key, { point: l[0], members: [i] });
                 }
             }
         });
-        for (const { point, count, first } of clusters.values()) {
+        for (const { point, members } of clusters.values()) {
+            const count = members.length, first = members[0];
             const marker = f.dot(point, count > 1 ? "var(--text)" : colorOf(selected[first].properties.source), count > 1 ? 14 : 7);
-            selectShape(marker, first);
+            selectShape(marker, first, members);
             if (count > 1) {
                 const [x, y] = f.xy(point), num = shape("text", {
                     x,
@@ -418,27 +454,77 @@ export function reportMap(features, t, names, metric) {
                 f.svg.append(num);
             }
         }
-        view.replaceChildren(f.svg, note(t("Visible features · ", "Elementos visibles · ") + selected.length), note(t("Dots show positions. Dashed lines mark detours, dotted lines show past plow trails.", "Los puntos indican posiciones. Las líneas discontinuas indican desvíos y las punteadas, recorridos anteriores.")));
+        view.replaceChildren(f.svg, note(t("Visible features · ", "Elementos visibles · ") + selected.length), note(t("Filtered out · ", "Excluidos por filtros · ") + (features.length - selected.length)), ...(!selected.length
+            ? [
+                note(features.length
+                    ? t("No matches. Clear the search or select all layers.", "Sin coincidencias. Borra la búsqueda o selecciona todas las capas.")
+                    : t("No map positions. Check feed coverage and locations.", "No hay ubicaciones. Revisa la cobertura y las fuentes.")),
+            ]
+            : []), note(t("Dots show positions. Dashed lines mark detours, dotted lines show past plow trails.", "Los puntos indican posiciones. Las líneas discontinuas indican desvíos y las punteadas, recorridos anteriores.")));
         if (idx !== -1)
             view.append(note(selected[idx].properties.title +
                 " · " +
                 paths[idx].flat().length +
                 t(" positions. First point (longitude, latitude) · ", " posiciones. Punto inicial (longitud, latitud) · ") +
                 paths[idx][0][0].join(", ")));
-        // Keep the list and its keyboard focus stable across zoom and selection.
-        // Only a layer change requires rebuilding up to 1,500 record controls.
-        const key = [...active].join(",");
+        state.layers = active.size === order.length ? undefined : [...active];
+        state.focus = idx === -1 ? "" : focus;
+        const indices = group ?? selected.map((_, i) => i);
+        if (idx >= 0)
+            start = Math.floor(indices.indexOf(idx) / pageSize) * pageSize;
+        const shown = indices.slice(start, start + pageSize);
+        // Page the DOM independently from the map so every member of a dense
+        // cluster remains reachable without requiring hundreds of tab stops.
+        const key = JSON.stringify([[...active], term, group, start]);
         if (listed === key) {
             list.querySelector("[aria-pressed=true]")?.setAttribute("aria-pressed", "false");
-            list.children[idx]?.setAttribute("aria-pressed", "true");
+            list.children[shown.indexOf(idx)]?.setAttribute("aria-pressed", "true");
             return;
         }
         listed = key;
-        list.replaceChildren(...selected.map((item, i) => {
+        pager.replaceChildren();
+        if (group)
+            pager.append(button(t("Show all results", "Mostrar todos los resultados"), () => {
+                group = undefined;
+                draw();
+                list.querySelector("[aria-pressed=true],button")?.focus();
+            }));
+        const changePage = (step) => {
+            start += step;
+            focus = "";
+            draw();
+            list.querySelector("button")?.focus();
+        };
+        if (start > 0)
+            pager.append(button(t("Previous results", "Resultados anteriores"), () => changePage(-pageSize)));
+        if (start + pageSize < indices.length)
+            pager.append(button(t("Next results", "Resultados siguientes"), () => changePage(pageSize)));
+        summary.textContent = indices.length
+            ? (group ? t("In this group · ", "En este grupo · ") : t("Results · ", "Resultados · ")) +
+                (start + 1) +
+                "–" +
+                (start + shown.length) +
+                t(" of ", " de ") +
+                indices.length
+            : "";
+        list.replaceChildren(...shown.map((i) => {
+            const item = selected[i];
             const role = item.properties.geometry_role;
             const b = button((names[item.properties.source] ?? item.properties.source) +
                 " · " +
-                item.properties.title +
+                [
+                    item.properties.title,
+                    item.properties.roadway,
+                    item.properties.direction,
+                    item.properties.location,
+                    item.properties.mp_start != null
+                        ? "MP " +
+                            item.properties.mp_start +
+                            (item.properties.mp_end != null ? "–" + item.properties.mp_end : "")
+                        : "",
+                ]
+                    .filter(Boolean)
+                    .join(" · ") +
                 (role === "reported_detour"
                     ? t(" · Detour", " · Desvío")
                     : role === "reported_trail"
@@ -449,6 +535,8 @@ export function reportMap(features, t, names, metric) {
         }));
     };
     const reset = () => {
+        start = 0;
+        group = undefined;
         zoom = 1;
         focus = "";
         center = undefined;
@@ -462,7 +550,7 @@ export function reportMap(features, t, names, metric) {
         "": t("All layers", "Todas las capas"),
         ...Object.fromEntries(order.map((k) => [k, names[k] ?? k])),
         selected: t("Custom layers", "Capas elegidas"),
-    }, "", (value) => {
+    }, active.size === order.length ? "" : active.size === 1 ? [...active][0] : "selected", (value) => {
         active.clear();
         keys.forEach((control, i) => {
             const enabled = !value || value === order[i];
@@ -474,7 +562,7 @@ export function reportMap(features, t, names, metric) {
     });
     layers.querySelector('option[value="selected"]').disabled = true;
     const keys = order.map((source) => {
-        const control = check(names[source] ?? source, true, (enabled) => {
+        const control = check(names[source] ?? source, active.has(source), (enabled) => {
             if (enabled)
                 active.add(source);
             else
@@ -487,12 +575,12 @@ export function reportMap(features, t, names, metric) {
         return control;
     });
     draw();
-    host.append(fold(t("Combine layers", "Combinar capas"), grid(...keys)), row(label(t("Layer", "Capa"), layers), mapButton(t, "+", () => {
+    host.append(label(t("Search road, location, report ID or milepost", "Buscar vía, ubicación, ID o milla"), search), fold(t("Combine layers", "Combinar capas"), grid(...keys)), row(label(t("Layer", "Capa"), layers), mapButton(t, "+", () => {
         zoom = Math.min(64, zoom * 2);
         draw();
     }), mapButton(t, "−", () => {
         zoom = Math.max(1, zoom / 2);
         draw();
-    }), mapButton(t, "←", () => pan(-120, 0)), mapButton(t, "→", () => pan(120, 0)), mapButton(t, "↑", () => pan(0, 70)), mapButton(t, "↓", () => pan(0, -70)), button(t("Fit", "Ajustar"), reset)), view, list);
+    }), mapButton(t, "←", () => pan(-120, 0)), mapButton(t, "→", () => pan(120, 0)), mapButton(t, "↑", () => pan(0, 70)), mapButton(t, "↓", () => pan(0, -70)), button(t("Fit", "Ajustar"), reset)), view, summary, pager, list);
     return host;
 }

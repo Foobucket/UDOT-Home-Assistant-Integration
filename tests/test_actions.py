@@ -435,6 +435,7 @@ def test_briefing_reuses_decoded_windows_and_classifies_from_all_of_them(monkeyp
     events = normalize_records("events", [{"ID": 1, "TrafficRestrictions": restrictions}])
     feeds = {"events": _feed(events)}
     parse = Mock(wraps=reports.get_report_windows)
+    monkeypatch.setattr("custom_components.udot_utah.coordinator.get_report_windows", parse)
     monkeypatch.setattr(actions, "_BRIEF_LIMIT", 1)
     monkeypatch.setattr(actions, "get_report_windows", parse)
     monkeypatch.setattr(reports, "get_report_windows", parse)

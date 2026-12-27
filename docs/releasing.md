@@ -84,6 +84,8 @@ configuration and finishes before it needs a UDOT key.
 
 Open **Actions → Maintenance → Compare the latest release with Marketplace and HACS**. Check the actual version returned for `udot_utah` in the shared feed. A successful job can report a pending update. Review its notices and warnings before declaring a version visible. The release and catalog use separate publication schedules.
 
+The job prints the stable release time, catalog file time when supplied, last repository check and most recent [generation run](https://github.com/hacs/integration/actions/workflows/generate-hacs-data.yml). If generation stopped or the file predates the release, check the upstream run before changing a tag. If the entry was checked later but still differs, verify the manifest, tag and repository identity. A missing timestamp leaves the cause uncertain. Catalog inclusion alone cannot show which version a particular installation has read.
+
 Allow several hours for a stable release to appear. HACS generates catalog data
 every four hours, and Home Assistant refreshes it every six hours. Routine releases
 use the existing catalog entry. [How releases reach users](https://contributors.home-assistant.io/marketplace/guides/releases/#how-a-release-reaches-users) · [Shared catalog](https://contributors.home-assistant.io/marketplace/guides/catalog/)

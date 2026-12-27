@@ -8,6 +8,7 @@ import sys
 import sysconfig
 import time
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from importlib.metadata import distributions
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -18,7 +19,12 @@ OSV = "https://api.osv.dev/v1/querybatch"
 LIMIT = 32 * 1024**2
 
 
-def fetch(url, payload=None):
+GENERATOR = (
+    "https://api.github.com/repos/hacs/integration/actions/workflows/generate-hacs-data.yml/runs?per_page=1"
+)
+
+
+def fetch(url, payload=None, *, headers=None):
     """Bound third-party responses, tolerate brief outages and never send a GitHub token."""
     request = Request(
         url,
@@ -34,6 +40,8 @@ def fetch(url, payload=None):
         try:
             with urlopen(request, timeout=25) as response:
                 data = response.read(LIMIT + 1)
+                if headers is not None:
+                    headers.update(response.headers.items())
             if len(data) > LIMIT:
                 raise ValueError("Maintenance response exceeds the size limit.")
             return json.loads(data)
@@ -61,6 +69,49 @@ def catalog_status(latest, catalog, now):
     return f"::warning::UDOT Utah {tag} is overdue in the catalog. Listing: {seen}. Check hacs/default."
 
 
+def publication(latest, catalog, modified, run):
+    """Explain which part of discovery has evidence. A feed check cannot see a user's device."""
+    published = datetime.fromisoformat(latest["published_at"])
+    result = catalog_status(latest, catalog, datetime.now(UTC))
+    last = catalog.get("1483896156", {}).get("last_fetched")
+    label = "unknown"
+    if isinstance(last, (int, float)) and 0 < last < 10**10:
+        label = datetime.fromtimestamp(last, UTC).isoformat()
+    state = run.get("conclusion") or run.get("status", "unknown")
+    if state not in {"success", "failure", "cancelled", "in_progress", "queued", "timed_out"}:
+        state = "unknown"
+    print(
+        f"GitHub published {published.isoformat()}. Catalog file {modified or 'unknown'}. Repository checked {label}. Latest generator {state}."
+    )
+    if "lists UDOT" in result:
+        print(result + " Check Settings > Updates on the target device after its next refresh.")
+    elif (modified and modified < published) or state in {"failure", "cancelled", "timed_out"}:
+        print(
+            result.split(" Check hacs/default.")[0]
+            + " Check upstream generation before changing this repository."
+        )
+    elif isinstance(last, (int, float)) and last >= published.timestamp():
+        print(result + " The entry was checked after release. Verify the manifest, tag and catalog record.")
+    else:
+        print(result + " No confirmed post-release scan of this entry yet.")
+
+
+def report_catalog(latest):
+    """Read the public generator independently so its API quota cannot mask a catalog result."""
+    headers = {}
+    data = fetch(f"{CATALOG}?check={int(time.time())}", headers=headers)
+    modified = None
+    try:
+        modified = parsedate_to_datetime(next(v for k, v in headers.items() if k.lower() == "last-modified"))
+    except StopIteration, ValueError, TypeError, OverflowError:
+        pass
+    try:
+        run = fetch(GENERATOR)["workflow_runs"][0]
+    except OSError, IndexError, KeyError, TypeError, ValueError:
+        run = {}
+    publication(latest, data, modified, run)
+
+
 def dependencies():
     """Read versions in the disposable test environment and exact frontend lockfile."""
     import yaml
@@ -75,6 +126,34 @@ def dependencies():
     for key in yaml.safe_load(lock.read_text(encoding="utf-8"))["packages"]:
         name, version = key.rsplit("@", 1)
         yield "npm", name, version
+
+
+def grouped_advisories(findings):
+    """Join advisory aliases for the same installed package without hiding unresolved IDs."""
+    groups = {}
+    for index, (ecosystem, name, version, identifier) in enumerate(sorted(findings)):
+        aliases = {identifier}
+        if index < 20 and re.fullmatch(r"(?:GHSA|PYSEC|CVE)-[a-zA-Z0-9-]+", identifier):
+            try:
+                detail = fetch("https://api.osv.dev/v1/vulns/" + identifier)
+                aliases.update(
+                    value
+                    for value in detail.get("aliases", [])
+                    if isinstance(value, str) and re.fullmatch(r"(?:CVE|GHSA|PYSEC)-[a-zA-Z0-9-]+", value)
+                )
+            except OSError, TypeError, ValueError:
+                pass  # Report the original identifier even during an advisory detail outage.
+        bucket = groups.setdefault((ecosystem, name, version), [])
+        for previous in list(bucket):
+            if aliases & previous:
+                aliases.update(previous)
+                bucket.remove(previous)
+        bucket.append(aliases)
+    return [
+        (eco, name, version, " ".join(sorted(ids)))
+        for (eco, name, version), bucket in groups.items()
+        for ids in bucket
+    ]
 
 
 def audit(packages):
@@ -98,11 +177,14 @@ def audit(packages):
             for issue in result.get("vulns", []):
                 package = query["package"]
                 findings.add((package["ecosystem"], package["name"], query["version"], issue["id"]))
-    for ecosystem, name, version, identifier in sorted(findings):
+    groups = grouped_advisories(findings)
+    for ecosystem, name, version, identifier in groups:
         # Restrict third-party identifiers to plain text in workflow annotations.
         item = re.sub(r"[^a-zA-Z0-9./@_+ -]", "", f"{ecosystem} {name} {version} {identifier}")
         print(f"::warning::Review dependency advisory: {item}")
-    print(f"OSV checked {total} test and build packages. Advisory records: {len(findings)}.")
+    print(
+        f"OSV checked {total} test and build packages. Advisory records: {len(findings)}. Distinct groups: {len(groups)}."
+    )
     if findings:
         print("Check affected usage and upstream fixes. Keep versions required by Home Assistant together.")
 
@@ -114,5 +196,4 @@ if __name__ == "__main__":
         audit(dependencies())
     else:
         release = json.load(sys.stdin)
-        data = fetch(f"{CATALOG}?check={int(time.time())}")
-        print(catalog_status(release, data, datetime.now(UTC)))
+        report_catalog(release)

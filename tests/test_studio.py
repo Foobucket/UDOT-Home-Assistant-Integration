@@ -149,12 +149,92 @@ def test_preview_unavailable_and_large_catalog():
     records = tuple(_report(i) for i in range(90))
     snapshot = gateway.FeedSnapshot(records, True)
     assert len(studio._catalog(snapshot, "")["records"]) == 50
-    assert studio._catalog(snapshot, "not present") == {"records": []}
+    assert studio._catalog(snapshot, "not present")["records"] == []
     result = studio.preview(
         {**_BASE, "record_limit": 100, "sources": ["events", "alerts"]}, {"events": snapshot}
     )
     assert result["feeds"]["alerts"]["matching"] is None
     assert len(result["warnings"]) == 2
+    second = studio._catalog(snapshot, "", offset=50)
+    assert len(second["records"]) == 40 and second["total"] == 90 and second["next_offset"] is None
+    assert studio._catalog(snapshot, "")["next_offset"] == 50
+    assert not studio._catalog(replace(snapshot, is_available=False), "")["records"]
+
+
+def test_preview_and_picker_explain_the_same_selection():
+    """Every omitted row has one cause, including limits and missing reserved pins."""
+    rows = [
+        {"ID": 1, "Latitude": 40.75, "Longitude": -111.89, "RoadwayName": "I-15", "Direction": "NB"},
+        {"ID": 2, "Latitude": 40.76, "Longitude": -111.89},
+        {"ID": 3, "Latitude": 40.76, "Longitude": -111.89},
+        {"ID": 4, "Latitude": 40.76, "Longitude": -111.89},
+        {"ID": 5, "Latitude": 41.0, "Longitude": -111.89},
+        {"ID": 6, "RoadwayName": "SR-210"},
+        {"ID": 7, "Direction": "SB"},
+        {"ID": 8},
+    ]
+    snap = gateway.FeedSnapshot(normalize_records("events", rows), True)
+    draft = {
+        "sources": ["events"],
+        "mode": "corridor",
+        "corridor": _LINE,
+        "buffer_mi": 2,
+        "roads": "I-15",
+        "direction": "NB",
+        "is_unlocated_included": False,
+        "feed_options": {"events": {"limit": 3, "pins": [{"id": "1"}, {"id": "7"}]}},
+    }
+    data = studio.preview(draft, {"events": snap})["feeds"]["events"]
+    assert data["matching"] == 4 and data["selected"] == 2 and data["excluded"] == 4
+    assert data["reasons"] == {
+        "reserved": 1,
+        "limit": 1,
+        "corridor": 1,
+        "missing_location": 1,
+        "road": 1,
+        "direction": 1,
+    }
+    assert data["favorites"] == [{"id": "7", "reason": "direction"}]
+    picker = studio._catalog(snap, "", draft=draft)["records"]
+    assert picker[0]["reasons"] == ["corridor", "road", "direction", "override", "favorite"]
+    assert picker[1]["reasons"] == ["corridor", "missing_road", "missing_direction", "override"]
+    assert [item["reasons"] for item in picker[:2]] == [item["reasons"] for item in data["samples"]]
+    assert [item["reason"] for item in picker[2:]] == [
+        "reserved",
+        "limit",
+        "corridor",
+        "road",
+        "direction",
+        "missing_location",
+    ]
+
+
+def test_pinned_view_survives_source_changes():
+    """Explain the specific view without substituting another at the same site."""
+    pin = {"id": "42", "views": ["B"]}
+    draft = {**_BASE, "sources": ["cameras"], "feed_options": {"cameras": {"pins": [pin]}}}
+    url = "https://www.udottraffic.utah.gov/example.png"
+    first = {"Id": "A", "Status": "Enabled", "Url": url}
+    for other, issue in (
+        ([], "missing_view"),
+        ([dict(first, Id="B", Status="Disabled")], "disabled_view"),
+        ([dict(first, Id="B", Url="invalid")], "unsupported_view"),
+        ([dict(first, Id="B")], None),
+    ):
+        rows = normalize_records("cameras", [{"Id": 42, "Views": [first, *other]}])
+        output = studio.preview(draft, {"cameras": gateway.FeedSnapshot(rows, True)})
+        info = output["feeds"]["cameras"]
+        assert info["favorites"] == ([{"id": "42", "view": "B", "reason": issue}] if issue else [])
+        assert info["entities"] == 3 + bool(other)
+        assert Scope.create(draft).views_for("42") == ("B",)
+    no_view = normalize_records("cameras", [{"Id": "42"}])
+    pin["views"] = []
+    assert (
+        studio.preview(draft, {"cameras": gateway.FeedSnapshot(no_view, True)})["feeds"]["cameras"][
+            "favorites"
+        ][0]["reason"]
+        == "missing_view"
+    )
 
 
 async def _command(instance, kind, **values):
@@ -187,6 +267,13 @@ async def test_real_editor_commands_and_conflicts(hass, udot_api):
     assert await _command(hass, "catalog", **base, source="unknown") == "invalid_scope"
     catalog = await _command(hass, "catalog", **base, source="cameras")
     assert "https" not in json.dumps(catalog) and catalog["records"][0]["views"][0]["id"] == "404"
+    stale = {**current, "revision": "old"}
+    assert await _command(hass, "catalog", **stale, source="cameras") == "stale_revision"
+    current_list = await _command(hass, "catalog", **current, source="cameras", offset=0)
+    assert current_list["records"][0]["reasons"] == ["radius"]
+    health = await _command(hass, "health", **base)
+    assert health["sources"]["events"]["status"] == "ready"
+    assert "api_key" not in json.dumps(health)
     busy = hass.data[studio._WORKERS]
     async with busy, busy, busy:
         assert await _command(hass, "scopes") == "busy"
@@ -208,6 +295,7 @@ async def test_real_editor_commands_and_conflicts(hass, udot_api):
     }
     projected = await _command(hass, "preview", **current)
     assert projected["warnings"] and projected["feeds"]["events"]["selected"] == 0
+    assert projected["previous_entities"] == original["entities"]
     assert entry.options == item["options"]
     assert (await _command(hass, "apply", **current))["revision"] != current["revision"]
     assert entry.runtime_data.data["events"].selected == ()
@@ -262,6 +350,13 @@ async def test_public_camera_pool_and_image_health(hass, udot_api, monkeypatch):
     transport._images.clear()
     await async_get_image(hass, ids[1])
     assert hass.states.get(ids[1]).attributes["image_status"] == "repeated"
+    entity = hass.data["camera"].get_entity(ids[1])
+    transport._remember(entity._image_address(), None, asyncio.get_running_loop().time())
+    assert await entity.async_camera_image() is None
+    last = entity.extra_state_attributes["last_failed"]
+    assert await entity.async_camera_image() is None
+    assert entity.extra_state_attributes["last_failed"] == last
+    transport._images.clear()
 
     async def missing(_url):
         return None
@@ -278,6 +373,101 @@ async def test_public_camera_pool_and_image_health(hass, udot_api, monkeypatch):
     await hass.config_entries.async_unload(scopes[1].entry_id)
     assert camera._POOL not in hass.data and session.detached
     assert entity.extra_state_attributes["image_status"] == "unavailable"
+
+
+async def test_repair_only_after_repeated_complete_catalogs(hass, udot_api):
+    """Incomplete metadata and repeated callbacks cannot create a Repair."""
+    reports, _, _ = udot_api
+    entry = await _add_scope(hass, "Pins", ["cameras"], record_limit=2)
+    selected = {"cameras": {"pins": [{"id": "303", "views": ["404"]}]}}
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "feed_options": selected})
+    await hass.config_entries.async_reload(entry.entry_id)
+    issue = f"missing_camera_views_{entry.entry_id}"
+    registry = ir.async_get(hass)
+    coord = entry.runtime_data
+    client = coord.lease.gateway
+
+    async def refresh():
+        await client.async_refresh(["cameras"], force=True)
+        await coord.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    catalog = reports["cameras"]
+    views = catalog[0]["Views"]
+    saved = views.pop()
+    await refresh()
+    coord.async_update_listeners()
+    assert not registry.async_get_issue(DOMAIN, issue)
+    reports["cameras"] = gateway.FeedError("No metadata")
+    await refresh()
+    assert not registry.async_get_issue(DOMAIN, issue)
+    reports["cameras"] = catalog
+    views.append(dict(saved, Status="Disabled"))
+    await refresh()
+    assert registry.async_get_issue(DOMAIN, issue).translation_key == "missing_camera_views"
+    views[:] = [saved]
+    await refresh()
+    assert not registry.async_get_issue(DOMAIN, issue)
+    reports["cameras"] = []
+    await refresh()
+    await refresh()
+    assert registry.async_get_issue(DOMAIN, issue)
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "feed_options": {}})
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert not registry.async_get_issue(DOMAIN, issue)
+
+
+@pytest.mark.parametrize("phase", ["second_copy", "keepalive", "pending"])
+async def test_frame_bound_to_changed_address(hass, udot_api, monkeypatch, phase):
+    """An approved replacement may fail, but A must never be attributed to B."""
+    from unittest.mock import AsyncMock
+
+    reports, _, _ = udot_api
+    entry = await _add_scope(hass, "Repointed view", ["cameras"], record_limit=1)
+    item = _entity(hass, entry, "camera", "cameras:303:view:404")
+    entity = hass.data["camera"].get_entity(item.entity_id)
+    transport = hass.data[camera._POOL]
+    original = entity._image_address()
+    image = await entity._async_snapshot()
+    old = dict(entity.extra_state_attributes)
+
+    async def switch():
+        reports["cameras"][0]["Views"][0]["Url"] = "https://www.udottraffic.utah.gov/new.png"
+        await entry.runtime_data.async_force_refresh()
+        assert entity.available and original != entity._image_address()
+
+    if phase == "pending":
+
+        async def delayed(_url):
+            await switch()
+            return image
+
+        monkeypatch.setattr(transport, "async_image", delayed)
+        assert await entity.async_camera_image() is None
+    else:
+        writes = []
+
+        async def write(data):
+            writes.append(data)
+            if len(writes) == (1 if phase == "second_copy" else 2):
+                await switch()
+
+        monkeypatch.setattr(camera.web.StreamResponse, "prepare", AsyncMock())
+        monkeypatch.setattr(camera.web.StreamResponse, "write", AsyncMock(side_effect=write))
+        monkeypatch.setattr(camera.web.StreamResponse, "write_eof", AsyncMock())
+        monkeypatch.setattr(camera, "STILL_STREAM_KEEPALIVE_SECONDS", 0.001)
+        async with asyncio.timeout(2):
+            await entity.handle_async_still_stream(Mock(), 30)
+        assert len(writes) == (2 if phase == "second_copy" else 3)
+        assert image.data in writes[0] and image.data not in writes[-1]
+    assert entity.extra_state_attributes["image_revision"] != old["image_revision"]
+    assert entity.extra_state_attributes["image_status"] == "not_requested"
+    monkeypatch.setattr(transport, "async_image", AsyncMock(return_value=None))
+    assert await entity.async_camera_image() is None
+    assert "last_retrieved" not in entity.extra_state_attributes
+    assert entity.extra_state_attributes["last_failed"]
+    with pytest.raises(camera.web.HTTPServiceUnavailable):
+        await entity.handle_async_still_stream(Mock(), 30)
 
 
 def test_camera_links_reject_ambiguous_pairs():
@@ -310,11 +500,14 @@ async def test_preview_key_reuse_and_zone_input(hass, udot_api):
     )
     assert form["step_id"] == "scope"
     amount = len(udot_api[1])
-    check = await flow.async_configure(start["flow_id"], {"sources": ["events", "cameras"]})
+    check = await flow.async_configure(
+        start["flow_id"], {"sources": ["events", "cameras"], "duration_minutes": 30.0}
+    )
     assert check["step_id"] == "preview" and "…" in check["description_placeholders"]["counts"]
     assert amount == len(udot_api[1])
     created = await flow.async_configure(start["flow_id"], {})
     await hass.async_block_till_done(wait_background_tasks=True)
+    assert created["result"].options["duration_minutes"] == 30
     assert created["result"].data == entry.data
     initial = await flow.async_init(DOMAIN, context={"source": "user"})
     ident = initial["flow_id"]

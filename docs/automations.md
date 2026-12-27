@@ -10,6 +10,7 @@ For a weekday comparison using two trips, see [Compare routes in an automation](
 
 | I want to… | Use this blueprint |
 | --- | --- |
+| Run actions when a changed closure overlaps a drive starting soon | [Departure change](../blueprints/automation/udot_utah/departure-change.yaml) |
 | Run actions for each new closure, a schedule boundary or a feed outage | [Closure, condition or feed change](../blueprints/automation/udot_utah/traffic-change.yaml) |
 | Create one persistent notification when the first full closure appears | [Full closure notification](../blueprints/automation/udot_utah/closure-notification.yaml) |
 | Keep using the original four event and alert changes | [Traffic event and alert changes](../blueprints/automation/udot_utah/record-changes.yaml) |
@@ -17,6 +18,40 @@ For a weekday comparison using two trips, see [Compare routes in an automation](
 Open the blueprint on GitHub and copy the page URL. In Home Assistant, go to **Settings → Automations & scenes → Blueprints → Import blueprint**. Paste the URL, review the preview and import it. Choose **Create automation** and select your UDOT Utah scope or entity. [Import and re-import blueprints](https://www.home-assistant.io/docs/automation/using_blueprints/)
 
 If you imported a blueprint before upgrading, re-import it to pick up changes. Automations copied into YAML need a manual edit. The full closure notification now checks closure-specific details across all matches. Its trigger still depends on **Full closure reported** changing from off to on.
+
+## Use the automation editor
+
+Open **Settings → Automations & scenes → Create automation**. Look for UDOT Utah in the trigger picker. Select a saved trip for each trigger.
+
+| Trigger | What makes it run |
+| --- | --- |
+| Full closure reported | A new full closure or an existing event that becomes a full closure. A second closure can trigger it while the route sensor is already on. |
+| Published interval started | An existing report enters a posted time window. A newly discovered report already in progress can arrive as a different kind of change. |
+| Feed coverage lost | A previously complete source stops supplying complete results. |
+
+Add **A posted closure overlaps the drive** as a condition. Enter 15 for **Leave in minutes** and 35 for the drive duration. This checks for any known full closure during that drive. A false condition can also mean missing information. Don't invert it to announce that the road is open.
+
+To require that the *changed report itself* overlaps the drive, import [Departure change](../blueprints/automation/udot_utah/departure-change.yaml). Set **When to listen** to your [Workday](https://www.home-assistant.io/integrations/workday/) binary sensor being on and a vacation helper being off. Under **Actions**, choose how to alert the household. A quiet prompt such as “Review your drive before leaving” avoids naming the trip on a shared speaker. Separately configured personal notices can duplicate your automation.
+
+```yaml
+triggers:
+  - trigger: udot_utah.full_closure_reported
+    options:
+      config_entry_id: YOUR_ENTRY_ID
+conditions:
+  - condition: udot_utah.closure_overlaps_drive
+    options:
+      config_entry_id: YOUR_ENTRY_ID
+      leave_in: 15
+      duration_minutes: 35
+actions:
+  - action: persistent_notification.create
+    data:
+      title: Check your drive
+      message: A closure overlaps your planned drive.
+```
+
+The triggers use the same bounded change events as [traffic changes](actions.md#traffic-changes). They do not replay existing incidents when you reload an automation. For an appointment-driven check, [pass a calendar time](departures.md#use-a-time-from-a-calendar).
 
 ## Catch the second closure
 

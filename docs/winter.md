@@ -49,3 +49,15 @@ response_variable: outlook
 Check `outlook.is_available` and the length of `outlook.segments` first. Within each segment, read `updated_at` alongside each period’s `timeframe`, `condition` and `condition_reason`. For example, “3 to 6 hours” belongs to the forecast UDOT issued. Opening the dashboard does not restart that clock. Missing timeframes stay null.
 
 [UDOT forecast fields](https://udottraffic.utah.gov/help/endpoint/futuredrivingconditions) · [Check the UDOT Traffic map](https://udottraffic.utah.gov/)
+
+## Read a canyon briefing
+
+Enable **Current road conditions**, **Forecast road conditions**, **Traffic events**, **Mountain passes**, **Road weather stations** and any other feeds you need. On a winding road, add enough points to follow the bends. Turn on route order and review the [departure comparison](departures.md). Check reported road conditions, pass visibility, gusts and recent plow fixes alongside the published restrictions.
+
+The evidence list reserves room for a highlighted report even when it is beyond the first few records. The list follows the configured order and can skip intervening segments. Nearby ramps, frontage roads and repeated sections on an out-and-back route can make that order approximate. A highlighted condition is a reason to read the report. It cannot assess the safety of the drive.
+
+## Check posted restrictions
+
+Where UDOT supplies limits, compare a published number to the corresponding vehicle dimension or weight in the displayed unit. The browser keeps those inputs local. A height of 12 ft 6 in is **12.5 ft**. A US short ton is 2,000 lb. A metric tonne is 1,000 kg. Mileposts remain Utah road references.
+
+Read the report's direction, location, time and posted instructions. A missing limit, a number without a reliable unit, a number higher than your vehicle's dimension, or a missing report cannot establish clearance or legal access. The list has a display limit. Check the original [UDOT report](https://udottraffic.utah.gov/) before departure.

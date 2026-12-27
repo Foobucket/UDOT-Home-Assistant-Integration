@@ -225,8 +225,20 @@ def check_frontend(work: Path, env: dict[str, str], with_deps: bool) -> None:
     check_assets(work / ASSETS, ROOT / ASSETS)
     if not env.get("CHROME_PATH"):
         options = ["--with-deps"] if with_deps else []
-        run("exec", "playwright", "install", *options, "chromium")
+        browsers = ["chromium", "firefox", "webkit"] if with_deps else ["chromium"]
+        run("exec", "playwright", "install", *options, *browsers)
     run("test")
+    if with_deps and not env.get("CHROME_PATH"):
+        # Chromium owns the aggregate coverage check. Keep the other engines
+        # focused on critical interactions and reuse this disposable build.
+        env["PLAIN"] = "1"
+        for engine in ("firefox", "webkit"):
+            run(
+                "test",
+                f"--browser={engine}",
+                "--grep",
+                "read-only card|first trip guide|Spanish navigation|notification preview never sends|shows typed summaries",
+            )
 
 
 def check(suite: str, *, with_deps: bool = False) -> None:

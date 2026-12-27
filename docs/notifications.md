@@ -34,6 +34,17 @@ Choose the same trip in both profiles. **Duplicate** starts a disabled copy. Cha
 
 If you switch profiles or presets with unsaved changes, cancel the prompt to stay and save your edits. Drafts exist only in the open panel. Closing the browser discards them.
 
+If another browser changed the profile, select **Reload profiles** and review the current settings. Reloading discards your draft. An old copy cannot mute, resume, cancel or delete the new version.
+
+## Try a rule for a particular time
+
+1. Choose **Canyon weather**. Select a trip with weather stations. Under **Message**, choose the **Example trip** and enter a date at 5:45 AM in the profile’s time zone. Leave the date blank to try the current time.
+2. Select **Pavement at 29 °F (−1.7 °C)** and **Preview only**. With the original threshold and quiet hours, the reading qualifies. The notice waits until 6 AM. At that time it still needs a recent reading and permission to send. Change **During quiet hours** to **Suppress** to see how the result changes.
+3. Read **Delivery decision** separately from the sample message. The preview treats a disabled profile as enabled for this example only. **Edit matching settings** takes you back to the relevant controls. Check **Next departure** if you have a regular trip.
+4. Try a changed schedule, start or end of work, sign, public alert, forecast, snowplow, stale reading or restored feed. **Compare message details** shows how the same example reads on a lock screen, expanded or spoken. Private messages stay generic.
+
+Examples use invented data. Preview reads your settings without fetching reports, sending a message, starting a cooldown or changing the queue. It cannot predict future presence, helper state or device availability. A sample can match your profile even if the trip does not collect that feed. Enable the feed on the trip before relying on the rule. **Send test** is a separate, confirmed delivery.
+
 ## Pick a destination
 
 | Destination | What to expect |
@@ -74,6 +85,10 @@ A rule can narrow a trip’s existing matches. It cannot turn on a disabled feed
 
 Road and severity filters accept comma-separated, whole labels. Direction applies to traffic events and signs. Enter weather thresholds in the units printed on the controls. Detailed readings use your trip's display units. A missing measurement or unknown unit cannot trigger a threshold. A removed report or an expired window **does not confirm that the road reopened**.
 
+**Threshold units** initially follows the example trip. A single profile applies the same physical limits to all its trips. Switch between miles and kilometres to check the values. Your saved thresholds stay unchanged until you edit a number. The initial limits correspond to 0 °C, 1.609344 km and 72.42048 km/h. Choose **Affected lanes** or **Forecast reason** under **Included details** for destinations where it is appropriate to show them.
+
+Enable **Require two consecutive qualifying weather readings** if one isolated reading generates too many alerts. The second reading must have a newer observation time. A feed interruption, a stale reading or a reading outside the limits starts the count over. This option can delay or prevent a weather alert. It has no effect on new closures.
+
 ## Set the schedule
 
 - Choose weekdays and an allowed interval. An overnight interval belongs to its starting day. Equal endpoints disable that time restriction. The time zone follows Home Assistant unless you specify one such as `America/Denver`.
@@ -88,6 +103,8 @@ If two trips share a closure, a grouped profile keeps following it as long as it
 An 11 PM summary held until 6 AM still belongs to the previous evening. The next 11 PM summary keeps its own place in the schedule. A suppressed notification stays suppressed even if the destination was busy. A departure reminder expires at departure.
 
 ### Read a household summary
+
+The first three changes give priority to new closures, priority increases and changes in posted hours. A shared report needs only one line. If there are more changes, open **Review** on a supported phone or check **More changes in the latest summary** in the profile. The list shows the remaining trips and change types for up to 30 minutes in this session. **No pending changes** can appear alongside an unavailable trip.
 
 Detailed summaries show the number of pending changes and current traffic event and full closure counts for up to six trips. A larger set shows how many trips were omitted. The totals include all matches in each trip, even if your notification filters are narrower. Overlapping trips can include the same event. A weekly summary reports the current situation and pending changes from the last 24 hours, not a seven-day event history.
 
@@ -104,6 +121,22 @@ Set **Upcoming departure** to your regular departure time and **Departure lead (
 
 Weekdays refer to the departure itself. For a Monday departure at 12:10 AM with 15 minutes of lead, allow delivery at 11:55 PM Sunday. Quiet hours and the allowed time range still apply when the message would be sent. Reminder times follow the local clock. A skipped spring-forward time moves to the first observed minute after the gap. A repeated hour in fall cannot deliver the same scheduled summary twice.
 
+A busy destination cannot push a reminder past departure. If a digest and departure coincide, one summary covers both on the same profile. Departure summaries include the age of the traffic feed when available. Check **Feed late** before relying on the counts. The integration gives due requests priority one refresh cycle before the reminder and keeps the usual request limits.
+
+### Follow one departure
+
+Select a departure in the comparison or open **Follow this departure** on an enabled profile. Choose one of its trips, a departure in the next 24 hours and a duration of 1–720 minutes. Confirm **Start private watch** and the destination. A complete recent events feed is required.
+
+Home Assistant checks the saved trip once a minute using cached data. It sends one generic private notice if a published full closure starts or stops overlapping the drive, or the overlap changes. The overlap describes the posted times. It cannot predict delay. The usual quiet hours, pauses, presence, helper and destination limits apply. Other rules on the profile continue as before.
+
+Under **Waiting notices and pauses**, cancel the watch or check when it expires. A new watch replaces the previous one on this profile. A watch ends at departure, after a delivery attempt, when you edit or delete the profile, or on a Home Assistant restart.
+
+### Plan around a holiday
+
+Set up the Home Assistant Workday binary sensor for your region. Enter its entity ID, such as `binary_sensor.workday_sensor`, as **Required helper entity ID**. It must be on at delivery. For a reminder before midnight, check the workday of the departure with a template helper. If the helper is missing or unavailable, the rule stays quiet.
+
+For one exception, use **Skip next departure** or **Pause through Friday**. The Friday pause ends at midnight as Saturday begins in the profile’s time zone. Select **Unmute** to resume sooner.
+
 ### Use presence and priority
 
 Under **Filters and thresholds**, enter the entity ID of a `person`, `device_tracker`, `binary_sensor` or `input_boolean`. **Only at home** allows delivery when the state is `home` or `on`. **Only away** uses other known states. The two summary options also ask for a briefing when the selected person arrives or leaves. Presence changes are checked once a minute. A missing, unknown or unavailable state blocks delivery and resets the comparison. The first known state establishes a baseline.
@@ -113,6 +146,8 @@ Choose **Escalations** to control a newly reported full closure, a change to ful
 ### Pause a trip or a single report
 
 Open **Recent decisions** on your saved profile. **Snooze** pauses an incident for 30 minutes. **Acknowledge** pauses it for 24 hours. Confirm the action while signed in. The controls expire after 30 minutes and cannot be reused. **Mute** pauses the whole profile for 24 hours. Use **Unmute** to resume early.
+
+When a departure is configured, **Snooze until my next drive** uses the next qualifying departure within a week. **Waiting notices and pauses** shows the trip, reason, next check, expiry and whether the item is saved for restart. Use **End snooze** or **Cancel** on the appropriate item. Only the profile owner sees this list. Reload to see recent changes.
 
 To stop indefinitely, clear **Enable this rule** and save. Delete the profile to erase its local history. Permanently removing a trip deletes profiles that include it, even when they also follow other trips.
 

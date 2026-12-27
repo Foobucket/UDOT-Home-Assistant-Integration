@@ -13,17 +13,22 @@ from functools import partial
 from hashlib import blake2s
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 import aiohttp
 from aiohttp import web
 from homeassistant.components.camera import Camera
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util.hass_dict import HassKey
 from yarl import URL
 
+from .definitions import DOMAIN
 from .entities import EntitySpec, SelectedRecordEntity, async_discover_entities
+from .inventory import snapshot_address as _snapshot_address
+from .inventory import view_problems, view_source
 from .records import TrafficRecord
 
 if TYPE_CHECKING:
@@ -42,41 +47,13 @@ MAX_CACHE_ENTRIES = 32
 MAX_IMAGE_PIXELS = 16_000_000
 MAX_REDIRECTS = 3
 MAX_PARALLEL_IMAGES = 4
-MAX_URL_LENGTH = 4096
 IMAGE_CHUNK_BYTES = 64 * 1024
 
-_IMAGE_HOSTS = frozenset({"www.udottraffic.utah.gov", "udottraffic.utah.gov"})
 _SNAPSHOT_BOUNDARY = "udot-snapshot"
 _IMAGE_ACCEPT = "image/jpeg, image/png, image/gif, image/webp"
 _IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 _JPEG_SIZE_MARKERS = frozenset({0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF})
-
-
-def _snapshot_address(value: object, relative_to: URL | None = None) -> URL | None:
-    """Accept only approved HTTPS origins, including each redirect target."""
-    if not isinstance(value, str) or not 0 < len(value) <= MAX_URL_LENGTH:
-        return None
-    if "\\" in value or any(
-        character.isspace() or ord(character) < 32 or ord(character) == 127 for character in value
-    ):
-        return None
-    try:
-        url = URL(value)
-        if relative_to is not None:
-            url = relative_to.join(url)
-        if (
-            url.scheme == "https"
-            and url.host in _IMAGE_HOSTS
-            and url.port == 443
-            and "@" not in url.raw_authority
-            and not url.raw_query_string
-            and not url.raw_fragment
-        ):
-            return url
-    except ValueError:
-        return None
-    return None
 
 
 def _jpeg_size(data: bytes) -> tuple[int, int] | None:
@@ -168,6 +145,7 @@ class _RecentResult:
 
     image: _Image | None
     expires_at: float
+    completed: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     @property
     def byte_count(self) -> int:
@@ -227,6 +205,11 @@ class _ImageTransport:
         while len(self._images) > MAX_CACHE_ENTRIES or self._cached_bytes > MAX_CACHE_BYTES:
             _, removed = self._images.popitem(last=False)
             self._cached_bytes -= removed.byte_count
+
+    def failed_at(self, url: URL) -> datetime:
+        """Replaying a cached failure must not advance the last attempted time."""
+        recent = self._images.get(url)
+        return recent.completed if recent and recent.image is None else datetime.now(UTC)
 
     async def async_image(self, url: URL) -> _Image | None:
         """Coalesce callers without charging them for earlier copies of the same download."""
@@ -314,6 +297,55 @@ def _published_views(record: TrafficRecord | None) -> Iterator[tuple[str, Mappin
         yield str(view["id"]), view
 
 
+@callback
+def _watch_pins(hass: HomeAssistant, entry: UdotConfigEntry) -> None:
+    """Raise one repair after the same view fails two distinct complete catalogs."""
+    issue = f"missing_camera_views_{entry.entry_id}"
+    coordinator = entry.runtime_data
+    rule = coordinator.scope.rules.get("cameras")
+    if "cameras" not in coordinator.sources or not rule or not rule.pins:
+        ir.async_delete_issue(hass, DOMAIN, issue)
+        return
+    pins = rule.pins
+    previous: datetime | None = None
+    unresolved: set[tuple[str, str]] = set()
+
+    @callback
+    def check() -> None:
+        nonlocal previous, unresolved
+        feed = coordinator.get_feed("cameras")
+        if not feed or not feed.is_available or feed.snapshot.last_success == previous:
+            return
+        previous = feed.snapshot.last_success
+        missing = {
+            (key, view)
+            for key, requested in pins.items()
+            if key in feed.selected_by_id
+            for view, _ in view_problems(feed.selected_by_id[key], requested)
+        }
+        if absent := pins.keys() - feed.selected_by_id.keys():
+            # A filtered-out location is still in the catalog. Only warn if
+            # the source actually withdrew the pinned record.
+            absent.difference_update(record.identifier for record in feed.snapshot.records)
+            missing.update((key, "") for key in absent)
+        if missing & unresolved:
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                issue,
+                config_entry_id=entry.entry_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="missing_camera_views",
+            )
+        else:
+            ir.async_delete_issue(hass, DOMAIN, issue)
+        unresolved = missing
+
+    entry.async_on_unload(coordinator.async_add_listener(check))
+    check()
+
+
 class _InterruptedFrame(Exception):
     """The camera was removed while the client was receiving a multipart frame."""
 
@@ -324,7 +356,7 @@ class TrafficCamera(SelectedRecordEntity, Camera):
     _attr_brand = "UDOT"
     _attr_model = "Traffic camera view"
     # The UI needs retrieval time, but every successful download advances it.
-    _unrecorded_attributes = frozenset({"last_retrieved"})
+    _unrecorded_attributes = frozenset({"last_retrieved", "last_failed", "image_revision"})
 
     def __init__(
         self,
@@ -338,10 +370,23 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         super().__init__(entry, record, f"view:{view_id}", "snapshot", view_id=view_id)
         self._view_id = view_id
         self._transport = transport
-        self._last_image: tuple[URL, datetime, bytes] | None = None
+        self._last_image: tuple[datetime, bytes] | None = None
+        self._last_failed: datetime | None = None
         self._health = "not_requested"
         self._removed = asyncio.Event()
         self.async_on_remove(self._removed.set)
+        self._address = self._image_address()
+        self._revision = uuid4().hex
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Do not carry an image, clock or failure state to a replacement view."""
+        if self._address != (address := self._image_address()):
+            self._address = address
+            self._revision = uuid4().hex
+            self._last_image = self._last_failed = None
+            self._health = "not_requested"
+        super()._handle_coordinator_update()
 
     @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
@@ -353,13 +398,7 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         if self._removed.is_set() or self.coordinator.unloading:
             return None
         view = self._view(self.record)
-        if (
-            view is not None
-            and isinstance(status := view.get("status"), str)
-            and status.strip().casefold() == "enabled"
-        ):
-            return _snapshot_address(view.get("url"))
-        return None
+        return view_source(view)[1] if view is not None else None
 
     def _view(self, record: TrafficRecord | None) -> Mapping[str, object] | None:
         """Look up the current provider view without depending on its position."""
@@ -377,14 +416,18 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         previous = self._last_image
         if address is None:
             return {"image_status": "unavailable"}
-        if previous and previous[0] == address:
-            return {"image_status": self._health, "last_retrieved": previous[1].isoformat()}
-        return {"image_status": "not_requested" if previous else self._health}
+        details = {"image_status": self._health, "image_revision": self._revision}
+        if previous:
+            details["last_retrieved"] = previous[0].isoformat()
+        if self._last_failed:
+            details["last_failed"] = self._last_failed.isoformat()
+        return details
 
     async def _async_snapshot(self) -> _Image | None:
         """Fetch a snapshot only while the same provider view is current."""
         if not super().available or (address := self._image_address()) is None:
             return None
+        revision = self._revision
         try:
             image = await self._transport.async_image(address)
         except asyncio.CancelledError:
@@ -394,19 +437,19 @@ class TrafficCamera(SelectedRecordEntity, Camera):
             if not self._removed.is_set() or (caller is not None and caller.cancelling()):
                 raise
             return None
-        if address != self._image_address() or not super().available:
+        if address != self._image_address() or revision != self._revision or not super().available:
             return None
         previous = self._last_image
         if image is None:
-            if self._health != "failed" or (previous and address != previous[0]):
-                if previous and address != previous[0]:
-                    self._last_image = None
+            failed = self._transport.failed_at(address)
+            if failed != self._last_failed:
+                self._last_failed = failed
                 self._health = "failed"
                 self.async_write_ha_state()
-        elif not previous or previous[0] != address or previous[1] != image.fetched:
-            repeated = previous and previous[0] == address and previous[2] == image.digest
+        elif not previous or previous[0] != image.fetched:
+            repeated = previous and previous[1] == image.digest
             self._health = "repeated" if repeated else "retrieved"
-            self._last_image = (address, image.fetched, image.digest)
+            self._last_image = (image.fetched, image.digest)
             self.async_write_ha_state()
         return image
 
@@ -424,14 +467,15 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         frame: _Image,
         *,
         changed: bool,
-        address: URL | None = None,
+        address: URL | None,
+        revision: str,
     ) -> bool:
         """Send one current frame, interrupting a stalled client on camera removal."""
         write_started = False
 
         async def write_current() -> bool:
             nonlocal write_started
-            if not self.available or (address is not None and address != self._image_address()):
+            if not self.available or address != self._image_address() or revision != self._revision:
                 return False
             # Each image can have a different validated type. Join once to avoid
             # a second full-size copy of the raster when adding the trailing CRLF.
@@ -442,7 +486,7 @@ class TrafficCamera(SelectedRecordEntity, Camera):
             part = b"".join((header, frame.data, b"\r\n"))
             write_started = True
             await response.write(part)
-            if changed and self.available:
+            if changed and self.available and address == self._image_address() and revision == self._revision:
                 # Chromium paints one part behind. Send each change twice so it appears immediately.
                 await response.write(part)
             return True
@@ -462,6 +506,7 @@ class TrafficCamera(SelectedRecordEntity, Camera):
     async def handle_async_still_stream(self, request: web.Request, interval: float) -> web.StreamResponse:
         """Keep the camera dialog open with periodic snapshots."""
         address = self._image_address()
+        revision = self._revision
         if (image := await self._async_snapshot()) is None:
             raise web.HTTPServiceUnavailable
 
@@ -471,20 +516,21 @@ class TrafficCamera(SelectedRecordEntity, Camera):
         )
         await response.prepare(request)
 
-        async def poll_snapshot() -> tuple[URL | None, _Image | None]:
+        async def poll_snapshot() -> _Image | None:
             """Keep polling independent of the deadline for replaying cached bytes."""
             await asyncio.sleep(delay)
-            address = self._image_address()
-            return address, await self._async_snapshot()
+            return await self._async_snapshot()
 
         loop = asyncio.get_running_loop()
         # Watch removal before either copy of the first frame can block. Start
         # the next provider poll only after the client accepts the first image.
         removed = asyncio.create_task(self._removed.wait())
-        write_frame = partial(self._async_write_frame, response, removed)
+        # The stream belongs to its starting URL, including every repeated frame.
+        # A replacement provider view must open a new stream, even if B fails.
+        write_frame = partial(self._async_write_frame, response, removed, address=address, revision=revision)
         poll = None
         try:
-            if await write_frame(image, changed=True, address=address):
+            if await write_frame(image, changed=True):
                 deadline = loop.time() + STILL_STREAM_KEEPALIVE_SECONDS
                 poll = asyncio.create_task(poll_snapshot())
             while poll is not None and self.available:
@@ -496,13 +542,13 @@ class TrafficCamera(SelectedRecordEntity, Camera):
                 if not self.available:
                     break
                 if poll in done:
-                    address, snapshot = poll.result()
-                    if snapshot is not None and snapshot != image and address is not None:
-                        if await write_frame(snapshot, changed=True, address=address):
+                    snapshot = poll.result()
+                    if snapshot is not None and snapshot != image:
+                        if await write_frame(snapshot, changed=True):
                             image = snapshot
                             deadline = loop.time() + STILL_STREAM_KEEPALIVE_SECONDS
-                    if not self.available:
-                        break
+                        else:
+                            break
                     poll = asyncio.create_task(poll_snapshot())
                 if loop.time() >= deadline:
                     if not await write_frame(image, changed=False):
@@ -531,6 +577,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: UdotConfigEntry, _async_add_entities: AddEntitiesCallback
 ) -> None:
     """Create credential-free image transport and discover published views."""
+    _watch_pins(hass, entry)
     if "cameras" not in entry.runtime_data.sources:
         return
     if (transport := hass.data.get(_POOL)) is None:

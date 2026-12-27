@@ -1,10 +1,14 @@
 // Copyright 2026 - Foobucket
 /** Administrator workspace. Drafts exist only in memory for the current page. */
-import { button, canDiscard, check, choice, command, el, feeds, field, fold, grid, label, lang, message, multi, note, row, section, service, status, task, } from "./shared.js";
+import { button, canDiscard, check, choice, command, el, feeds, field, fold, grid, label, lang, localTime, message, multi, note, row, section, service, status, task, } from "./shared.js";
 import { style } from "./style.js";
-function overview(h, t, scope, all, host, latest) {
+import { Baselines, departureResults, plannerInputs } from "./plan.js";
+import { evidence, health, reportLink } from "./evidence.js";
+function overview(h, t, scope, all, host, latest, settings, watch) {
     const config_entry_id = scope.entry_id, language = h.language.startsWith("es") ? "es" : "en", names = feeds(t);
-    const time = (s) => s ? new Date(s).toLocaleString(h.language, { timeZone: h.config.time_zone }) : "—";
+    const time = (s) => localTime(h, s);
+    const marks = new Baselines(), controls = plannerInputs(t, scope);
+    const mapState = {};
     const winter = {
         lowest_surface: t("Lowest pavement", "Mínimo en el pavimento"),
         pavement_freezing: t("Pavement at or below freezing", "Pavimento a temperatura de congelación o inferior"),
@@ -20,7 +24,7 @@ function overview(h, t, scope, all, host, latest) {
         past_published_window: t("Window elapsed", "Período finalizado"),
         unknown: t("Timing unknown", "Horario desconocido"),
     };
-    const card = (title, data, unique) => {
+    const card = (id, title, data, unique) => {
         const counts = grid();
         const health = {
             complete: t("Complete", "Completa"),
@@ -37,12 +41,23 @@ function overview(h, t, scope, all, host, latest) {
             time(data.evaluated_at) +
             t(" · Fetched summary ", " · Resumen ") +
             time(data.generated_at)));
+        if (data.plan)
+            result.append(departureResults(h, t, id, data.plan, data.generated_at, all, extras.length + 1, marks, inspect, settings, watch));
         const closures = data.sources.events?.full_closures;
-        if (closures?.records.length)
-            result.append(...closures.records.map((c) => el("div", "item", el("strong", "", [c.roadway, c.direction, c.location].filter(Boolean).join(" · ")), note([phases[c.phase], c.lanes_affected].filter(Boolean).join(" · ")), time(c.start) + " – " + time(c.end))), ...(closures.omitted_details
+        if (closures?.records.length) {
+            const published = fold(t("Published closure windows", "Horarios de cierre publicados"), ...closures.records.map((c) => el("div", "item", el("strong", "", [c.roadway, c.direction, c.location].filter(Boolean).join(" · ")), note([phases[c.phase], c.lanes_affected, c.restriction].filter(Boolean).join(" · ")), time(c.start) + " – " + time(c.end), ...(c.updated_at ? [note(t("Updated · ", "Actualizado · ") + time(c.updated_at))] : []))), ...(closures.omitted_details
                 ? [note(t("Additional closures · ", "Cierres adicionales · ") + closures.omitted_details)]
                 : []));
+            published.open = !data.plan;
+            result.append(published);
+        }
         const details = grid();
+        const coverage = {
+            unavailable: t("Feed unavailable", "Fuente no disponible"),
+            none: t("No usable readings", "Sin lecturas válidas"),
+            partial: t("Partial coverage", "Cobertura parcial"),
+            all: t("Complete sample", "Muestra completa"),
+        };
         for (const [k, v] of Object.entries(data.winter))
             details.append(el("div", "tile", el("strong", "", winter[k] ?? k), v.value == null
                 ? "—"
@@ -50,11 +65,40 @@ function overview(h, t, scope, all, host, latest) {
                     ? v.value
                         ? t("Yes", "Sí")
                         : t("No", "No")
-                    : v.value.toLocaleString(h.language, { maximumFractionDigits: 2 }) + " " + (v.unit ?? ""), note(v.eligible +
-                t(" eligible · ", " válidos · ") +
-                (v.excluded ?? "—") +
-                t(" excluded", " excluidos")), note(time(v.updated_at))));
-        result.append(details, fold(t("Matching reports and last complete fetch", "Informes coincidentes y última descarga completa"), counts));
+                    : v.value.toLocaleString(h.language, { maximumFractionDigits: 2 }) + " " + (v.unit ?? ""), note(t("Eligible · ", "Válidas · ") +
+                (v.eligible ?? "—") +
+                t(" · Excluded · ", " · Excluidas · ") +
+                (v.excluded ?? "—")), note(t("Observed · ", "Observado · ") + time(v.updated_at)), ...(v.coverage
+                ? [
+                    note([
+                        coverage[v.coverage],
+                        v.station,
+                        t("Age limit · ", "Límite de antigüedad · ") + v.max_age_minutes + " min",
+                    ]
+                        .filter(Boolean)
+                        .join(" · ")),
+                ]
+                : []), ...(v.excluded
+                ? [
+                    note(t("Excludes stale, missing or unusable observations.", "Se excluyen lecturas antiguas, ausentes o no válidas.")),
+                ]
+                : []), ...(v.reference
+                ? [
+                    note(v.reference === "corridor"
+                        ? t("Distance to corridor", "Distancia al corredor")
+                        : t("Distance to center", "Distancia al centro")),
+                ]
+                : []), ...(v.record_id ? [reportLink(h, t, id, v.source, v.record_id)] : [])));
+        if (details.childElementCount)
+            result.append(el("h3", "", t("Current observations", "Observaciones actuales")), note(t("Readings describe specific locations at the time shown, even for future departures.", "Las lecturas corresponden a puntos concretos en la hora indicada, incluso para salidas futuras.")), details);
+        const passes = data.sources.mountainpasses;
+        if (passes?.passes?.length)
+            result.append(fold(t("Pass observations", "Observaciones de pasos de montaña"), ...passes.passes.map((p) => el("div", "item", el("strong", "", p.name || p.id), note((p.recent
+                ? t("Recent · ", "Reciente · ")
+                : t("Old or unknown time · ", "Hora antigua o desconocida · ")) + time(p.updated_at)), [p.surface_status, p.precipitation, p.snowfall_rate, p.forecasts].filter(Boolean).join(" · "), reportLink(h, t, id, "mountainpasses", p.id))), note(t("Additional passes · ", "Otros pasos · ") + (passes.omitted_passes ?? 0))));
+        if (data.plan)
+            result.append(evidence(h, t, data.plan, data.sources));
+        result.append(fold(t("Matching reports and last complete fetch", "Informes coincidentes y última descarga completa"), counts));
         return result;
     };
     const trips = el("div"), info = status(), out = el("div"), repeated = el("div");
@@ -87,9 +131,20 @@ function overview(h, t, scope, all, host, latest) {
     }, "datetime-local");
     const choices = Object.fromEntries(all.filter((s) => s.entry_id !== config_entry_id).map((s) => [s.entry_id, s.title]));
     let extras = [];
-    const query = () => JSON.stringify([extras, departure.value, instant]);
+    const query = () => JSON.stringify([extras, departure.value, instant, controls.read()]);
+    const inspect = (iso) => {
+        const date = new Date(iso);
+        departure.value = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        departure.dispatchEvent(new Event("input"));
+        const repeat = repeated.querySelector("select");
+        if (repeat && new Date(departure.value).getTimezoneOffset() !== date.getTimezoneOffset())
+            repeat.value = "second";
+        instant = date;
+        refresh.click();
+    };
     let applied = query();
-    const fetchBriefing = async () => {
+    let generation = 0;
+    const fetchBriefing = async (background, stamp) => {
         if (extras.length > 3) {
             info.textContent = t("Choose up to three other trips.", "Elige hasta tres viajes más.");
             return;
@@ -99,53 +154,82 @@ function overview(h, t, scope, all, host, latest) {
             info.textContent = t("Choose a valid local departure time.", "Elige una hora local de salida válida.");
             return;
         }
-        const when = instant ? { departure: instant.toISOString() } : {};
+        const options = controls.read();
+        if (!options) {
+            info.textContent = t("Use whole minutes. Drive duration is 0–720. Later departures must be different offsets of 1–720 minutes.", "Usa minutos enteros. La duración admite 0–720. Las salidas posteriores deben sumar de 1 a 720 minutos y ser distintas.");
+            return;
+        }
+        const when = { ...options, ...(instant ? { departure: instant.toISOString() } : {}) };
+        const outdated = () => stamp !== generation ||
+            !trips.isConnected ||
+            selected !== query() ||
+            (background && (document.hidden || trips.matches(":focus-within")));
         const results = document.createDocumentFragment();
         if (!extras.length) {
-            results.append(card(scope.title, await service(h, "get_trip_summary", { config_entry_id, language, ...when })));
+            const data = await service(h, "get_trip_summary", { config_entry_id, language, ...when });
+            if (outdated())
+                return;
+            marks.retain([config_entry_id]);
+            results.append(card(config_entry_id, scope.title, data));
         }
         else {
             const compared = await service(h, "compare_trips", { config_entry_ids: [config_entry_id, ...extras], language, ...when });
+            if (outdated())
+                return;
+            marks.retain(Object.keys(compared.trips));
             results.append(note(t("Shared incidents · ", "Sucesos comunes · ") +
-                (compared.shared_events ?? t("Unknown", "Desconocido"))), grid(...Object.entries(compared.trips).map(([id, v]) => card(all.find((s) => s.entry_id === id).title, v, compared.unique_events?.[id] ?? null))));
+                (compared.shared_events ?? t("Unknown", "Desconocido"))), el("div", "journey", ...Object.entries(compared.trips).map(([id, v]) => card(id, all.find((s) => s.entry_id === id).title, v, compared.unique_events?.[id] ?? null))));
         }
         // Only redraw results. Retain expanded source details and in-progress edits.
         if (!trips.isConnected || selected !== query())
             return;
         if (applied === selected) {
             const details = trips.querySelectorAll("details");
-            results.querySelectorAll("details").forEach((item, i) => (item.open = !!details[i]?.open));
+            results.querySelectorAll("details").forEach((item, i) => {
+                const old = details[i];
+                if (old && old.firstChild?.textContent === item.firstChild?.textContent)
+                    item.open = old.open;
+            });
         }
         applied = selected;
+        if (background)
+            info.textContent = "";
         trips.replaceChildren(results);
     };
     let running = false;
-    const run = async () => {
-        if (running)
-            return;
+    const run = async (background = false) => {
+        const stamp = ++generation;
         const selected = query();
         running = true;
         try {
-            await fetchBriefing();
+            await fetchBriefing(background, stamp);
         }
         catch (err) {
-            if (!trips.isConnected || selected !== query())
+            if (generation !== stamp || !trips.isConnected || selected !== query())
                 return;
+            marks.clear();
+            if (background) {
+                info.textContent = message(t, err);
+                if (trips.matches(":focus-within"))
+                    return;
+            }
             trips.replaceChildren();
-            throw err;
+            if (!background)
+                throw err;
         }
         finally {
-            running = false;
+            if (stamp === generation)
+                running = false;
         }
     };
     const refresh = task(t, t("Show briefing", "Mostrar resumen"), info, run, "primary");
     const automatic = () => {
         if (!document.hidden && !trips.matches(":focus-within") && !running && applied === query())
-            refresh.click();
+            void run(true);
     };
     const timer = window.setInterval(automatic, 60000);
     document.addEventListener("visibilitychange", automatic);
-    const pick = fold(t("Departure and comparison", "Salida y comparación"), label(t("Departure in device time", "Salida en hora del dispositivo"), departure), repeated, note(t("Compare up to three other trips. Times below use ", "Compara con hasta tres viajes. Horario de ") +
+    const pick = fold(t("Departure and comparison", "Salida y comparación"), label(t("Departure in device time", "Salida en hora del dispositivo"), departure), repeated, controls.controls, note(t("Blank duration uses each saved trip. Zero checks the departure instant. Clear later departures to compare fewer times.", "Una duración vacía usa la guardada en cada viaje. Cero consulta solo la salida. Borra las salidas posteriores para comparar menos horas.")), note(t("Compare up to three other trips. Times below use ", "Compara con hasta tres viajes. Horario de ") +
         h.config.time_zone), multi(choices, extras, (v) => {
         extras = v;
     }));
@@ -158,14 +242,30 @@ function overview(h, t, scope, all, host, latest) {
             await draw(target);
         });
     };
-    const forecast = detail(t("Forecast periods", "Períodos del pronóstico"), async (target) => {
+    const periods = async (target) => {
         const f = await service(h, "get_forecast", { config_entry_id });
         target.append(note(f.is_available
             ? t("Periods as published. Additional segments · ", "Períodos publicados. Tramos adicionales · ") +
                 f.omitted_segments
             : t("Forecast unavailable", "Pronóstico no disponible")));
+        if (f.is_available && !f.segments.length)
+            target.append(note(t("No forecast for this trip.", "No hay pronóstico para este viaje.")));
         for (const s of f.segments)
-            target.append(fold(s.roadway || t("Segment", "Tramo"), note(time(s.updated_at)), ...s.periods.map((p) => el("div", "item", [p.timeframe, p.condition, p.condition_reason].filter(Boolean).join(" · "))), note(t("Additional periods · ", "Períodos adicionales · ") + s.omitted_periods)));
+            target.append(fold(s.roadway || t("Segment", "Tramo"), note(time(s.updated_at)), ...s.periods.map((p, i) => el("div", "item", ...(i === s.first_yellow_or_red
+                ? [el("strong", "", t("First yellow or red period · ", "Primer período amarillo o rojo · "))]
+                : []), [p.timeframe || t("Time unknown", "Hora desconocida"), p.condition, p.condition_reason]
+                .filter(Boolean)
+                .join(" · "))), note(t("Additional periods · ", "Períodos adicionales · ") + s.omitted_periods)));
+    };
+    const forecast = detail(t("Forecast periods", "Períodos del pronóstico"), periods);
+    const canyon = detail(t("Canyon briefing", "Resumen de montaña"), async (target) => {
+        for (const group of trips.querySelectorAll("details:not([data-optional])"))
+            group.open = true;
+        target.append(note(t("See closure windows, current observations and road reports above. Check each source time. Plow locations do not confirm that a road has been cleared.", "Consulta los cierres, las observaciones y el estado vial arriba. Verifica la hora de cada fuente. La ubicación de un quitanieves no confirma que la carretera esté despejada.")));
+        if (scope.options.sources.includes("cameras"))
+            await cameraGallery(target, scope, latest);
+        if (scope.options.sources.includes("forecast") && target.isConnected)
+            await periods(target);
     });
     let trails = false, detours = false;
     const history = detail(t("Event trends", "Tendencias de incidentes"), async (target) => {
@@ -183,16 +283,28 @@ function overview(h, t, scope, all, host, latest) {
         if (!target.isConnected)
             return;
         const { reportMap } = await import("./map.js");
-        target.append(note(t("Omitted features · ", "Elementos omitidos · ") + result.omitted), note(result.unavailable_feeds.length
+        target.append(note(t("Omitted features · ", "Elementos omitidos · ") + result.omitted), note(t("Reports without geometry · ", "Informes sin geometría · ") + (result.unmapped ?? "—")), note(result.unavailable_feeds.length
             ? t("Unavailable · ", "Sin datos · ") + result.unavailable_feeds.map((k) => names[k]).join(", ")
-            : ""), reportMap(result.features, t, names, scope.metric));
+            : ""), reportMap(result.features, t, names, scope.metric, mapState));
     });
-    host.replaceChildren(pick, row(refresh), trips, row(check(t("Include plow trails", "Incluir recorridos de quitanieves"), false, (v) => (trails = v)), check(t("Include detours", "Incluir desvíos"), false, (v) => (detours = v))), row(map, ...(scope.options.sources.includes("forecast") ? [forecast] : []), ...(scope.options.sources.includes("events") ? [history] : [])), info, out);
+    host.replaceChildren(pick, row(refresh), trips, row(check(t("Include plow trails", "Incluir recorridos de quitanieves"), false, (v) => (trails = v)), check(t("Include detours", "Incluir desvíos"), false, (v) => (detours = v))), row(map, canyon, detail(t("Feed health", "Estado de las fuentes"), async (target) => {
+        target.append(await health(h, t, config_entry_id));
+    }), ...(scope.options.sources.includes("forecast") ? [forecast] : []), ...(scope.options.sources.includes("events") ? [history] : [])), info, out);
     refresh.click();
     return () => {
+        marks.clear();
         window.clearInterval(timer);
         document.removeEventListener("visibilitychange", automatic);
     };
+}
+async function cameraGallery(pane, scope, latest) {
+    await import("./loader.js");
+    if (!pane.isConnected)
+        return;
+    const card = document.createElement("udot-utah-trip");
+    card.hass = latest();
+    card.showCameras(scope.entry_id, scope.title);
+    pane.append(card);
 }
 class UtahPanel extends HTMLElement {
     root = this.attachShadow({ mode: "open" });
@@ -211,6 +323,13 @@ class UtahPanel extends HTMLElement {
                     : "trip";
     }
     revision = 0;
+    selected = "";
+    warn = (event) => {
+        if (this.root.querySelector("[data-dirty=true]")) {
+            event.preventDefault();
+            event.returnValue = true;
+        }
+    };
     narrow = false;
     set hass(h) {
         const old = this.current;
@@ -218,11 +337,13 @@ class UtahPanel extends HTMLElement {
         if (!this.isConnected)
             return;
         // State changes in the house must never reset a draft in progress.
-        if (!old ||
-            old.user?.id !== h.user?.id ||
-            old.user?.is_admin !== h.user?.is_admin ||
-            old.language !== h.language)
+        if (!old || old.user?.id !== h.user?.id || old.user?.is_admin !== h.user?.is_admin) {
+            this.selected = "";
             void this.load();
+        }
+        else if (old.language !== h.language && !this.root.querySelector("[data-dirty=true]")) {
+            void this.load(this.selected);
+        }
         else {
             const gallery = this.root.querySelector("udot-utah-trip");
             if (gallery)
@@ -230,16 +351,18 @@ class UtahPanel extends HTMLElement {
         }
     }
     disconnectedCallback() {
+        window.removeEventListener("beforeunload", this.warn);
         this.stopRefresh?.();
         this.stopRefresh = undefined;
         this.revision++;
         this.root.replaceChildren();
     }
     connectedCallback() {
+        window.addEventListener("beforeunload", this.warn);
         if (this.current)
-            void this.load();
+            void this.load(this.selected);
     }
-    async load(id = "") {
+    async load(id = "", reverse = false) {
         this.stopRefresh?.();
         this.stopRefresh = undefined;
         const h = this.current, t = lang(h.language), stamp = ++this.revision, host = el("div"), msg = status();
@@ -247,6 +370,7 @@ class UtahPanel extends HTMLElement {
         const main = el("main", "main", el("div", "banner", el("small", "", t("Utah • Road reports", "Utah • Informes de tráfico")), el("h1", "", t("My trips", "Mis viajes")), t("Review reported conditions and plan your alerts.", "Consulta las condiciones y configura tus avisos.")));
         this.root.replaceChildren(el("style", "", style + ":host{height:100%;overflow:hidden}"), el("div", "wrap", bar, main));
         main.append(msg);
+        main.lang = h.language;
         if (!h.user?.is_admin) {
             msg.textContent = message(t, { code: "unauthorized" });
             return;
@@ -256,7 +380,7 @@ class UtahPanel extends HTMLElement {
             const { scopes, version } = await command(h, "scopes");
             if (stamp !== this.revision)
                 return;
-            if (version && version !== "2.1.0") {
+            if (version && version !== "2.2.0") {
                 msg.textContent = t("UDOT Utah was updated. Refresh the browser before editing.", "UDOT Utah se actualizó. Recarga el navegador antes de editar.");
                 main.append(button(t("Refresh", "Recargar"), () => location.reload()));
                 return;
@@ -272,7 +396,7 @@ class UtahPanel extends HTMLElement {
                         scopes[0];
             if ((id || link) && !scope) {
                 msg.textContent = t("Trip still reloading or unavailable. Retry to keep editing this trip.", "El viaje sigue cargando o no está disponible. Reintenta para editar este viaje.");
-                main.append(button(t("Retry", "Reintentar"), () => this.load(id)), button(t("All trips", "Todos los viajes"), () => {
+                main.append(button(t("Retry", "Reintentar"), () => this.load(id, reverse)), button(t("All trips", "Todos los viajes"), () => {
                     this.linkedTrip = null;
                     void this.load();
                 }));
@@ -283,6 +407,7 @@ class UtahPanel extends HTMLElement {
                 return;
             }
             this.linkedTrip = null;
+            this.selected = scope.entry_id;
             const tabs = row();
             tabs.setAttribute("role", "navigation");
             tabs.setAttribute("aria-label", t("Trip tools", "Herramientas de viaje"));
@@ -293,9 +418,14 @@ class UtahPanel extends HTMLElement {
                 cameras: t("Cameras", "Cámaras"),
             };
             const leave = () => canDiscard(host, t);
-            const select = async (key) => {
+            const select = async (key, follow) => {
                 if (!leave())
                     return;
+                if (this.current.language !== h.language) {
+                    this.tab = key;
+                    await this.load(scope.entry_id);
+                    return;
+                }
                 this.stopRefresh?.();
                 this.stopRefresh = undefined;
                 this.tab = key;
@@ -307,26 +437,27 @@ class UtahPanel extends HTMLElement {
                 host.append(pane);
                 try {
                     if (key === "trip")
-                        this.stopRefresh = overview(h, t, scope, scopes, pane, () => this.current);
+                        this.stopRefresh = overview(h, t, scope, scopes, pane, () => this.current, (id) => {
+                            this.tab = "routes";
+                            void this.load(id);
+                        }, (params) => {
+                            void select("alerts", params);
+                        });
                     else if (key === "cameras") {
-                        await import("./loader.js");
-                        if (!pane.isConnected)
-                            return;
-                        const card = document.createElement("udot-utah-trip");
-                        card.hass = this.current;
-                        card.showCameras(scope.entry_id, scope.title);
-                        pane.append(card);
+                        await cameraGallery(pane, scope, () => this.current);
                         pane.append(note(t("Choose a trip with cameras. Pin individual views under Routes → Traffic cameras → Favorites.", "Elige un viaje con cámaras. Fija las vistas en Rutas → Cámaras de tráfico → Favoritos.")));
                     }
                     else if (key === "routes") {
                         const { routes } = await import("./routes.js");
-                        if (pane.isConnected)
-                            routes(this.current, t, scope, pane, (target) => this.load(target));
+                        if (pane.isConnected) {
+                            routes(this.current, t, scope, pane, (target, back) => this.load(target, back), undefined, reverse);
+                            reverse = false;
+                        }
                     }
                     else {
                         const { notifications } = await import("./alerts.js");
                         if (pane.isConnected)
-                            await notifications(this.current, t, scopes, pane, scope.entry_id);
+                            await notifications(this.current, t, scopes, pane, scope.entry_id, follow);
                     }
                 }
                 catch (e) {
@@ -391,7 +522,7 @@ class UtahPanel extends HTMLElement {
         }
         catch (e) {
             msg.textContent = message(t, e);
-            main.append(button(t("Retry", "Reintentar"), () => this.load(id)));
+            main.append(button(t("Retry", "Reintentar"), () => this.load(id, reverse)));
         }
     }
 }

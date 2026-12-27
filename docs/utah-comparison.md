@@ -18,6 +18,8 @@ Both integrations use a UDOT Traffic developer key for Utah. **UDOT Utah** cover
 | **Map details** | Export matching points and road segments as GeoJSON. Add reported plow trails and detours to the map data. | See map markers for selected incidents. |
 | **Current road conditions** | Uses the `v3` endpoint in UDOT’s documentation. | The Utah provider selects `v2`. |
 
+For a canyon commute, [compare three possible departure times](departures.md), then check the forecast segment, pass visibility and latest plow position alongside each posted closure. [Try a weather notification](notifications.md) without waiting for a storm. The 511 remains useful when your route crosses state lines.
+
 UDOT Utah can also [compare saved routes](actions.md) and [send a personal briefing](notifications.md) on a schedule. It uses published conditions and observations. It cannot predict your arrival time.
 
 For a Salt Lake Valley commute, give I-15 its own UDOT Utah scope for roadwork and cameras. For a Big Cottonwood Canyon drive, start with a 1-mile corridor buffer on each side and try **Mountain passes**, **Forecast road conditions**, and **Snowplow locations**. [Scope and route examples](user-guide.md#choose-what-to-monitor)

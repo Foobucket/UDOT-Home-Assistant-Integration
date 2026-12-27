@@ -1,0 +1,29 @@
+# Copyright 2026 - Foobucket
+name: Report a problem
+description: Help reproduce a problem with UDOT Utah.
+title: "[Problem] "
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Please keep API keys, raw feeds, camera URLs, coordinates, private routes,
+        phone targets and backups out of public issues. For a security concern,
+        follow the [private reporting instructions](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/security/policy).
+  - type: input
+    id: versions
+    attributes:
+      label: UDOT Utah and Home Assistant Core versions
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do, and what happened instead?
+      description: Use a fictitious trip name. Include the expected result and any feed status you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Relevant settings
+      description: Include device type, browser, language, units and time zone when relevant.

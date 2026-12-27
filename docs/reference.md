@@ -175,8 +175,11 @@ Each action uses a loaded scope and returns data. Calls with user context requir
 
 | Field | Accepts | Required | Default | Use |
 | --- | --- | --- | --- | --- |
+| `record_id` | text | No | — | Check whether this closure overlaps each drive, even if the report is outside the detail list. |
 | `config_entry_id` | config entry | Yes | — | Choose the area or route to summarize. |
 | `sources` | Feed keys | No | — | Omit to include all feeds enabled for this scope. |
+| `duration_minutes` | 0–720 | No | — | Enter 1 to 720. Use 0 to check the departure instant only. |
+| `offsets` | text list | No | — | Up to three offsets, such as 0, 15 and 30. Uses the saved drive duration unless you specify one. |
 | `departure` | text | No | — | Optional ISO 8601 time with offset, such as 2027-02-01T08:15:00-07:00. Leave blank for now. |
 | `language` | en / es | No | en | Choose the language of the short spoken summary. |
 
@@ -186,7 +189,13 @@ Each action uses a loaded scope and returns data. Calls with user context requir
 
 | Field | Accepts | Required | Default | Use |
 | --- | --- | --- | --- | --- |
-| `config_entry_ids` | text list | Yes | — | Provide a list of two to four different configuration entry IDs. |
+| `trip_1` | config entry | No | — | Select two to four trips or supply the list of entry IDs. |
+| `trip_2` | config entry | No | — | Select two to four trips or supply the list of entry IDs. |
+| `trip_3` | config entry | No | — | Select two to four trips or supply the list of entry IDs. |
+| `trip_4` | config entry | No | — | Select two to four trips or supply the list of entry IDs. |
+| `config_entry_ids` | text list | No | — | Provide a list of two to four different configuration entry IDs. |
+| `duration_minutes` | 0–720 | No | — | Enter 1 to 720. Use 0 to check the departure instant only. |
+| `offsets` | text list | No | — | Up to three offsets, such as 0, 15 and 30. Uses the saved drive duration unless you specify one. |
 | `departure` | text | No | — | Optional ISO 8601 time with offset, such as 2027-02-01T08:15:00-07:00. Leave blank for now. |
 | `language` | en / es | No | en | Choose the language of the short spoken summary. |
 

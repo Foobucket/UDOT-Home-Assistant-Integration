@@ -568,7 +568,8 @@ async def test_camera_discards_snapshot_if_url_changes_before_publication(
                 writes.get_nowait()
             changed = True
             release.set()
-            assert _PNG in await writes.get()
+            # Neither the changed frame nor the old keepalive belongs to the new URL.
+            assert await writes.get() == b"--udot-snapshot--\r\n"
 
 
 @pytest.mark.parametrize("unload", [False, True])

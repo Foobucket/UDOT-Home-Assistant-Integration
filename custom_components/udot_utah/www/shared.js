@@ -1,5 +1,21 @@
 // Copyright 2026 - Foobucket
 export const lang = (code) => (code.startsWith("es") ? (_, es) => es : (en) => en);
+/** Always identify the date across midnight and distinguish repeated local hours. */
+export function localTime(h, raw) {
+    if (typeof raw !== "string" || !Number.isFinite(Date.parse(raw)))
+        return "—";
+    const format = h.locale?.time_format;
+    return new Date(raw).toLocaleString(h.language, {
+        timeZone: h.config.time_zone,
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "shortOffset",
+        ...(format === "12" ? { hourCycle: "h12" } : format === "24" ? { hourCycle: "h23" } : {}),
+    });
+}
 export const command = (h, type, data = {}) => h.callWS({ ...data, type: "udot_utah/" + type });
 /** Older frontend registries expose the entry via its device. */
 export function registryTrip(h, id) {
@@ -138,7 +154,10 @@ export async function updateEditor(host, submit, render) {
 /** Keep one action in flight on each button. Never surface provider exception text. */
 export function task(t, title, msg, run, kind = "") {
     const b = button(title, async () => {
-        b.disabled = true;
+        // Keep focus on the action while it is busy, including for keyboard users.
+        if (b.ariaDisabled === "true")
+            return;
+        b.ariaDisabled = "true";
         msg.textContent = t("Working…", "Procesando…");
         try {
             await run();
@@ -149,7 +168,7 @@ export function task(t, title, msg, run, kind = "") {
             msg.textContent = message(t, e);
         }
         finally {
-            b.disabled = false;
+            b.removeAttribute("aria-disabled");
         }
     }, kind);
     return b;

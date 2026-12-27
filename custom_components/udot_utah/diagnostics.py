@@ -59,6 +59,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: UdotCon
     ):
         return result
     result["gateway"] = coordinator.lease.gateway.diagnostics(coordinator.sources)
+    result["request_health"] = coordinator.lease.gateway.health(coordinator.sources)
     result["selection"] = {
         "feed_overrides": len(coordinator.scope.rules),
         "pinned_records": sum(len(rule.pins) for rule in coordinator.scope.rules.values()),

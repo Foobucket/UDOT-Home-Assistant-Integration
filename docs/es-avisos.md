@@ -25,12 +25,27 @@ Crea primero un [viaje para la I-15](es-viajes.md#preparar-un-trayecto-habitual)
 
 Cada administrador ve sus propios perfiles. Recibir mensajes no concede acceso al editor. El primer conjunto de datos completos establece el punto de partida para detectar cambios posteriores.
 
+Si cambiaste el perfil en otra pestaña, selecciona **Recargar perfiles**. Revisa la versión guardada antes de volver a intentarlo. Al recargar se descarta el borrador. Una pestaña desactualizada no puede silenciar, reanudar ni borrar el perfil actual.
+
+## Probar una regla a otra hora
+
+1. Elige **Clima en el cañón** y un viaje con estaciones meteorológicas. En **Mensaje**, elige **Viaje de ejemplo** y una fecha a las 05:45 en la zona horaria del perfil. En blanco se usa la hora actual.
+2. Selecciona **Pavimento a 29 °F (−1,7 °C)** y pulsa **Vista previa**. Con los umbrales y el silencio iniciales, el aviso queda pendiente hasta las 06:00. Entonces se vuelve a comprobar que la lectura siga vigente. Elige **Omitir** para descartar los avisos durante el silencio.
+3. Consulta **Decisión de entrega** y usa **Editar criterios** para ajustar la regla. En un perfil desactivado verás lo que pasaría si lo activaras. Prueba también un horario modificado, el final de unas obras, un panel, un pronóstico, un quitanieves o la recuperación de la fuente.
+4. **Comparar detalles del mensaje** muestra las versiones para pantalla de bloqueo, ampliada y hablada. Los avisos privados omiten los datos del viaje.
+
+La vista previa usa ejemplos ficticios sin descargar informes, enviar avisos ni cambiar la cola. No puede predecir la presencia, el estado de un auxiliar o la disponibilidad futura del dispositivo. Comprueba que el viaje tenga la fuente seleccionada. Los envíos reales solo usan las fuentes activadas.
+
 ## Elegir qué recibir
 
 - **Cierres totales** incluye informes nuevos, cambios a cierre total y ediciones de cierres. En **Cambios de informe**, elige los tipos concretos que te interesan. El fin del período o la retirada de un aviso no confirman una reapertura.
 - **Obras programadas** permite avisar antes de un período publicado. **Anticipación (min)** empieza en 30. Pon cero para desactivar el aviso previo. Puedes elegir también el inicio o el fin del período.
 - **Clima en el cañón** permite vigilar el tiempo, el pronóstico y los quitanieves. Los umbrales iniciales son pavimento a 32 °F o menos, visibilidad de 1 milla o menos y ráfagas de 45 mph o más. Introduce los valores en las unidades de los controles. Una lectura sin unidad confirmada no activa el umbral.
 - **Estado del servicio** te avisa si una fuente pierde o recupera la cobertura completa. Revisa también los filtros por vía, sentido y gravedad. Separa las etiquetas completas con comas.
+
+**Unidades de los umbrales** empieza con las del viaje de ejemplo. Todos los viajes del perfil usan el mismo límite aunque sus unidades sean distintas. Cambiar la visualización conserva el valor guardado. Los límites iniciales equivalen a 0 °C, 1,609344 km y 72,42048 km/h. En **Datos incluidos** puedes elegir **Carriles afectados** y **Motivo del pronóstico**.
+
+Activa **Exigir dos lecturas meteorológicas consecutivas que cumplan el umbral** si recibes demasiados avisos por lecturas aisladas. La segunda observación debe ser más reciente. Una interrupción, una lectura antigua o una medición fuera del umbral reinicia la cuenta. Esta opción puede retrasar o evitar un aviso meteorológico. No afecta a los cierres.
 
 ### Destinos y privacidad
 
@@ -56,15 +71,27 @@ Al abrir un control, inicia sesión como administrador propietario del perfil y 
 - **Silenciar** pausa todo el perfil durante 24 horas. Usa **Reanudar** para quitar la pausa. Para desactivarlo indefinidamente, desmarca **Activar esta regla** y guarda.
 - **Eliminar** borra el perfil y su historial local. Eliminar un viaje de forma permanente también elimina los perfiles que lo incluyen, aunque sigan otros viajes.
 
+Si tienes una salida habitual, **Pausar hasta el próximo viaje** silencia ese incidente hasta la siguiente salida permitida en el plazo de una semana. En **Avisos pendientes y pausas** verás el viaje, el motivo, la próxima revisión, la caducidad y si el aviso se guarda para el reinicio. Usa **Finalizar pausa** o **Cancelar** para quitar la excepción. Solo el propietario ve estos datos.
+
 ## Programar entregas
 
 **Hora de salida.** Una salida a las 07:30 con 15 minutos de antelación solicita el resumen a las 07:15. Puedes elegir entre 0 y 180 minutos. Los días seleccionados corresponden al día de salida. Para salir el lunes a las 00:10 con 15 minutos de margen, permite el envío el domingo a las 23:55. Comprueba también el período de silencio.
 
 Un resumen de las 23:00 retenido hasta las 06:00 sigue correspondiendo a la noche anterior. El siguiente resumen de las 23:00 conserva su horario. Los recordatorios de salida caducan al llegar la hora de salida.
 
+Si el resumen y la salida coinciden en un perfil, recibirás un solo mensaje. Comprueba la antigüedad de los datos antes de salir. **Datos retrasados** indica que la información supera el intervalo normal de actualización. La integración da prioridad a las consultas pendientes un ciclo antes del aviso y mantiene los límites habituales.
+
+**Seguir esta salida.** Selecciona una salida en la comparación o abre esta opción en un perfil activo. Elige un viaje del perfil, una salida en las próximas 24 horas y una duración de 1 a 720 minutos. Confirma **Iniciar seguimiento privado** y el destino. Se necesitan datos recientes y completos de incidentes.
+
+Cada minuto se revisan los informes disponibles. Recibirás un único aviso privado si cambia la coincidencia entre el trayecto y los horarios publicados de cierres totales. La coincidencia no predice retrasos. Se mantienen el silencio, las pausas y las condiciones de entrega. Otro seguimiento en el mismo perfil sustituye al anterior. Termina a la hora de salida, tras un intento de envío, al editar o eliminar el perfil o al reiniciar Home Assistant. Para cancelarlo, abre **Avisos pendientes y pausas**.
+
+**Días festivos.** Configura la integración Workday para tu región y escribe el ID de su sensor binario en **ID de entidad auxiliar**. Debe estar en `on` al enviar el aviso. Si el recordatorio cae antes de medianoche, usa una plantilla para consultar el día de salida. Un auxiliar no disponible impide la entrega. Para una excepción puntual, usa **Omitir la próxima salida** o **Pausar hasta el viernes inclusive**. Esta última pausa termina el sábado a las 00:00 en la zona del perfil.
+
 **Resumen semanal.** En **Hora del resumen (opcional)**, escribe 16:30. En **Día del resumen**, elige el viernes e incluye ese día y hora en el horario permitido. El resumen combina cambios pendientes con los totales actuales de incidentes de los viajes. **Omitir resúmenes vacíos** requiere un cambio pendiente. Si además necesitas un recordatorio de salida independiente, crea otro perfil.
 
 El resumen semanal incluye la situación actual y los cambios pendientes de las últimas 24 horas. Para estudiar los siete días, abre **Tendencias de incidentes**. Los mensajes detallados muestran hasta seis viajes en el orden guardado y cuántos se omitieron. Los recuentos incluyen todas las coincidencias del viaje, aunque tus avisos tengan filtros más restrictivos. Si varios viajes comparten un incidente, puede aparecer en cada uno. Comprueba los horarios de cierre y las fuentes sin datos antes de salir.
+
+Los tres primeros cambios dan prioridad a los cierres nuevos, las alertas de mayor prioridad y los cambios de horario. Un mismo informe compartido se muestra una vez en esa lista. Para ver el resto, pulsa **Revisar** en un teléfono compatible o consulta **Otros cambios del último resumen** en el perfil. La lista está disponible hasta 30 minutos en la sesión actual. **Sin cambios pendientes** puede aparecer aunque falten datos de un viaje.
 
 **Horario y silencio.** Un intervalo nocturno corresponde al día en que empieza. Usar la misma hora de inicio y fin quita esa restricción. El silencio predeterminado va de las 22:00 a las 06:00. **Retener** vuelve a comprobar los informes antes del envío. **Omitir** descarta el aviso. Se usa la zona de Home Assistant, salvo que indiques otra como `America/Denver`. Al adelantar el reloj, el resumen de una hora omitida pasa al primer minuto observado tras el cambio. Al atrasarlo, la hora repetida no duplica el mismo resumen programado.
 
@@ -96,7 +123,7 @@ Home Assistant guarda hasta 32 perfiles en `.storage/udot_utah.notifications`. H
 
 ## Automatizaciones
 
-Usa los [nombres de las seis acciones](es.md#consultar-informes) en **Ajustes → Herramientas → Acciones**. Las acciones leen los datos ya disponibles de viajes cargados. Requieren permisos de administrador cuando hay un usuario asociado. También pueden ejecutarse desde automatizaciones del sistema. Limita quién puede ejecutar los scripts con datos privados.
+Usa los [nombres de las acciones](es.md#consultar-informes) en **Ajustes → Herramientas → Acciones**. Las acciones leen los datos ya disponibles de viajes cargados. Requieren permisos de administrador cuando hay un usuario asociado. También pueden ejecutarse desde automatizaciones del sistema. Limita quién puede ejecutar los scripts con datos privados.
 
 ### Comparar dos rutas antes del trabajo
 

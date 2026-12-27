@@ -18,6 +18,7 @@ from homeassistant.util.json import JsonArrayType, JsonObjectType
 
 from .coordinator import ScopeFeed
 from .definitions import DOMAIN, FEEDS
+from .planner import plan_trips
 from .records import MAX_IDENTIFIER_LENGTH, Geometry, TrafficRecord
 from .reports import (
     ReportWindow,
@@ -106,7 +107,7 @@ def get_briefing(data: PublishedFeeds, *, limit: int, metric: bool = False) -> S
         if source == "events" and feed.is_available:
             phases: Counter[str] = Counter()
             for index, record in enumerate(feed.matches):
-                windows = get_report_windows(record)
+                windows = feed.schedule(record)
                 phase = get_report_phase(record, now, windows=windows)
                 phases[phase] += 1
                 if index < limit:
@@ -176,6 +177,9 @@ def get_geojson(
             for source, feed in available.items()
         ),
         "unavailable_feeds": unavailable,
+        "unmapped": sum(
+            len(feed.matches) - sum(1 for _ in _primary_features(feed)) for feed in available.values()
+        ),
     }
     omitted = 0
     budget, points_left = _payload_budget(response), _POSITION_LIMIT
@@ -205,6 +209,9 @@ def get_geojson(
             "roadway": get_public_value(record.roadway),
             "direction": get_public_value(record.direction),
         }
+        for field in ("location", "mp_start", "mp_end"):
+            if isinstance(label := record.attributes.get(field), (str, float, int)):
+                properties[field] = get_public_value(label)
         if role:
             properties["geometry_role"] = role
             if role != "reported_position":
@@ -274,7 +281,7 @@ def _departure(value: object) -> datetime:
     try:
         if isinstance(value, str) and len(value) <= 64:
             instant = datetime.fromisoformat(value)
-            if instant.tzinfo:
+            if instant.tzinfo and 2 <= instant.year <= 9998:
                 return instant.astimezone(UTC)
     except ValueError, OverflowError:
         pass
@@ -292,6 +299,51 @@ def _trip(hass: HomeAssistant, entry_id: str) -> Trip:
     return Trip(coordinator.data, coordinator.scope, entry.options, coordinator.uses_metric)
 
 
+def _minutes(value: object) -> int:
+    """Accept whole minutes from either the number selector or an automation."""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if type(value) is int and 0 <= value <= 720:
+        return value
+    raise probatio.Invalid("Use 0 to 720 whole minutes")
+
+
+def _offsets(value: object) -> tuple[int, ...]:
+    """The visual editor supplies text values. YAML can supply integers."""
+    if not isinstance(value, list) or not 1 <= len(value) <= 3:
+        raise probatio.Invalid("Choose one to three departure offsets")
+    offsets = tuple(
+        _minutes(int(v) if isinstance(v, str) and len(v) <= 3 and v.isdecimal() else v) for v in value
+    )
+    if len(set(offsets)) != len(offsets):
+        raise probatio.Invalid("Use distinct departure offsets")
+    return offsets
+
+
+def _plan(
+    trips: Mapping[str, Trip], now: datetime, departure: datetime, data: Mapping[str, Any]
+) -> ServiceResponse:
+    """Trim optional evidence before crossing Home Assistant's response budget."""
+    response = plan_trips(
+        trips,
+        now,
+        departure,
+        data["language"],
+        data.get("duration_minutes"),
+        data.get("offsets", (0,)),
+        data.get("record_id"),
+    )
+    # Preserve full counts and all requested times even with hostile, long Unicode identifiers.
+    remaining = _serialized_bytes(response)
+    for summary in response["trips"].values():
+        plan = summary["plan"]
+        for group in (*plan["evidence"].values(), *plan["choices"]):
+            while group["records"] and remaining > _RESPONSE_BYTES:
+                remaining -= _size(group["records"].pop()) - 2
+                group["omitted_details"] += 1
+    return response if len(trips) > 1 else next(iter(response["trips"].values()))
+
+
 @callback
 def async_register_actions(hass: HomeAssistant) -> None:
     """Register response-only scope reads with Home Assistant's administrator check."""
@@ -300,10 +352,15 @@ def async_register_actions(hass: HomeAssistant) -> None:
         """Capture the loaded scope's snapshot before building a response off the event loop."""
         now = datetime.now(UTC)
         departure = call.data.get("departure", now)
+        planning = any(key in call.data for key in ("duration_minutes", "offsets", "record_id"))
         if call.service == "compare_trips":
-            trips = {key: _trip(hass, key) for key in call.data["config_entry_ids"]}
-            if len(trips) != len(call.data["config_entry_ids"]):
+            picked = [call.data[f"trip_{i}"] for i in range(1, 5) if f"trip_{i}" in call.data]
+            ids = call.data.get("config_entry_ids", picked)
+            if (picked and "config_entry_ids" in call.data) or len(set(ids)) != len(ids) or len(ids) < 2:
                 raise _error("distinct_trips")
+            trips = {key: _trip(hass, key) for key in ids}
+            if planning:
+                return await hass.async_add_executor_job(_plan, trips, now, departure, call.data)
             return await hass.async_add_executor_job(
                 compare_trips, trips, now, departure, call.data["language"]
             )
@@ -321,6 +378,10 @@ def async_register_actions(hass: HomeAssistant) -> None:
             )
         if call.service == "get_trip_summary":
             selected = Trip(data, trip.scope, trip.options, trip.metric)
+            if planning:
+                return await hass.async_add_executor_job(
+                    _plan, {call.data["config_entry_id"]: selected}, now, departure, call.data
+                )
             return await hass.async_add_executor_job(
                 trip_summary, selected, now, departure, call.data["language"]
             )
@@ -356,12 +417,16 @@ def async_register_actions(hass: HomeAssistant) -> None:
         if name in ("compare_trips", "get_trip_summary"):
             if name == "compare_trips":
                 fields = {
-                    probatio.Required("config_entry_ids"): probatio.All([str], probatio.Length(min=2, max=4))
+                    **{probatio.Optional(f"trip_{i}"): str for i in range(1, 5)},
+                    probatio.Optional("config_entry_ids"): probatio.All([str], probatio.Length(min=2, max=4)),
                 }
             else:
                 fields[probatio.Optional("sources")] = [probatio.In(FEEDS)]
+                fields[probatio.Optional("record_id")] = _record_id
             fields[probatio.Optional("language", default="en")] = probatio.In(["en", "es"])
             fields[probatio.Optional("departure")] = _departure
+            fields[probatio.Optional("duration_minutes")] = _minutes
+            fields[probatio.Optional("offsets")] = _offsets
         elif name == "get_report":
             fields.update(
                 {

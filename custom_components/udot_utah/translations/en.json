@@ -17,8 +17,9 @@
           "title": "Choose a short name such as I-15 near home. It appears in device and entity names.",
           "mode": "Choose a radius, a route drawn in GeoJSON, or all of Utah. You’ll set the details next.",
           "unit_system": "Follow your home’s settings or choose fixed units for this scope. US customary uses miles, °F, and mph.",
-          "preset": "Choose an editable starting list. Statewide also selects statewide coverage.",
-          "reuse": "Leave the key blank to use an existing connection. Changing your route will not affect the other scope."
+          "preset": "Start with your commute, a canyon drive or statewide alerts. You can change the feeds on the next screen.",
+          "reuse": "Leave the key blank to use an existing connection. Changing your route will not affect the other scope.",
+          "preview": "See the estimated entity count. New feeds load in turn and may take several minutes to appear."
         }
       },
       "scope": {
@@ -38,7 +39,8 @@
           "sources": "Enabled feeds",
           "zone": "Follow a zone",
           "trip_summaries": "Trip summaries",
-          "enhanced_ui": "Use the UDOT Utah panel and dashboard card"
+          "enhanced_ui": "Use the UDOT Utah panel and dashboard card",
+          "duration_minutes": "Drive duration in minutes"
         },
         "data_description": {
           "location": "Place the pin at the center of your radius. In statewide mode, the pin only sets the order of results, nearest first.",
@@ -53,7 +55,8 @@
           "record_limit": "Create individual entities for up to this many records per feed (1–200). Counts include all matches. Actions have separate limits.",
           "zone": "Optional. Keep the chosen radius centered on this zone instead of the pin. Clear to use the pin.",
           "enhanced_ui": "The panel and card stay registered while any scope uses them. Refresh the browser after setup.",
-          "trip_summaries": "Enable closure timing and winter summaries for supported feeds."
+          "trip_summaries": "Enable closure timing and winter summaries for supported feeds.",
+          "duration_minutes": "Optional. Enter up to 720 minutes for departure comparisons. Enter 0 to check only the departure instant."
         }
       },
       "reauth_confirm": {
@@ -124,7 +127,8 @@
           "sources": "Enabled feeds",
           "zone": "Follow a zone",
           "trip_summaries": "Trip summaries",
-          "enhanced_ui": "Use the UDOT Utah panel and dashboard card"
+          "enhanced_ui": "Use the UDOT Utah panel and dashboard card",
+          "duration_minutes": "Drive duration in minutes"
         },
         "data_description": {
           "location": "Place the pin at the center of your radius. In statewide mode, the pin only sets the order of results, nearest first.",
@@ -139,7 +143,8 @@
           "record_limit": "Create individual entities for up to this many records per feed (1–200). Counts include all matches. Actions have separate limits.",
           "zone": "Optional. Keep the chosen radius centered on this zone instead of the pin. Clear to use the pin.",
           "enhanced_ui": "The panel and card stay registered while any scope uses them. Refresh the browser after setup.",
-          "trip_summaries": "Enable closure timing and winter summaries for supported feeds."
+          "trip_summaries": "Enable closure timing and winter summaries for supported feeds.",
+          "duration_minutes": "Optional. Enter up to 720 minutes for departure comparisons. Enter 0 to check only the departure instant."
         }
       }
     },
@@ -285,6 +290,18 @@
         "language": {
           "name": "Summary language",
           "description": "Choose the language of the short spoken summary."
+        },
+        "duration_minutes": {
+          "name": "Drive duration in minutes",
+          "description": "Enter 1 to 720. Use 0 to check the departure instant only."
+        },
+        "offsets": {
+          "name": "Departure offsets in minutes",
+          "description": "Up to three offsets, such as 0, 15 and 30. Uses the saved drive duration unless you specify one."
+        },
+        "record_id": {
+          "name": "Report ID",
+          "description": "Check whether this closure overlaps each drive, even if the report is outside the detail list."
         }
       }
     },
@@ -303,6 +320,30 @@
         "language": {
           "name": "Summary language",
           "description": "Choose the language of the short spoken summary."
+        },
+        "duration_minutes": {
+          "name": "Drive duration in minutes",
+          "description": "Enter 1 to 720. Use 0 to check the departure instant only."
+        },
+        "offsets": {
+          "name": "Departure offsets in minutes",
+          "description": "Up to three offsets, such as 0, 15 and 30. Uses the saved drive duration unless you specify one."
+        },
+        "trip_1": {
+          "name": "Trip 1",
+          "description": "Select two to four trips or supply the list of entry IDs."
+        },
+        "trip_2": {
+          "name": "Trip 2",
+          "description": "Select two to four trips or supply the list of entry IDs."
+        },
+        "trip_3": {
+          "name": "Trip 3",
+          "description": "Select two to four trips or supply the list of entry IDs."
+        },
+        "trip_4": {
+          "name": "Trip 4",
+          "description": "Select two to four trips or supply the list of entry IDs."
         }
       }
     },
@@ -531,6 +572,62 @@
     "missing_zone": {
       "title": "A linked traffic zone is unavailable",
       "description": "Restore the zone or clear Follow a zone in your UDOT Utah scope options. Coverage stays paused until the zone is available."
+    },
+    "missing_camera_views": {
+      "title": "A favorite camera view is unavailable",
+      "description": "Open UDOT Utah → Routes → Traffic cameras → Preview changes. Choose a replacement for a missing, disabled or unsupported view, or keep the pin and wait for the original to return."
+    }
+  },
+  "triggers": {
+    "full_closure_reported": {
+      "name": "Full closure reported",
+      "description": "A new or existing report becomes a full closure.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Trip",
+          "description": "Choose a saved UDOT trip."
+        }
+      }
+    },
+    "published_window_started": {
+      "name": "Published interval started",
+      "description": "A reported time window starts on this trip.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Trip",
+          "description": "Choose a saved UDOT trip."
+        }
+      }
+    },
+    "feed_coverage_lost": {
+      "name": "Feed coverage lost",
+      "description": "An enabled feed stops providing complete results.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Trip",
+          "description": "Choose a saved UDOT trip."
+        }
+      }
+    }
+  },
+  "conditions": {
+    "closure_overlaps_drive": {
+      "name": "A posted closure overlaps the drive",
+      "description": "Only true for a published time overlap. A false result cannot confirm that the road is open.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Trip",
+          "description": "Choose a saved UDOT trip."
+        },
+        "duration_minutes": {
+          "name": "Drive duration in minutes",
+          "description": "Enter 1 to 720. Use 0 to check the departure instant only."
+        },
+        "leave_in": {
+          "name": "Leave in minutes",
+          "description": "Use 0 to leave now."
+        }
+      }
     }
   }
 }

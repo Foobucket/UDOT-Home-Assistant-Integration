@@ -191,3 +191,39 @@ def test_precommit_uses_staged_content_only(tmp_path):
     assert key not in result.stdout + result.stderr
     subprocess.run(["git", "add", "settings.txt"], cwd=tmp_path, check=True)
     subprocess.run(["sh", hook], cwd=tmp_path, check=True)
+
+
+def test_publication_stages(capsys, monkeypatch):
+    """Distinguish successful, delayed, partially indexed and unverifiable releases."""
+    now = datetime(2026, 12, 25, tzinfo=UTC)
+    latest = {"tag_name": "v2.2.0", "published_at": now.isoformat()}
+    row = {"domain": "udot_utah", "full_name": maintenance.REPOSITORY, "last_version": "v2.1.0"}
+    catalog = {"1483896156": row}
+    maintenance.publication(latest, catalog, now - timedelta(hours=1), {"status": "in_progress"})
+    assert "upstream generation" in capsys.readouterr().out
+    row["last_fetched"] = now.timestamp() + 30
+    maintenance.publication(latest, catalog, now, {"conclusion": "success"})
+    assert "after release" in capsys.readouterr().out
+    row["last_version"] = "v2.2.0"
+    maintenance.publication(latest, catalog, now, {})
+    assert "target device" in capsys.readouterr().out
+
+    def missing(url, *, headers=None):
+        if headers is None:
+            raise OSError()
+        return {}
+
+    monkeypatch.setattr(maintenance, "fetch", missing)
+    maintenance.report_catalog(latest)
+    assert "No confirmed" in capsys.readouterr().out
+
+
+def test_group_advisory_aliases(monkeypatch):
+    """Keep unrelated packages separate even if their advisory names overlap."""
+    monkeypatch.setattr(maintenance, "fetch", lambda url: {"aliases": ["CVE-001"]})
+    packages = [
+        ("PyPI", "sample", "1.0", "PYSEC-001"),
+        ("PyPI", "sample", "1.0", "GHSA-one"),
+        ("npm", "other", "1.0", "CVE-001"),
+    ]
+    assert len(maintenance.grouped_advisories(packages)) == 2

@@ -393,8 +393,17 @@ async def test_bounded_changes(hass, monkeypatch):
     await changes._deliver(hass, "scope", batch, lambda: False)
     assert delivery.call_count == 201
     delivery.reset_mock()
+    # Exercise each yield limit with a local clock, independent of test-host load.
+    clock = Mock()
+    clock.sleep = changes.asyncio.sleep
+    monkeypatch.setattr(changes, "asyncio", clock)
+    clock.get_running_loop.return_value.time.return_value = 0
     await changes._deliver(hass, "scope", batch, lambda: True)
     assert delivery.call_count == 25
+    delivery.reset_mock()
+    clock.get_running_loop.return_value.time.side_effect = [0, 0.004]
+    await changes._deliver(hass, "scope", batch, lambda: True)
+    assert delivery.call_count == 1
     await hass.async_block_till_done()
     assert len(fired) == 201 and fired[-1]["skipped"] == 1
     assert "latitude" not in fired[-1]
@@ -417,7 +426,7 @@ async def test_spoken_recipe_and_permissions(hass, udot_api):
             )
     path = Path(__file__).parents[1] / "docs" / "automations.md"
     text = await hass.async_add_executor_job(path.read_text, "utf-8")
-    recipe = text.split("```yaml")[2].split("```")[0]
+    recipe = text.split("## Ask Assist about a trip", 1)[1].split("```yaml", 1)[1].split("```", 1)[0]
     example = parse_yaml(
         recipe.replace("YOUR_ENTRY_ID", entry.entry_id).replace("YOUR_ADMIN_USER_ID", owner.id)
     )

@@ -8,7 +8,7 @@ Use a [briefing](#get-a-traffic-briefing) for counts and report details, [GeoJSO
 
 For a quick departure check, use [Get trip summary](#get-a-trip-summary). You can also [compare trips](#compare-trips) and [read the road forecast](#get-a-road-forecast).
 
-All six actions use cached data from loaded scopes. They include matches beyond **Records per feed**. Select **Scope** in **Settings → Tools → Actions** or supply `config_entry_id` in YAML. **Compare trips** takes a list of IDs instead. Save results with `response_variable` in a script or automation. [Action responses](https://www.home-assistant.io/docs/automation/action/#action-response-data) · [Config entry ID template function](https://www.home-assistant.io/template-functions/config_entry_id/)
+All six actions use cached data from loaded scopes. They include matches beyond **Records per feed**. Select **Scope** in **Settings → Tools → Actions** or supply `config_entry_id` in YAML. **Compare trips** accepts two to four trip pickers or a list of IDs. Save results with `response_variable` in a script or automation. [Action responses](https://www.home-assistant.io/docs/automation/action/#action-response-data) · [Config entry ID template function](https://www.home-assistant.io/template-functions/config_entry_id/)
 
 > [!NOTE]
 > Administrators and automations running in Home Assistant’s system context can call these actions. Scripts run with a user’s context use that user’s permissions. The scope must be loaded with data, and requests can use only the feeds enabled for that scope.
@@ -42,9 +42,32 @@ Check each feed’s `status` before using its counts. Only `complete` has an aut
 
 Each detail includes a report ID, road, direction, location, lane and restriction text when supplied, timing, next boundary and update time. Use **Get traffic report** for more detail. A scheduled end, a withdrawn flag or a missing report cannot confirm that the road reopened.
 
+## Compare departure windows
+
+Add `duration_minutes` or `offsets` to request a `plan` alongside a summary. Existing calls without planning fields keep the single-instant behavior. [Worked example](departures.md)
+
+```yaml
+action: udot_utah.get_trip_summary
+data:
+  config_entry_id: "{{ config_entry_id('sensor.commute_matching_events') }}"
+  duration_minutes: 35
+  offsets: [0, 15, 30]
+response_variable: drive
+```
+
+| Input | Meaning |
+| --- | --- |
+| `duration_minutes` | A whole number from 1 to 720, or 0 for an instant. If you pass only offsets, each trip uses its saved duration or 0. |
+| `offsets` | One to three distinct whole minutes from 0 to 720 after the base departure. Use 0 to include the base time. Defaults to just the base when a duration is supplied. |
+| `record_id` | Optional on a single trip. Check one event against all choices even if the detail list is full. Keep leading zeros in quoted IDs. |
+
+Check `drive.plan.status` first. Only `complete` supports a count. Other states are `disabled`, `incomplete` and `unavailable`. Each item in `drive.plan.choices` contains the departure, end, overlapping full-closure count (`overlaps`), `unknown_timing`, `unknown_flags`, the next boundary and its type, up to eight `records` and `omitted_details`. If you requested an ID, `requested_overlap` indicates whether it has a known overlap. A negative result cannot rule out a report with unknown timing.
+
+Each record identifies the first relevant posted window. Its `overlap_seconds` covers all intersecting intervals on that report, with duplicates and overlapping minutes counted once. For a zero-minute check the report can match with zero seconds. `trips` lists participating entry IDs, or null if any participating trip lacks complete event coverage. The adjacent `evidence` section includes up to five selected reports per supported feed. Use `get_report` for full detail. No extra downloads occur.
+
 ## Compare trips
 
-**Compare trips** (`udot_utah.compare_trips`) checks two to four distinct saved scopes at the same time. It accepts the same optional `language` and `departure` fields as a single summary.
+**Compare trips** (`udot_utah.compare_trips`) checks two to four distinct saved scopes at the same time. In the action editor, choose **Trip 1** and **Trip 2**, then any additional trips. Leave **Scopes** blank when using the pickers. YAML can still use `config_entry_ids`. Use one method per call. The optional language, departure, duration and offsets apply to all selected trips. Each plan is under `comparison.trips[entry_id].plan`.
 
 ```yaml
 action: udot_utah.compare_trips
@@ -87,6 +110,8 @@ When a report contains a known measurement, `measurement_units` names the unit f
 Temperatures, wind speeds, visibility, elevation, and vehicle restrictions follow the scope’s unit choice. In a traffic event report, a 12-foot width limit appears under `attributes.restrictions.width`, with `"restrictions.width": "ft"` in `measurement_units`. A metric scope reports that width in meters. Weight limits use `short ton` in US customary scopes and `t` (metric tonnes) in metric scopes. Humidity stays in percent. UDOT advisories and readings without a known unit stay as reported. [Choose scope units](user-guide.md#choose-your-units) · [UDOT event fields](https://www.udottraffic.utah.gov/help/endpoint/event)
 
 ## Export road report geometry
+
+The response includes `unmapped` for matches without usable primary geometry. `omitted` counts eligible features held back by size or count limits. A point and its detour are separate features.
 
 **Get road reports as GeoJSON** is `udot_utah.get_geojson` in YAML. Omit `sources` for all enabled feeds. **Maximum map features** (`limit`) accepts 1–1,500 features **across all selected feeds** and defaults to 350. `include_plow_trails` and `include_detours` are both false by default. In the action editor, choose **Include reported plow trails** or **Include reported detours** to add those lines where UDOT supplies them for a matching report.
 

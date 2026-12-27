@@ -43,5 +43,5 @@ jobs:
         with:
           package_json_file: frontend/package.json
           cache: false
-      - name: Check types, reproduce the packaged JavaScript and test with Chromium
+      - name: Check types, reproduce the packaged JavaScript and test Chromium, Firefox and WebKit
         run: python3 tools/check.py frontend --with-deps

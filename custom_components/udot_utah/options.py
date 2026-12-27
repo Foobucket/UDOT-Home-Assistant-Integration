@@ -24,6 +24,7 @@ PORTABLE = frozenset(
     }
 )
 PRIVATE = PORTABLE | {
+    "duration_minutes",
     "roads",
     "direction",
     "mode",
@@ -36,7 +37,15 @@ PRIVATE = PORTABLE | {
     "corridor",
     "feed_options",
 }
-EXTRAS = {"trip_summaries", "route_order", "freshness_minutes", "feed_options", "zone", "enhanced_ui"}
+EXTRAS = {
+    "duration_minutes",
+    "trip_summaries",
+    "route_order",
+    "freshness_minutes",
+    "feed_options",
+    "zone",
+    "enhanced_ui",
+}
 ALLOWED = PRIVATE | {"zone", "enhanced_ui"}
 PRESETS = {
     "nearby": ("events", "alerts", "roadconditions", "cameras"),
@@ -83,6 +92,9 @@ def validate_options(raw: Mapping[str, Any]) -> dict[str, Any]:
     if set(raw) - ALLOWED or len(json.dumps(dict(raw), allow_nan=False)) > 500_000:
         raise ValueError("Unsupported or oversized scope")
     options = dict(raw)
+    duration = options.get("duration_minutes", 0)
+    if type(duration) is not int or not 0 <= duration <= 720:
+        raise ValueError("Expected a drive duration of 0 to 720 minutes")
     sources = options.get("sources")
     if (
         not isinstance(sources, (list, tuple))

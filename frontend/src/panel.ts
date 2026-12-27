@@ -14,6 +14,7 @@ import {
   grid,
   label,
   lang,
+  localTime,
   message,
   multi,
   note,
@@ -25,8 +26,12 @@ import {
 } from "./shared.js";
 import type { Hass, Scope, Lang } from "./shared.js";
 import { style } from "./style.js";
-import type { Feature } from "./map.js";
+import type { Feature, MapSelection } from "./map.js";
+import { Baselines, departureResults, plannerInputs } from "./plan.js";
+import type { Plan, Watch } from "./plan.js";
+import { evidence, health, reportLink } from "./evidence.js";
 interface Trip {
+  plan?: Plan;
   summary: string;
   generated_at: string;
   evaluated_at: string;
@@ -36,6 +41,17 @@ interface Trip {
       last_success: string;
       matching_records: number | null;
       status: string;
+      passes?: {
+        id: string;
+        name: string;
+        surface_status: string;
+        precipitation: string;
+        snowfall_rate: string;
+        forecasts: string;
+        recent: boolean;
+        updated_at: string;
+      }[];
+      omitted_passes?: number;
       full_closures?: {
         records: {
           location: string;
@@ -45,6 +61,8 @@ interface Trip {
           start: string;
           end: string;
           lanes_affected: string;
+          restriction?: string;
+          updated_at?: string;
         }[];
         omitted_details: number;
       };
@@ -58,6 +76,12 @@ interface Trip {
       eligible: number;
       excluded: number | null;
       updated_at: string;
+      coverage: string;
+      source: string;
+      station: string;
+      record_id: string;
+      max_age_minutes: number;
+      reference?: string;
     }
   >;
 }
@@ -68,17 +92,29 @@ interface Forecast {
     updated_at: string;
     periods: { timeframe: string; condition: string; condition_reason: string }[];
     omitted_periods: number;
+    first_yellow_or_red?: number | null;
   }[];
   omitted_segments: number;
 }
-type LayerData = { features: Feature[]; omitted: number; unavailable_feeds: string[] };
+type LayerData = { features: Feature[]; omitted: number; unmapped: number; unavailable_feeds: string[] };
 
-function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElement, latest: () => Hass) {
+function overview(
+  h: Hass,
+  t: Lang,
+  scope: Scope,
+  all: Scope[],
+  host: HTMLElement,
+  latest: () => Hass,
+  settings: (id: string) => void,
+  watch: (params: Watch) => void,
+) {
   const config_entry_id = scope.entry_id,
     language = h.language.startsWith("es") ? "es" : "en",
     names = feeds(t);
-  const time = (s: string) =>
-    s ? new Date(s).toLocaleString(h.language, { timeZone: h.config.time_zone }) : "—";
+  const time = (s: unknown) => localTime(h, s);
+  const marks = new Baselines(),
+    controls = plannerInputs(t, scope);
+  const mapState: MapSelection = {};
   const winter: Record<string, string> = {
     lowest_surface: t("Lowest pavement", "Mínimo en el pavimento"),
     pavement_freezing: t(
@@ -97,7 +133,7 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
     past_published_window: t("Window elapsed", "Período finalizado"),
     unknown: t("Timing unknown", "Horario desconocido"),
   };
-  const card = (title: string, data: Trip, unique?: number | null) => {
+  const card = (id: string, title: string, data: Trip, unique?: number | null) => {
     const counts = grid();
     const health: Record<string, string> = {
       complete: t("Complete", "Completa"),
@@ -133,23 +169,50 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
           time(data.generated_at),
       ),
     );
-    const closures = data.sources.events?.full_closures;
-    if (closures?.records.length)
+    if (data.plan)
       result.append(
+        departureResults(
+          h,
+          t,
+          id,
+          data.plan,
+          data.generated_at,
+          all,
+          extras.length + 1,
+          marks,
+          inspect,
+          settings,
+          watch,
+        ),
+      );
+    const closures = data.sources.events?.full_closures;
+    if (closures?.records.length) {
+      const published = fold(
+        t("Published closure windows", "Horarios de cierre publicados"),
         ...closures.records.map((c) =>
           el(
             "div",
             "item",
             el("strong", "", [c.roadway, c.direction, c.location].filter(Boolean).join(" · ")),
-            note([phases[c.phase], c.lanes_affected].filter(Boolean).join(" · ")),
+            note([phases[c.phase], c.lanes_affected, c.restriction].filter(Boolean).join(" · ")),
             time(c.start) + " – " + time(c.end),
+            ...(c.updated_at ? [note(t("Updated · ", "Actualizado · ") + time(c.updated_at))] : []),
           ),
         ),
         ...(closures.omitted_details
           ? [note(t("Additional closures · ", "Cierres adicionales · ") + closures.omitted_details)]
           : []),
       );
+      published.open = !data.plan;
+      result.append(published);
+    }
     const details = grid();
+    const coverage: Record<string, string> = {
+      unavailable: t("Feed unavailable", "Fuente no disponible"),
+      none: t("No usable readings", "Sin lecturas válidas"),
+      partial: t("Partial coverage", "Cobertura parcial"),
+      all: t("Complete sample", "Muestra completa"),
+    };
     for (const [k, v] of Object.entries(data.winter))
       details.append(
         el(
@@ -164,16 +227,82 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
                 : t("No", "No")
               : v.value.toLocaleString(h.language, { maximumFractionDigits: 2 }) + " " + (v.unit ?? ""),
           note(
-            v.eligible +
-              t(" eligible · ", " válidos · ") +
-              (v.excluded ?? "—") +
-              t(" excluded", " excluidos"),
+            t("Eligible · ", "Válidas · ") +
+              (v.eligible ?? "—") +
+              t(" · Excluded · ", " · Excluidas · ") +
+              (v.excluded ?? "—"),
           ),
-          note(time(v.updated_at)),
+          note(t("Observed · ", "Observado · ") + time(v.updated_at)),
+          ...(v.coverage
+            ? [
+                note(
+                  [
+                    coverage[v.coverage],
+                    v.station,
+                    t("Age limit · ", "Límite de antigüedad · ") + v.max_age_minutes + " min",
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                ),
+              ]
+            : []),
+          ...(v.excluded
+            ? [
+                note(
+                  t(
+                    "Excludes stale, missing or unusable observations.",
+                    "Se excluyen lecturas antiguas, ausentes o no válidas.",
+                  ),
+                ),
+              ]
+            : []),
+          ...(v.reference
+            ? [
+                note(
+                  v.reference === "corridor"
+                    ? t("Distance to corridor", "Distancia al corredor")
+                    : t("Distance to center", "Distancia al centro"),
+                ),
+              ]
+            : []),
+          ...(v.record_id ? [reportLink(h, t, id, v.source, v.record_id)] : []),
         ),
       );
+    if (details.childElementCount)
+      result.append(
+        el("h3", "", t("Current observations", "Observaciones actuales")),
+        note(
+          t(
+            "Readings describe specific locations at the time shown, even for future departures.",
+            "Las lecturas corresponden a puntos concretos en la hora indicada, incluso para salidas futuras.",
+          ),
+        ),
+        details,
+      );
+    const passes = data.sources.mountainpasses;
+    if (passes?.passes?.length)
+      result.append(
+        fold(
+          t("Pass observations", "Observaciones de pasos de montaña"),
+          ...passes.passes.map((p) =>
+            el(
+              "div",
+              "item",
+              el("strong", "", p.name || p.id),
+              note(
+                (p.recent
+                  ? t("Recent · ", "Reciente · ")
+                  : t("Old or unknown time · ", "Hora antigua o desconocida · ")) + time(p.updated_at),
+              ),
+              [p.surface_status, p.precipitation, p.snowfall_rate, p.forecasts].filter(Boolean).join(" · "),
+              reportLink(h, t, id, "mountainpasses", p.id),
+            ),
+          ),
+          note(t("Additional passes · ", "Otros pasos · ") + (passes.omitted_passes ?? 0)),
+        ),
+      );
+    if (data.plan) result.append(evidence(h, t, data.plan, data.sources));
     result.append(
-      details,
       fold(
         t("Matching reports and last complete fetch", "Informes coincidentes y última descarga completa"),
         counts,
@@ -229,9 +358,20 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
     all.filter((s) => s.entry_id !== config_entry_id).map((s) => [s.entry_id, s.title]),
   );
   let extras: string[] = [];
-  const query = () => JSON.stringify([extras, departure.value, instant]);
+  const query = () => JSON.stringify([extras, departure.value, instant, controls.read()]);
+  const inspect = (iso: string) => {
+    const date = new Date(iso);
+    departure.value = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    departure.dispatchEvent(new Event("input"));
+    const repeat = repeated.querySelector("select");
+    if (repeat && new Date(departure.value).getTimezoneOffset() !== date.getTimezoneOffset())
+      repeat.value = "second";
+    instant = date;
+    refresh.click();
+  };
   let applied = query();
-  const fetchBriefing = async () => {
+  let generation = 0;
+  const fetchBriefing = async (background: boolean, stamp: number) => {
     if (extras.length > 3) {
       info.textContent = t("Choose up to three other trips.", "Elige hasta tres viajes más.");
       return;
@@ -241,26 +381,44 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
       info.textContent = t("Choose a valid local departure time.", "Elige una hora local de salida válida.");
       return;
     }
-    const when = instant ? { departure: instant.toISOString() } : {};
+    const options = controls.read();
+    if (!options) {
+      info.textContent = t(
+        "Use whole minutes. Drive duration is 0–720. Later departures must be different offsets of 1–720 minutes.",
+        "Usa minutos enteros. La duración admite 0–720. Las salidas posteriores deben sumar de 1 a 720 minutos y ser distintas.",
+      );
+      return;
+    }
+    const when = { ...options, ...(instant ? { departure: instant.toISOString() } : {}) };
+    const outdated = () =>
+      stamp !== generation ||
+      !trips.isConnected ||
+      selected !== query() ||
+      (background && (document.hidden || trips.matches(":focus-within")));
     const results = document.createDocumentFragment();
     if (!extras.length) {
-      results.append(
-        card(scope.title, await service<Trip>(h, "get_trip_summary", { config_entry_id, language, ...when })),
-      );
+      const data = await service<Trip>(h, "get_trip_summary", { config_entry_id, language, ...when });
+      if (outdated()) return;
+      marks.retain([config_entry_id]);
+      results.append(card(config_entry_id, scope.title, data));
     } else {
       const compared = await service<{
         trips: Record<string, Trip>;
         shared_events: number | null;
         unique_events: Record<string, number> | null;
       }>(h, "compare_trips", { config_entry_ids: [config_entry_id, ...extras], language, ...when });
+      if (outdated()) return;
+      marks.retain(Object.keys(compared.trips));
       results.append(
         note(
           t("Shared incidents · ", "Sucesos comunes · ") +
             (compared.shared_events ?? t("Unknown", "Desconocido")),
         ),
-        grid(
+        el(
+          "div",
+          "journey",
           ...Object.entries(compared.trips).map(([id, v]) =>
-            card(all.find((s) => s.entry_id === id)!.title, v, compared.unique_events?.[id] ?? null),
+            card(id, all.find((s) => s.entry_id === id)!.title, v, compared.unique_events?.[id] ?? null),
           ),
         ),
       );
@@ -269,30 +427,39 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
     if (!trips.isConnected || selected !== query()) return;
     if (applied === selected) {
       const details = trips.querySelectorAll("details");
-      results.querySelectorAll("details").forEach((item, i) => (item.open = !!details[i]?.open));
+      results.querySelectorAll("details").forEach((item, i) => {
+        const old = details[i];
+        if (old && old.firstChild?.textContent === item.firstChild?.textContent) item.open = old.open;
+      });
     }
     applied = selected;
+    if (background) info.textContent = "";
     trips.replaceChildren(results);
   };
   let running = false;
-  const run = async () => {
-    if (running) return;
+  const run = async (background = false) => {
+    const stamp = ++generation;
     const selected = query();
     running = true;
     try {
-      await fetchBriefing();
+      await fetchBriefing(background, stamp);
     } catch (err) {
-      if (!trips.isConnected || selected !== query()) return;
+      if (generation !== stamp || !trips.isConnected || selected !== query()) return;
+      marks.clear();
+      if (background) {
+        info.textContent = message(t, err);
+        if (trips.matches(":focus-within")) return;
+      }
       trips.replaceChildren();
-      throw err;
+      if (!background) throw err;
     } finally {
-      running = false;
+      if (stamp === generation) running = false;
     }
   };
   const refresh = task(t, t("Show briefing", "Mostrar resumen"), info, run, "primary");
   const automatic = () => {
     if (!document.hidden && !trips.matches(":focus-within") && !running && applied === query())
-      refresh.click();
+      void run(true);
   };
   const timer = window.setInterval(automatic, 60000);
   document.addEventListener("visibilitychange", automatic);
@@ -300,6 +467,13 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
     t("Departure and comparison", "Salida y comparación"),
     label(t("Departure in device time", "Salida en hora del dispositivo"), departure),
     repeated,
+    controls.controls,
+    note(
+      t(
+        "Blank duration uses each saved trip. Zero checks the departure instant. Clear later departures to compare fewer times.",
+        "Una duración vacía usa la guardada en cada viaje. Cero consulta solo la salida. Borra las salidas posteriores para comparar menos horas.",
+      ),
+    ),
     note(
       t("Compare up to three other trips. Times below use ", "Compara con hasta tres viajes. Horario de ") +
         h.config.time_zone,
@@ -317,7 +491,7 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
       await draw(target);
     });
   };
-  const forecast = detail(t("Forecast periods", "Períodos del pronóstico"), async (target) => {
+  const periods = async (target: HTMLElement) => {
     const f = await service<Forecast>(h, "get_forecast", { config_entry_id });
     target.append(
       note(
@@ -327,17 +501,43 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
           : t("Forecast unavailable", "Pronóstico no disponible"),
       ),
     );
+    if (f.is_available && !f.segments.length)
+      target.append(note(t("No forecast for this trip.", "No hay pronóstico para este viaje.")));
     for (const s of f.segments)
       target.append(
         fold(
           s.roadway || t("Segment", "Tramo"),
           note(time(s.updated_at)),
-          ...s.periods.map((p) =>
-            el("div", "item", [p.timeframe, p.condition, p.condition_reason].filter(Boolean).join(" · ")),
+          ...s.periods.map((p, i) =>
+            el(
+              "div",
+              "item",
+              ...(i === s.first_yellow_or_red
+                ? [el("strong", "", t("First yellow or red period · ", "Primer período amarillo o rojo · "))]
+                : []),
+              [p.timeframe || t("Time unknown", "Hora desconocida"), p.condition, p.condition_reason]
+                .filter(Boolean)
+                .join(" · "),
+            ),
           ),
           note(t("Additional periods · ", "Períodos adicionales · ") + s.omitted_periods),
         ),
       );
+  };
+  const forecast = detail(t("Forecast periods", "Períodos del pronóstico"), periods);
+  const canyon = detail(t("Canyon briefing", "Resumen de montaña"), async (target) => {
+    for (const group of trips.querySelectorAll<HTMLDetailsElement>("details:not([data-optional])"))
+      group.open = true;
+    target.append(
+      note(
+        t(
+          "See closure windows, current observations and road reports above. Check each source time. Plow locations do not confirm that a road has been cleared.",
+          "Consulta los cierres, las observaciones y el estado vial arriba. Verifica la hora de cada fuente. La ubicación de un quitanieves no confirma que la carretera esté despejada.",
+        ),
+      ),
+    );
+    if (scope.options.sources.includes("cameras")) await cameraGallery(target, scope, latest);
+    if (scope.options.sources.includes("forecast") && target.isConnected) await periods(target);
   });
   let trails = false,
     detours = false;
@@ -356,12 +556,13 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
     const { reportMap } = await import("./map.js");
     target.append(
       note(t("Omitted features · ", "Elementos omitidos · ") + result.omitted),
+      note(t("Reports without geometry · ", "Informes sin geometría · ") + (result.unmapped ?? "—")),
       note(
         result.unavailable_feeds.length
           ? t("Unavailable · ", "Sin datos · ") + result.unavailable_feeds.map((k) => names[k]).join(", ")
           : "",
       ),
-      reportMap(result.features, t, names, scope.metric),
+      reportMap(result.features, t, names, scope.metric, mapState),
     );
   });
   host.replaceChildren(
@@ -374,6 +575,10 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
     ),
     row(
       map,
+      canyon,
+      detail(t("Feed health", "Estado de las fuentes"), async (target) => {
+        target.append(await health(h, t, config_entry_id));
+      }),
       ...(scope.options.sources.includes("forecast") ? [forecast] : []),
       ...(scope.options.sources.includes("events") ? [history] : []),
     ),
@@ -382,9 +587,22 @@ function overview(h: Hass, t: Lang, scope: Scope, all: Scope[], host: HTMLElemen
   );
   refresh.click();
   return () => {
+    marks.clear();
     window.clearInterval(timer);
     document.removeEventListener("visibilitychange", automatic);
   };
+}
+
+async function cameraGallery(pane: HTMLElement, scope: Scope, latest: () => Hass) {
+  await import("./loader.js");
+  if (!pane.isConnected) return;
+  const card = document.createElement("udot-utah-trip") as HTMLElement & {
+    hass: Hass;
+    showCameras: (entry: string, title: string) => void;
+  };
+  card.hass = latest();
+  card.showCameras(scope.entry_id, scope.title);
+  pane.append(card);
 }
 
 class UtahPanel extends HTMLElement {
@@ -404,34 +622,41 @@ class UtahPanel extends HTMLElement {
           : "trip";
   }
   private revision = 0;
+  private selected = "";
+  private warn = (event: BeforeUnloadEvent) => {
+    if (this.root.querySelector("[data-dirty=true]")) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  };
   narrow = false;
   set hass(h: Hass) {
     const old = this.current;
     this.current = h;
     if (!this.isConnected) return;
     // State changes in the house must never reset a draft in progress.
-    if (
-      !old ||
-      old.user?.id !== h.user?.id ||
-      old.user?.is_admin !== h.user?.is_admin ||
-      old.language !== h.language
-    )
+    if (!old || old.user?.id !== h.user?.id || old.user?.is_admin !== h.user?.is_admin) {
+      this.selected = "";
       void this.load();
-    else {
+    } else if (old.language !== h.language && !this.root.querySelector("[data-dirty=true]")) {
+      void this.load(this.selected);
+    } else {
       const gallery = this.root.querySelector<HTMLElement & { hass: Hass }>("udot-utah-trip");
       if (gallery) gallery.hass = h;
     }
   }
   disconnectedCallback() {
+    window.removeEventListener("beforeunload", this.warn);
     this.stopRefresh?.();
     this.stopRefresh = undefined;
     this.revision++;
     this.root.replaceChildren();
   }
   connectedCallback() {
-    if (this.current) void this.load();
+    window.addEventListener("beforeunload", this.warn);
+    if (this.current) void this.load(this.selected);
   }
-  private async load(id = "") {
+  private async load(id = "", reverse = false) {
     this.stopRefresh?.();
     this.stopRefresh = undefined;
     const h = this.current!,
@@ -464,6 +689,7 @@ class UtahPanel extends HTMLElement {
       el("div", "wrap", bar, main),
     );
     main.append(msg);
+    main.lang = h.language;
     if (!h.user?.is_admin) {
       msg.textContent = message(t, { code: "unauthorized" });
       return;
@@ -472,7 +698,7 @@ class UtahPanel extends HTMLElement {
     try {
       const { scopes, version } = await command<{ scopes: Scope[]; version?: string }>(h, "scopes");
       if (stamp !== this.revision) return;
-      if (version && version !== "2.1.0") {
+      if (version && version !== "2.2.0") {
         msg.textContent = t(
           "UDOT Utah was updated. Refresh the browser before editing.",
           "UDOT Utah se actualizó. Recarga el navegador antes de editar.",
@@ -495,7 +721,7 @@ class UtahPanel extends HTMLElement {
           "El viaje sigue cargando o no está disponible. Reintenta para editar este viaje.",
         );
         main.append(
-          button(t("Retry", "Reintentar"), () => this.load(id)),
+          button(t("Retry", "Reintentar"), () => this.load(id, reverse)),
           button(t("All trips", "Todos los viajes"), () => {
             this.linkedTrip = null;
             void this.load();
@@ -511,6 +737,7 @@ class UtahPanel extends HTMLElement {
         return;
       }
       this.linkedTrip = null;
+      this.selected = scope.entry_id;
       const tabs = row();
       tabs.setAttribute("role", "navigation");
       tabs.setAttribute("aria-label", t("Trip tools", "Herramientas de viaje"));
@@ -521,8 +748,13 @@ class UtahPanel extends HTMLElement {
         cameras: t("Cameras", "Cámaras"),
       };
       const leave = () => canDiscard(host, t);
-      const select = async (key: string) => {
+      const select = async (key: string, follow?: Watch) => {
         if (!leave()) return;
+        if (this.current!.language !== h.language) {
+          this.tab = key;
+          await this.load(scope.entry_id);
+          return;
+        }
         this.stopRefresh?.();
         this.stopRefresh = undefined;
         this.tab = key;
@@ -533,17 +765,24 @@ class UtahPanel extends HTMLElement {
         const pane = el("div");
         host.append(pane);
         try {
-          if (key === "trip") this.stopRefresh = overview(h, t, scope, scopes, pane, () => this.current!);
+          if (key === "trip")
+            this.stopRefresh = overview(
+              h,
+              t,
+              scope,
+              scopes,
+              pane,
+              () => this.current!,
+              (id) => {
+                this.tab = "routes";
+                void this.load(id);
+              },
+              (params) => {
+                void select("alerts", params);
+              },
+            );
           else if (key === "cameras") {
-            await import("./loader.js");
-            if (!pane.isConnected) return;
-            const card = document.createElement("udot-utah-trip") as HTMLElement & {
-              hass: Hass;
-              showCameras: (entry: string, title: string) => void;
-            };
-            card.hass = this.current!;
-            card.showCameras(scope.entry_id, scope.title);
-            pane.append(card);
+            await cameraGallery(pane, scope, () => this.current!);
             pane.append(
               note(
                 t(
@@ -554,10 +793,21 @@ class UtahPanel extends HTMLElement {
             );
           } else if (key === "routes") {
             const { routes } = await import("./routes.js");
-            if (pane.isConnected) routes(this.current!, t, scope, pane, (target) => this.load(target));
+            if (pane.isConnected) {
+              routes(
+                this.current!,
+                t,
+                scope,
+                pane,
+                (target, back) => this.load(target, back),
+                undefined,
+                reverse,
+              );
+              reverse = false;
+            }
           } else {
             const { notifications } = await import("./alerts.js");
-            if (pane.isConnected) await notifications(this.current!, t, scopes, pane, scope.entry_id);
+            if (pane.isConnected) await notifications(this.current!, t, scopes, pane, scope.entry_id, follow);
           }
         } catch (e) {
           pane.append(note(message(t, e)));
@@ -650,7 +900,7 @@ class UtahPanel extends HTMLElement {
       await select(this.tab);
     } catch (e) {
       msg.textContent = message(t, e);
-      main.append(button(t("Retry", "Reintentar"), () => this.load(id)));
+      main.append(button(t("Retry", "Reintentar"), () => this.load(id, reverse)));
     }
   }
 }

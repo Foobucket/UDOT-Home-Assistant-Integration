@@ -10,6 +10,7 @@ import probatio
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
+from homeassistant.helpers.translation import async_get_translations
 
 from .definitions import DOMAIN, FEEDS
 from .gateway import RATE_PAUSED, AuthError, FeedError
@@ -99,6 +100,9 @@ def _scope_schema(
             probatio.Required(
                 "is_unlocated_included", default=values.get("is_unlocated_included", True)
             ): selector.BooleanSelector(),
+            probatio.Optional(
+                "duration_minutes", description={"suggested_value": values.get("duration_minutes", 0)}
+            ): _number(0, 720, 1),
             probatio.Required("record_limit", default=values.get("record_limit", 5)): _number(1, 200, 1),
         }
     )
@@ -122,6 +126,9 @@ def _settings(
 ) -> tuple[dict[str, Any], str | None]:
     """Build plain config-entry JSON. Do not persist coordinates from unused modes."""
     values = dict(submitted)
+    # Home Assistant number selectors can return a whole number as a float.
+    if isinstance(duration := values.get("duration_minutes"), float) and duration.is_integer():
+        values["duration_minutes"] = int(duration)
     values["mode"] = mode
     values[UNIT_SYSTEM] = units
     if mode in {"radius", "statewide"}:
@@ -316,12 +323,14 @@ class UdotConfigFlow(ConfigFlow, domain=DOMAIN):
             result = await self.hass.async_add_executor_job(preview, self._pending, snapshots)
         finally:
             lease.release()
+        labels = await async_get_translations(self.hass, self.hass.config.language, "selector", [DOMAIN])
         rows = []
         for key, counts in result["feeds"].items():
             values = " / ".join(
                 str(counts[f]) if counts[f] is not None else "…" for f in ("matching", "selected", "entities")
             )
-            rows.append(f"- **{FEEDS[key].name}** · {values}")
+            name = labels.get(f"component.{DOMAIN}.selector.source.options.{key}", FEEDS[key].name)
+            rows.append(f"- **{name}** · {values}")
         return self.async_show_form(
             step_id="preview",
             data_schema=probatio.Schema({}),
