@@ -7,7 +7,7 @@ The integration serves the compiled ES modules from [www](../custom_components/u
 ## Build and test
 
 Use Node.js 24 and the pnpm version pinned in [package.json](package.json).
-For a one-time check, run this from the repository root with Python 3.14.
+For a one-time Chromium check, run this from the repository root with Python 3.14.
 
 ```sh
 python tools/check.py frontend
@@ -17,7 +17,19 @@ The check builds a temporary copy, compares the JavaScript with the files in
 `www`, and runs the browser tests. Stage any new source files first. The copy,
 dependencies, downloaded browser and screenshots are removed when the check exits.
 Set `CHROME_PATH` to an existing Chrome executable to skip the browser download.
-On Linux, `--with-deps` also installs system packages required by Chromium.
+
+To reproduce the Linux browser job on a disposable Ubuntu 24.04 runner, use
+the system Python and allow installation of the browsers’ system packages.
+
+```sh
+env -u CHROME_PATH -u PLAIN CI=true python3 -B tools/check.py frontend --with-deps
+```
+
+With `CHROME_PATH` unset, `--with-deps` installs Chromium, Firefox and WebKit.
+Chromium runs the full suite. Firefox and WebKit each repeat five journeys
+covering the household card, mobile briefing, notification preview, permission
+changes in Spanish and first use. `CI=true` with `PLAIN` unset enforces the
+90% Chromium branch minimum. Setting `CHROME_PATH` skips both extra engines.
 
 ### Rebuild the shipped files
 

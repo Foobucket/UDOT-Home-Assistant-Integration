@@ -196,8 +196,19 @@ Los diez identificadores de fuente son `events`, `alerts`, `roadconditions`, `we
 
 ### Detectar un segundo cierre
 
+En **Ajustes → Automatizaciones y escenas**, crea una automatización y busca UDOT Utah. Elige el viaje y uno de estos disparadores.
+
+| Disparador | Cuándo se activa |
+| --- | --- |
+| **Cierre total reportado** | Aparece un cierre total o un incidente pasa a ser un cierre total, aunque ya haya otro en la ruta. |
+| **Comenzó el intervalo publicado** | Un informe existente entra en el horario publicado. |
+| **Se perdió la cobertura de una fuente** | Una fuente que ofrecía datos completos deja de hacerlo. |
+
+La condición **Un cierre publicado coincide con el viaje** comprueba si algún cierre coincide con el trayecto. Si faltan datos, la condición puede dar un resultado negativo. Eso no confirma que la vía esté abierta. Para comprobar solo el informe que cambió, elige el primer plano de la lista.
+
 En **Ajustes → Automatizaciones y escenas → Planos**, importa uno de estos enlaces y crea una automatización con tu viaje.
 
+- [Cambio antes de salir](../blueprints/automation/udot_utah/departure-change.yaml) comprueba si el cierre que cambió coincide con el viaje previsto.
 - [Cambio de tráfico](../blueprints/automation/udot_utah/traffic-change.yaml) permite detectar un cierre nuevo (`closure_reported`) o un cambio a cierre total (`closure_escalated`) aunque ya haya otro. Crea una regla para cada caso.
 - [Primer cierre total](../blueprints/automation/udot_utah/closure-notification.yaml) responde al paso del indicador general de apagado a encendido.
 - [Cambio de informe](../blueprints/automation/udot_utah/record-changes.yaml) distingue entradas (`added`), ediciones (`updated`), salidas del viaje (`left_scope`) y retiros por UDOT (`removed`).

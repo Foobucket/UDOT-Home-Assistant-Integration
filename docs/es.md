@@ -61,18 +61,20 @@ En **Ajustes → Herramientas → Acciones**, selecciona una acción de UDOT Uta
 
 | Acción | Para qué sirve |
 | --- | --- |
-| **Obtener resumen del viaje** · `udot_utah.get_trip_summary` | Revisa los cierres y las condiciones invernales para una hora de salida. |
-| **Comparar viajes** · `udot_utah.compare_trips` | Consulta entre dos y cuatro viajes para la misma hora. |
+| **Obtener resumen del viaje** · `udot_utah.get_trip_summary` | Consulta los cierres y las condiciones invernales. Compara hasta tres horas de salida para un mismo trayecto. |
+| **Comparar viajes** · `udot_utah.compare_trips` | Compara de dos a cuatro viajes con las mismas horas de salida. |
 | **Obtener pronóstico de carretera** · `udot_utah.get_forecast` | Consulta el pronóstico por tramo y período. |
 | **Obtener resumen de tráfico** · `udot_utah.get_briefing` | Revisa los totales y los informes de las fuentes elegidas. |
 | **Obtener informe de tráfico** · `udot_utah.get_report` | Busca un informe concreto por fuente e identificador. Conserva los ceros iniciales. |
 | **Obtener informes viales en GeoJSON** · `udot_utah.get_geojson` | Obtén puntos, tramos y desvíos para un mapa. |
 
+Para comparar un trayecto de 35 minutos ahora y dentro de 20 minutos, usa `duration_minutes: 35` y `offsets: [0, 20]`. Si comparas varios viajes, elige de dos a cuatro con los selectores `trip_1` a `trip_4` o usa `config_entry_ids` en YAML. Usa un solo método por consulta. Si `plan.status` no es `complete`, se desconoce el número de cierres. [Cómo interpretar los intervalos](es-viajes.md#comparar-rutas)
+
 Consulta la [guía de viajes](es-viajes.md) para preparar una ruta de invierno o instalar una tarjeta. En [ejemplos de automatización](es-avisos.md#automatizaciones) encontrarás una comparación de rutas lista para adaptar. El [inventario de entidades](reference.md) incluye los nombres en inglés y español.
 
 ## Recibir avisos
 
-Los perfiles nuevos empiezan desactivados. Al actualizar desde la versión 2.0 se conserva el estado de las reglas existentes. Cada administrador gestiona sus propios perfiles.
+Los perfiles nuevos empiezan desactivados. Al actualizar desde la versión 2.0 o 2.1 se conserva el estado de las reglas existentes. Cada administrador gestiona sus propios perfiles.
 
 1. Abre **UDOT Utah → Notificaciones**. En **Crear desde plantilla**, elige **Solo cierres** o **Viaje entre semana**.
 2. Elige un nombre, el viaje y el destino. Selecciona **Español** y **Privado** para que la pantalla bloqueada no muestre la carretera ni el lugar. Los avisos persistentes de Home Assistant siempre usan texto privado porque otros usuarios pueden verlos.
@@ -92,9 +94,10 @@ Para configurar dos teléfonos, un recordatorio antes de salir o un resumen sema
 1. En **Ajustes → Sistema → Copias de seguridad**, crea una copia completa. Confirma la fecha y el contenido. Guarda una copia fuera del equipo y la clave de recuperación por separado. Anota el nombre de un viaje, un ID de entidad y sus unidades.
 2. Instala la actualización desde **Ajustes → Actualizaciones** o desde el gestor con el que instalaste la integración. En una instalación manual, reemplaza la carpeta `udot_utah` completa. Reinicia y vuelve a cargar el navegador. Mantén las entradas existentes para conservar los ID, nombres y personalizaciones.
 3. Comprueba el viaje, la entidad y una automatización. Si vienes de la versión 1.4, activa **Resúmenes de viaje** en los viajes que necesiten las entidades adicionales. Si vienes de la versión 2.0, comprueba los destinatarios de los avisos. Los recordatorios de salida, las condiciones de presencia y la recuperación de avisos requieren configuración.
-4. Revisa los paneles y automatizaciones que copiaste a mano. Reimportar un plano puede sustituir tus cambios. Guarda tus modificaciones antes de hacerlo.
+4. Si vienes de la versión 2.1, actualiza las pestañas abiertas, comprueba las vistas de cámara fijadas y prueba la [comparación de salidas](es-viajes.md#comparar-rutas). Simula un aviso antes de cambiar las reglas de envío.
+5. Revisa los paneles y automatizaciones que copiaste a mano. Reimportar un plano puede sustituir tus cambios. Guarda tus modificaciones antes de hacerlo.
 
-**Si necesitas volver a una versión anterior**, guarda primero los cambios posteriores a la copia. Restaura la configuración y la integración juntas desde **Copias de seguridad**. La versión 2.0 puede no reconocer los campos nuevos de los perfiles. La restauración puede deshacer otros cambios del hogar. Verifica las claves y los destinos y asegúrate de que solo una instalación envíe avisos.
+**Si necesitas volver a una versión anterior**, guarda primero los cambios posteriores a la copia. Restaura la configuración y la integración juntas desde **Copias de seguridad**. Las versiones 2.0 y 2.1 pueden no reconocer los campos nuevos de los perfiles. La restauración puede deshacer otros cambios del hogar. Verifica las claves y los destinos y asegúrate de que solo una instalación envíe avisos.
 
 Para desinstalar la integración, revisa antes las automatizaciones, tarjetas y perfiles que dependen de ella. Elimina las entradas de UDOT Utah en **Ajustes → Dispositivos y servicios** y desinstala la integración desde el mismo gestor que usaste para instalarla. Si la instalaste manualmente, elimina solo `custom_components/udot_utah` y reinicia.
 

@@ -12,6 +12,15 @@ changes and their assets in the same tag. [Marketplace repository details](https
 
 [Qualify the version](#qualify-the-version) · [Publish on GitHub](#publish-on-github) · [Check the release archive](#check-the-release-archive) · [Verify the Marketplace update](#verify-the-marketplace-update)
 
+## Documentation updates between releases
+
+Keep the existing version and tag for corrections to guides. Check the examples
+against the stable version, stage the intended files and run the [repository
+checks](development.md#tests-and-release-checks). After pushing, verify **Tests**,
+**Marketplace validation**, **Release archive smoke test** and the follow-up
+**Clean up Actions caches** run for the new commit. The updated guides appear
+on GitHub. An existing release ZIP and the README served from its tag stay unchanged.
+
 ## Candidate builds
 
 Keep the previous stable release available while testing a preview. Match the version in the manifest, project, server asset URL, browser version check and frontend test fixture. Rebuild the frontend before tagging. Mark preview builds as GitHub prereleases and keep the stable release marked latest. Use the [field checklist](qualification.md) to record any optional device and live-service checks separately. After removing the prerelease suffix, rebuild the frontend and verify the final commit and archive.
@@ -72,17 +81,37 @@ The [release archive smoke test](../.github/workflows/release-smoke.yml) checks
 the archive layout and version, installs the integration using Home Assistant's
 Marketplace archive extractor, and opens the setup form in Home Assistant 2026.12.3.
 For version 1.3 and later, it also verifies the setup form accepts all three unit
-choices and defaults to **Follow Home Assistant**. The job runs in a disposable
-configuration and finishes before it needs a UDOT key.
+choices and defaults to **Follow Home Assistant**. For 2.2 it checks the packaged
+planning and automation files. The container runs offline. It can open the setup
+form without a key. Verify the public catalog, a connected installation and live
+UDOT results separately.
 
 > [!IMPORTANT]
-> The smoke test uses the complete GitHub source ZIP, including documentation
-> and artwork. Keep the ZIP and its total unpacked contents at or below
-> 25,000,000 bytes each, with no more than 500 ZIP entries.
+> The [distribution check](../tools/distribution.py) limits the staged tree to
+> 5,000,000 source bytes, 3,000,000 compressed bytes and 500 ZIP entries, including
+> folders. Documentation and artwork count. GitHub's ZIP can differ slightly
+> in size. The smoke test has a separate safety ceiling of 25,000,000 bytes
+> each for the download and its unpacked contents.
 
 ## Verify the Marketplace update
 
 Open **Actions → Maintenance → Compare the latest release with Marketplace and HACS**. Check the actual version returned for `udot_utah` in the shared feed. A successful job can report a pending update. Review its notices and warnings before declaring a version visible. The release and catalog use separate publication schedules.
+
+To check again without publishing or rerunning the test suite, run this from
+the repository root with GitHub CLI and Python 3.12 or later.
+
+```sh
+gh api repos/Foobucket/UDOT-Home-Assistant-Integration/releases/latest | python3 -B tools/maintenance.py catalog
+```
+
+To verify by hand, compare the [latest stable release](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases/latest)
+with the [integration catalog](https://data-v2.hacs.xyz/integration/data.json).
+Find entry `1483896156` and confirm `full_name` is
+`Foobucket/UDOT-Home-Assistant-Integration` and `domain` is `udot_utah`.
+Compare `last_version` with the release tag. Record the generator run link, the
+catalog’s `Last-Modified` header and the entry’s `last_fetched` Unix timestamp.
+These times describe different steps. A rebuilt catalog can still contain a
+previous scan of a specific repository.
 
 The job prints the stable release time, catalog file time when supplied, last repository check and most recent [generation run](https://github.com/hacs/integration/actions/workflows/generate-hacs-data.yml). If generation stopped or the file predates the release, check the upstream run before changing a tag. If the entry was checked later but still differs, verify the manifest, tag and repository identity. A missing timestamp leaves the cause uncertain. Catalog inclusion alone cannot show which version a particular installation has read.
 

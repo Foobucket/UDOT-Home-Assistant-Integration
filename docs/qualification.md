@@ -25,13 +25,28 @@ Keep a record per trial of the component commit, Core version, host or device cl
 
 ## Repeatable workloads
 
-From the repository root, use the [test environment](development.md#tests-and-release-checks).
+The [standard checks](development.md#tests-and-release-checks) run the benchmark
+and remove their environment on exit. The longer tests in `tests/qualification.py`
+are opt-in. From the repository root on a disposable Linux runner, use a separate
+environment for these checks. The subshell removes only the directory it creates.
 
-```sh
-python -m tools.benchmark
-python -m pytest -s -q tests/qualification.py
-UDOT_SOAK_SECONDS=600 python -m pytest -s -q tests/qualification.py
+```bash
+(
+  set -eu
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  export TMPDIR="$work" PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1
+  python3.14 -m venv "$work/venv"
+  py="$work/venv/bin/python"
+  "$py" -m pip install --only-binary=:all: --require-hashes -r tools/requirements.txt
+  "$py" -m pip install --group test
+  "$py" -m tools.benchmark --check
+  UDOT_SOAK_SECONDS=600 "$py" -m pytest -p no:cacheprovider -s -q tests/qualification.py
+)
 ```
+
+Omit `UDOT_SOAK_SECONDS=600` for a quick rehearsal. Only the longer run
+exercises the ten-minute endurance target.
 
 The benchmark reads synthetic reports and a 201-position corridor, warms each operation, then reports wall-clock milliseconds for 50 and 2,000 records. The five-scope loop probe samples a 5 ms heartbeat during repeated projections in a worker. To compare an earlier checkout with the same harness, set `UDOT_BENCH_ROOT` to its root. Run each version separately. Keep the same test environment and record other activity on the host.
 

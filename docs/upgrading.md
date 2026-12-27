@@ -31,6 +31,10 @@ For a rollback, restore the configuration and integration together. Older versio
 
 Refresh the browser after restarting. Reopen the Companion app if it still shows the previous interface. Give each enabled feed time to receive its first complete update.
 
+### I still see the previous version
+
+Check the [latest stable release](https://github.com/Foobucket/UDOT-Home-Assistant-Integration/releases/latest) and [check the catalog entry](releasing.md#verify-the-marketplace-update). If the catalog still lists the previous release, wait for the next catalog update. If it lists the new release, allow your installer to refresh and check **Settings → Updates** or your existing HACS installation again. Confirm your Core version meets the release requirement. Keep your existing entry and use the same installer throughout.
+
 ## Check your existing setup
 
 - Open **Settings → Devices & services → UDOT Utah**. Confirm your scope names, selected feeds and coverage. Check **Feed available** and **Last successful update** on one device.

@@ -44,7 +44,7 @@ Each detail includes a report ID, road, direction, location, lane and restrictio
 
 ## Compare departure windows
 
-Add `duration_minutes` or `offsets` to request a `plan` alongside a summary. Existing calls without planning fields keep the single-instant behavior. [Worked example](departures.md)
+Add `duration_minutes` or `offsets` to request a `plan` alongside a summary. On **Get trip summary**, `record_id` alone also requests a plan. It checks the specified report at the base departure using the trip’s saved duration, or a single instant if no duration is set. Omit all three fields to keep the original single-instant response without a plan. [Worked example](departures.md)
 
 ```yaml
 action: udot_utah.get_trip_summary

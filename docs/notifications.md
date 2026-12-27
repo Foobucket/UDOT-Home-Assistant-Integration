@@ -85,7 +85,7 @@ A rule can narrow a trip’s existing matches. It cannot turn on a disabled feed
 
 Road and severity filters accept comma-separated, whole labels. Direction applies to traffic events and signs. Enter weather thresholds in the units printed on the controls. Detailed readings use your trip's display units. A missing measurement or unknown unit cannot trigger a threshold. A removed report or an expired window **does not confirm that the road reopened**.
 
-**Threshold units** initially follows the example trip. A single profile applies the same physical limits to all its trips. Switch between miles and kilometres to check the values. Your saved thresholds stay unchanged until you edit a number. The initial limits correspond to 0 °C, 1.609344 km and 72.42048 km/h. Choose **Affected lanes** or **Forecast reason** under **Included details** for destinations where it is appropriate to show them.
+**Threshold units** initially follows the example trip. A single profile applies the same physical limits to all its trips. Switch between miles and kilometers to check the values. Your saved thresholds stay unchanged until you edit a number. The initial limits are 32 °F, 1 mi and 45 mph (0 °C, 1.609344 km and 72.42048 km/h). Choose **Affected lanes** or **Forecast reason** under **Included details** for destinations where it is appropriate to show them.
 
 Enable **Require two consecutive qualifying weather readings** if one isolated reading generates too many alerts. The second reading must have a newer observation time. A feed interruption, a stale reading or a reading outside the limits starts the count over. This option can delay or prevent a weather alert. It has no effect on new closures.
 

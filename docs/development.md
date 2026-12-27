@@ -79,9 +79,9 @@ The 2026.12.3 Core tests use real config entries, selectors, entity and device r
 
 ## Tests and release checks
 
-From the repository root on Linux, run the same checks as GitHub Actions.
-Use Python 3.14.2 or newer in the 3.14 series with `venv` support. The browser
-checks also need Node.js 24 and the [pinned pnpm version](../frontend/package.json).
+For a local check, use Python 3.14.2 or newer in the 3.14 series with `venv`
+support, Node.js 24 and the [pinned pnpm version](../frontend/package.json).
+From the repository root on Linux, run both the Core and Chromium suites.
 
 ```bash
 python3.14 tools/check.py
@@ -91,6 +91,24 @@ Append `python` or `frontend` to run just one suite. Stage new frontend files
 first so the browser checks include them. The [check script](../tools/check.py)
 uses the working contents of tracked files, including edits you haven't staged.
 It builds the frontend in a separate folder and compares it with the shipped JavaScript.
+
+For the [Tests workflow](../.github/workflows/tests.yml), use a clean Ubuntu 24.04
+runner. Core runs on Python 3.14.2. Keep the standalone frontend and catalog
+commands compatible with Ubuntu’s system Python 3.12. Run the following in Bash
+with Node.js 24 and the pinned pnpm on the path. The last command can install
+system packages, so use a disposable runner for it.
+
+```bash
+set -eu
+sh .github/hooks/pre-commit
+python3.14 -B tools/distribution.py
+python3.14 -B tools/check.py python
+env -u CHROME_PATH -u PLAIN CI=true python3 -B tools/check.py frontend --with-deps
+```
+
+The hook and distribution checks read the Git index. Review `git diff --cached`
+and check for unstaged edits before comparing the result with a hosted run.
+The [qualification workloads](qualification.md#repeatable-workloads) run separately.
 
 The Python checks verify the [pinned pip wheel](../tools/requirements.txt) against
 its SHA-256 hash before installing the test group in the temporary environment.
@@ -111,7 +129,8 @@ links counts twice. Short-lived files may fall between samples. A reading over
 | --- | --- |
 | Ruff | Check formatting and lint the integration and tests. |
 | mypy | Strict checking of every Python module under `custom_components/udot_utah`, including the entity platforms, configuration flows, and service handlers. |
-| pytest | Home Assistant 2026.12.3 with synthetic UDOT responses, including config flows, registries, service permissions, entity platforms, and failure behavior. Every measured Python statement in `custom_components/udot_utah` must run during the full suite. |
+| pytest | Home Assistant 2026.12.3 with synthetic UDOT responses, including config flows, registries, service permissions, entity platforms, restore and failure behavior. The full suite requires 100% statement and branch coverage in `custom_components/udot_utah`. |
+| Browser tests | Rebuild and compare the shipped modules, exercise Chromium with a 90% branch minimum in CI and repeat five key journeys in Firefox and WebKit. [Build options](../frontend/README.md#build-and-test) |
 | Benchmark | Test 50 and 2,000 reports. Verify corridor membership, reuse of unchanged results and the [response time budgets](qualification.md#interpreting-the-numbers). |
 
 In the **Tests** workflow's coverage table, **Miss**

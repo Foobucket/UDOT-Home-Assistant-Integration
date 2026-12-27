@@ -81,7 +81,7 @@ Use **UDOT Utah → Notifications** to set up a morning alert, a Spanish digest 
 | Build | Start here |
 | --- | --- |
 | **A traffic dashboard** | Add the **UDOT Utah** card or choose from [six dashboard recipes](docs/dashboards.md#six-native-dashboards), including a camera wall and a winter view. |
-| **A closure notification** | Pick your scope’s closure sensor in the supplied blueprint. A separate blueprint reacts when an event or public alert changes. [Closure blueprint](blueprints/automation/udot_utah/closure-notification.yaml) · [Record-change blueprint](blueprints/automation/udot_utah/record-changes.yaml) |
+| **A closure notification** | Get one alert for the first closure, react to each new closure, or check whether a changed closure overlaps your drive. [Compare all four blueprints](docs/automations.md#choose-a-starting-point) |
 | **A briefing or a road map** | Get report details for a scope or export GeoJSON with optional plow trails and event detours. User calls require an administrator. Automations in system context can also call the actions. [Action inputs and examples](docs/actions.md) |
 
 ## Guides and reference
