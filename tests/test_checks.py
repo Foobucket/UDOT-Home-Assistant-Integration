@@ -1,6 +1,7 @@
 # Copyright 2026 - Foobucket
 """Protect the storage and release guarantees of the development checks."""
 
+import ast
 import os
 import shutil
 import subprocess
@@ -129,6 +130,12 @@ def test_unused_examples_and_duplicate_images():
     distribution.check_resources(files)
     with pytest.raises(SystemExit, match="Duplicate"):
         distribution.check_resources({**files, "docs/assets/two.jpg": b"photo"})
+
+
+def test_system_python_entry_points():
+    """The catalog and browser jobs use Ubuntu's Python before any project installation."""
+    for module in (check, maintenance):
+        ast.parse(Path(module.__file__).read_text(encoding="utf-8"), feature_version=(3, 12))
 
 
 def test_catalog_grace_period():

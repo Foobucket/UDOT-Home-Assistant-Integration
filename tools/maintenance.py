@@ -103,11 +103,11 @@ def report_catalog(latest):
     modified = None
     try:
         modified = parsedate_to_datetime(next(v for k, v in headers.items() if k.lower() == "last-modified"))
-    except StopIteration, ValueError, TypeError, OverflowError:
+    except (StopIteration, ValueError, TypeError, OverflowError):
         pass
     try:
         run = fetch(GENERATOR)["workflow_runs"][0]
-    except OSError, IndexError, KeyError, TypeError, ValueError:
+    except (OSError, IndexError, KeyError, TypeError, ValueError):
         run = {}
     publication(latest, data, modified, run)
 
@@ -141,7 +141,7 @@ def grouped_advisories(findings):
                     for value in detail.get("aliases", [])
                     if isinstance(value, str) and re.fullmatch(r"(?:CVE|GHSA|PYSEC)-[a-zA-Z0-9-]+", value)
                 )
-            except OSError, TypeError, ValueError:
+            except (OSError, TypeError, ValueError):
                 pass  # Report the original identifier even during an advisory detail outage.
         bucket = groups.setdefault((ecosystem, name, version), [])
         for previous in list(bucket):
